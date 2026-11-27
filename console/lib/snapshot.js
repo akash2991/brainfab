@@ -21,6 +21,30 @@ async function checkouts(root) {
 
 const under = (dir, roots) => roots.some(r => dir === r || dir.startsWith(r + path.sep));
 
+// The factory's agents as a tree. A node is a live Herdr agent, a traced session,
+// or both joined by session id; a child hangs under the session that started it.
+// Roots are live agents plus traced sessions active in the last `days` days.
+function agentTree(agents, traced, now, days = 7) {
+  const nodes = new Map();
+  for (const t of traced) nodes.set(t.session, { ...t, live: false, status: 'ended', children: [] });
+  for (const a of agents) {
+    const key = a.session || a.pane;
+    const n = nodes.get(key) || { session: key, turns: null, cost: null, calls: null, parent: null, children: [] };
+    nodes.set(key, { ...n, live: true, traced: nodes.has(key), status: a.status, label: a.label, title: a.title, pane: a.pane, harness: a.kind || n.harness, persona: a.persona || n.persona });
+  }
+  const roots = [];
+  for (const n of nodes.values()) {
+    const parent = n.parent && nodes.get(n.parent);
+    if (parent) parent.children.push(n); else roots.push(n);
+  }
+  const total = n => { n.treeCost = (n.cost || 0) + n.children.reduce((s, c) => s + total(c), 0); n.children.sort((a, b) => (a.start || '').localeCompare(b.start || '')); return n.treeCost; };
+  roots.forEach(total);
+  const liveIn = n => n.live || n.children.some(liveIn);
+  const recent = n => liveIn(n) || (n.end && now - Date.parse(n.end) < days * 864e5);
+  const rank = { blocked: 0, working: 1, done: 2, idle: 3, ended: 4 };
+  return roots.filter(recent).sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || (b.end || '').localeCompare(a.end || ''));
+}
+
 function needsYou(f) {
   const items = [];
   for (const a of f.agents) if (a.status === 'blocked') items.push({ kind: 'agent', factory: f.id, text: `${a.label || a.title || a.pane} is waiting for your answer`, ref: a.pane });
@@ -44,6 +68,7 @@ async function build(now = Date.now()) {
     const fac = {
       id: f.id, name: f.name, brain: f.brain, repo: f.repo, linearTeam: f.linearTeam, root: f.root,
       agents, prs, tickets, orchestrator: orch,
+      tree: agentTree(agents, spend.ok ? spend.sessions.filter(t => t.factory === f.id) : [], now),
       spend: spend.ok ? { ok: true, windowDays: spend.windowDays, truncated: spend.truncated, ...spend.perFactory[f.id] } : spend,
       sources: { herdr: live.ok ? null : live.error, github: prs.ok ? null : prs.error, linear: tickets.ok ? null : tickets.error, langfuse: spend.ok ? null : spend.error },
     };
@@ -72,4 +97,4 @@ async function build(now = Date.now()) {
   };
 }
 
-module.exports = { build, needsYou };
+module.exports = { build, needsYou, agentTree };

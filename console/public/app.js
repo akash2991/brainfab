@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Employees'], ['spend', 'Spend'], ['runs', 'Runs']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['spend', 'Spend'], ['runs', 'Runs']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -70,18 +70,31 @@ function flow(fs) {
   <div><h3>Open pull requests</h3><div class="list">${open.length ? open.map(p => `<div class="row"><span class="tag ${p.checks === 'failing' ? 'bad' : p.checks === 'passing' ? 'ok' : ''}">${esc(p.checks)}</span><span class="grow">${link(p.url, `#${p.number} ${p.title}`)}</span><span class="muted num">${ago(p.createdAt)}</span></div>`).join('') : '<div class="empty">No open pull requests.</div>'}</div></div></div>`;
 }
 
+function treeNode(n, depth, last) {
+  const name = n.label || n.agentName || n.title || (n.session || '').slice(0, 8);
+  const sub = [n.live && n.label && n.title ? n.title : null, n.agentName && n.label ? n.agentName : null].filter(Boolean).join(' · ');
+  const rail = depth ? `<span class="rail" style="width:${(depth - 1) * 22}px"></span><span class="elbow ${last ? 'last' : ''}"></span>` : '';
+  return `<div class="node">${rail}<span class="dot ${esc(n.status)}" title="${esc(n.status)}"></span>
+    <span class="grow"><b>${esc(name)}</b>${sub ? ` <span class="muted">${esc(sub)}</span>` : ''}${n.children.length ? ` <span class="tag">${n.children.length} subagent${n.children.length > 1 ? 's' : ''}</span>` : ''}</span>
+    ${n.persona ? `<span class="tag">${esc(n.persona)}</span>` : ''}${n.ticket ? `<span class="tag">${esc(n.ticket)}</span>` : ''}
+    <span class="col muted">${esc(n.model || n.harness || '')}${n.effort ? ' · ' + esc(n.effort) : ''}</span>
+    <span class="col r num">${n.turns == null ? '<span class="muted" title="This session sends no traces">untraced</span>' : n.turns + ' turn' + (n.turns === 1 ? '' : 's')}</span>
+    <span class="col r num">${n.cost == null ? '' : money(n.children.length ? n.treeCost : n.cost)}</span>
+    <span class="col r muted num">${n.live ? esc(n.status) : ago(n.end)}</span></div>
+    ${n.children.map((c, i) => treeNode(c, depth + 1, i === n.children.length - 1)).join('')}`;
+}
+
 function employees(fs) {
-  const rows = fs.flatMap(f => f.agents.map(a => ({ ...a, name: f.name })));
-  const order = { blocked: 0, working: 1, done: 2, idle: 3 };
-  rows.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-  const by = k => rows.reduce((m, a) => (m[a[k] || 'none'] = (m[a[k] || 'none'] || 0) + 1, m), {});
-  const st = by('status'), un = route().scope === 'all' ? snap.unassignedAgents : [];
+  const all = fs.flatMap(f => f.agents);
+  const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
+  const count = n => 1 + n.children.reduce((s, c) => s + count(c), 0);
+  const un = route().scope === 'all' ? snap.unassignedAgents : [];
+  const untraced = fs.reduce((k, f) => k + f.tree.filter(n => n.live && !n.traced).length, 0);
   return `
   <div class="cards">${['working', 'blocked', 'done', 'idle'].map(s => `<div class="card"><label><span class="dot ${s}"></span> ${s}</label><b>${st[s] || 0}</b></div>`).join('')}</div>
-  <h3>Agents <small>${rows.length} open sessions</small></h3>
-  <div class="list"><table><tr><th></th><th>Tab</th><th>Persona</th><th>Harness</th><th>Factory</th><th>Working on</th></tr>
-  ${rows.map(a => `<tr><td><span class="dot ${esc(a.status)}" title="${esc(a.status)}"></span></td><td>${esc(a.label || a.pane)}</td><td>${a.persona ? `<span class="tag">${esc(a.persona)}</span>` : '<span class="muted">none</span>'}</td><td>${esc(a.kind)}</td><td>${esc(a.name)}</td><td class="muted">${esc(a.title)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No agent is running in this factory.</td></tr>'}</table></div>
-  <p class="note">Persona is read from the tab label, <code>… (persona)</code>. A session started by hand has none.</p>
+  ${fs.map(f => `<h3>${esc(f.name)} <small>${f.tree.reduce((s, n) => s + count(n), 0)} agents · ${f.agents.length} live</small></h3>
+    <div class="list tree">${f.tree.map(n => treeNode(n, 0, true)).join('') || '<div class="empty">No agent is running and none was traced in the last 7 days.</div>'}</div>`).join('')}
+  <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>
   ${un.length ? `<h3>Outside every factory <small>${un.length} agents in checkouts that are not registered</small></h3><div class="list">${un.map(a => `<div class="row"><span class="dot ${esc(a.status)}"></span><span class="grow">${esc(a.title || a.pane)}</span><span class="tag">${esc(a.cwd)}</span></div>`).join('')}</div>` : ''}`;
 }
 

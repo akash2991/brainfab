@@ -16,14 +16,14 @@ function config() {
   return c;
 }
 
-async function generations(now) {
+async function observations(type, now) {
   const c = config();
   const headers = { Authorization: 'Basic ' + Buffer.from(`${c.publicKey}:${c.secretKey}`).toString('base64') };
   const from = encodeURIComponent(new Date(now - WINDOW_DAYS * DAY).toISOString());
   const seen = new Map();
   let cursor, pages = 0, truncated = false;
   do {
-    const url = `${c.baseUrl}/api/public/v2/observations?fields=core,basic,metadata,model,usage&limit=1000&type=GENERATION&fromStartTime=${from}` + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '');
+    const url = `${c.baseUrl}/api/public/v2/observations?fields=core,basic,metadata,model,usage&limit=1000&type=${type}&fromStartTime=${from}` + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '');
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`Langfuse answered ${res.status}`);
     const body = await res.json();
@@ -63,9 +63,43 @@ function summarize(rows, factories, now = Date.now()) {
   return out;
 }
 
-async function collect(factories, now = Date.now()) {
-  const { rows, truncated, baseUrl } = await generations(now);
-  return { windowDays: WINDOW_DAYS, truncated, baseUrl, perFactory: summarize(rows, factories, now) };
+// One node per agent session, from the AGENT observations: who started it
+// (parentSessionId), what it is (agentName, persona), and how many turns it took.
+// Cost and calls come from the generations that carry the same session id.
+function sessions(agentRows, generationRows, factories) {
+  const byProject = new Map(factories.map(f => [f.langfuseProject, f.id]));
+  const nodes = new Map();
+  for (const o of agentRows) {
+    const md = o.metadata || {};
+    const factory = byProject.get(md.projectName);
+    if (!factory || !md.nativeSessionId) continue;
+    const n = nodes.get(md.nativeSessionId) || { session: md.nativeSessionId, factory, parent: null, turns: 0, cost: 0, calls: 0, start: o.startTime, end: o.endTime || o.startTime };
+    n.turns += 1;
+    n.parent = md.parentSessionId || n.parent;
+    n.agentName = md.agentName || n.agentName || null;
+    n.persona = md.persona || n.persona || null;
+    n.ticket = md.ticketId || n.ticket || null;
+    n.model = md.observedModel || md.requestedModel || n.model || null;
+    n.effort = md.observedEffort || md.requestedEffort || n.effort || null;
+    n.harness = md.harness || n.harness || null;
+    n.outcome = md.outcome || n.outcome || null;
+    if (o.startTime < n.start) n.start = o.startTime;
+    if ((o.endTime || o.startTime) > n.end) n.end = o.endTime || o.startTime;
+    nodes.set(md.nativeSessionId, n);
+  }
+  for (const o of generationRows) {
+    const n = nodes.get((o.metadata || {}).nativeSessionId);
+    if (n) { n.cost += o.totalCost || 0; n.calls += 1; }
+  }
+  return [...nodes.values()];
 }
 
-module.exports = { collect, summarize, WINDOW_DAYS };
+async function collect(factories, now = Date.now()) {
+  const [gen, agents] = await Promise.all([observations('GENERATION', now), observations('AGENT', now)]);
+  return {
+    windowDays: WINDOW_DAYS, truncated: gen.truncated || agents.truncated, baseUrl: gen.baseUrl,
+    perFactory: summarize(gen.rows, factories, now), sessions: sessions(agents.rows, gen.rows, factories),
+  };
+}
+
+module.exports = { collect, summarize, sessions, WINDOW_DAYS };

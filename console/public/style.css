@@ -66,3 +66,14 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .note { color: var(--muted); font-size: 12px; margin: 8px 2px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 @media (max-width: 900px) { body { grid-template-columns: 1fr; } aside { position: static; height: auto; } .grid2 { grid-template-columns: 1fr; } }
+.node { display: flex; gap: 10px; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); }
+.tree .node:first-child { border-top: 0; }
+.node .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node b { font-weight: 600; }
+.node .col { width: 150px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.node .col.r { width: 84px; text-align: right; }
+.rail { flex: none; }
+.elbow { flex: none; width: 14px; height: 30px; margin: -8px 0 -8px 8px; border-left: 1px solid #36525b; position: relative; }
+.elbow.last { height: 15px; align-self: flex-start; }
+.elbow::after { content: ""; position: absolute; left: 0; top: 14px; width: 12px; border-top: 1px solid #36525b; }
+.dot.ended { background: transparent; border: 1px solid #51666b; }

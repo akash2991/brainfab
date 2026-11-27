@@ -85,3 +85,22 @@ test('check rollups reduce to one word', () => {
   assert.equal(checks([{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS', conclusion: '' }]), 'running');
   assert.equal(checks([{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }]), 'passing');
 });
+
+test('the agent tree hangs subagents under the session that started them', () => {
+  const { agentTree } = require('../lib/snapshot');
+  const { sessions } = require('../lib/collect/langfuse');
+  const agent = (nativeSessionId, startTime, extra = {}) => ({ startTime, endTime: startTime, metadata: { projectName: 'a', nativeSessionId, ...extra } });
+  const traced = sessions(
+    [agent('root', iso(now - 3 * HOUR)), agent('root', iso(now - 2 * HOUR)), agent('kid', iso(now - 2 * HOUR), { parentSessionId: 'root', agentName: 'general-purpose' }),
+      agent('old', iso(now - 30 * 24 * HOUR)), agent('elsewhere', iso(now), { projectName: 'zzz' })],
+    [{ totalCost: 2, metadata: { nativeSessionId: 'kid' } }, { totalCost: 1, metadata: { nativeSessionId: 'root' } }],
+    [{ id: 'fa', langfuseProject: 'a' }]);
+  assert.equal(traced.find(t => t.session === 'root').turns, 2);
+  const tree = agentTree([{ session: 'root', pane: 'p1', status: 'working', label: 'tab', kind: 'claude' }, { session: 'untraced', pane: 'p2', status: 'idle' }], traced, now);
+  assert.deepEqual(tree.map(n => n.session), ['root', 'untraced']);   // the month-old session is dropped
+  const root = tree[0];
+  assert.equal(root.live, true);
+  assert.equal(root.children[0].agentName, 'general-purpose');
+  assert.equal(root.treeCost, 3);
+  assert.equal(tree[1].traced, false);
+});
