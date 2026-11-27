@@ -1,0 +1,151 @@
+'use strict';
+// The console page. It renders one snapshot from /api/snapshot and keeps no state
+// beyond the current route: #/<factory id or "all">/<page>.
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Employees'], ['spend', 'Spend'], ['runs', 'Runs']];
+const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
+let snap = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => '$' + (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const hours = h => h == null ? '–' : h < 1 ? Math.round(h * 60) + 'm' : h < 48 ? h.toFixed(1) + 'h' : (h / 24).toFixed(1) + 'd';
+const ago = iso => { if (!iso) return 'never'; const m = (Date.now() - Date.parse(iso)) / 6e4; return m < 60 ? Math.round(m) + 'm ago' : m < 2880 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+const route = () => { const [, scope = 'all', page = 'home'] = location.hash.split('/'); return { scope, page }; };
+const scoped = () => { const { scope } = route(); return scope === 'all' ? snap.factories : snap.factories.filter(f => f.id === scope); };
+const medianOf = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const sum = (fs, fn) => fs.reduce((n, f) => n + (fn(f) || 0), 0);
+const link = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+const merge = (fs, pick) => { const out = {}; for (const f of fs) for (const [k, v] of Object.entries(pick(f) || {})) { const e = out[k] || (out[k] = { cost: 0, tokens: 0, calls: 0 }); e.cost += v.cost; e.tokens += v.tokens; e.calls += v.calls; } return out; };
+
+// Sources that failed are named on every page, so a missing number is never read as zero.
+function sourceNotes(fs) {
+  const notes = [];
+  for (const f of fs) for (const [src, err] of Object.entries(f.sources)) if (err) notes.push(`${f.name}: ${src} unavailable (${err})`);
+  return notes.length ? `<p class="note">${notes.map(esc).join(' · ')}</p>` : '';
+}
+
+function home(fs) {
+  const needs = fs.flatMap(f => f.needsYou.map(n => ({ ...n, name: f.name })));
+  const running = sum(fs, f => f.agents.filter(a => a.status === 'working').length);
+  const agents = sum(fs, f => f.agents.length);
+  const flight = fs.flatMap(f => f.tickets.ok ? f.tickets.inFlight.map(t => ({ ...t, name: f.name })) : []);
+  return `
+  <div class="status ${needs.length ? 'warn' : 'ok'}"><span class="dot ${needs.length ? 'blocked' : 'done'}"></span>
+    ${needs.length ? `${needs.length} thing${needs.length > 1 ? 's' : ''} wait on you` : 'Nothing waits on you'} · ${running} of ${agents} agents working</div>
+  <div class="cards">
+    <div class="card"><label>Landed today</label><b>${sum(fs, f => f.prs.ok && f.prs.mergedToday.length)}</b><span>PRs merged · ${sum(fs, f => f.prs.ok && f.prs.merged7d.length)} in 7 days</span></div>
+    <div class="card"><label>Agents</label><b>${running}</b><span>working of ${agents} open</span></div>
+    <div class="card"><label>Queued</label><b>${sum(fs, f => f.tickets.ok && f.tickets.queued)}</b><span>tickets ready · ${sum(fs, f => f.tickets.ok && f.tickets.backlog)} in backlog</span></div>
+    <div class="card"><label>Spent today</label><b>${money(sum(fs, f => f.spend.ok && f.spend.today))}</b><span>${money(sum(fs, f => f.spend.ok && f.spend.d7))} in 7 days</span></div>
+  </div>
+  <h3>Needs you <small>${needs.length}</small></h3>
+  <div class="list">${needs.length ? needs.map(n => `<div class="row"><span class="tag ${n.kind === 'agent' ? 'warn' : ''}">${esc(n.kind)}</span><span class="tag">${esc(n.name)}</span><span class="grow">${link(n.url, n.text)}</span></div>`).join('') : '<div class="empty">Nothing needs you.</div>'}</div>
+  ${route().scope === 'all' ? `<h3>Factories</h3><div class="list"><table><tr><th>Factory</th><th class="r">Needs you</th><th class="r">Working</th><th class="r">Landed 7d</th><th class="r">In flight</th><th>Bottleneck (7d)</th><th class="r">Spent 7d</th></tr>
+    ${fs.map(f => `<tr><td><a href="#/${f.id}/home">${esc(f.name)}</a>${f.brain ? ' <span class="tag">brain</span>' : ''}</td><td class="r">${f.needsYou.length}</td><td class="r">${f.agents.filter(a => a.status === 'working').length} / ${f.agents.length}</td>
+      <td class="r">${f.prs.ok ? f.prs.merged7d.length : '–'}</td><td class="r">${f.tickets.ok ? f.tickets.inFlight.length : '–'}</td><td>${f.tickets.ok && f.tickets.bottleneck ? `${esc(f.tickets.bottleneck.state)} · ${hours(f.tickets.bottleneck.hours)}` : '–'}</td><td class="r">${f.spend.ok ? money(f.spend.d7) : '–'}</td></tr>`).join('')}</table></div>` : ''}
+  <h3>In flight <small>${flight.length} tickets being worked</small></h3>
+  <div class="list">${flight.length ? flight.slice(0, 40).map(t => `<div class="row"><span class="tag">${esc(t.id)}</span><span class="grow">${link(t.url, t.title)}</span><span class="tag">${esc(t.state)}</span><span class="muted num">${ago(t.updatedAt)}</span></div>`).join('') : '<div class="empty">No ticket is in a started state.</div>'}</div>`;
+}
+
+function flow(fs) {
+  const hrs = {};
+  for (const f of fs) if (f.tickets.ok) for (const [s, h] of Object.entries(f.tickets.timeInState)) hrs[s] = (hrs[s] || 0) + h;
+  const states = Object.entries(hrs).sort((a, b) => b[1] - a[1]);
+  const total = states.reduce((n, [, h]) => n + h, 0);
+  const counts = {};
+  for (const f of fs) if (f.tickets.ok) for (const [s, n] of Object.entries(f.tickets.byState)) counts[s] = (counts[s] || 0) + n;
+  const open = fs.flatMap(f => f.prs.ok ? f.prs.open.map(p => ({ ...p, name: f.name })) : []);
+  const partial = fs.some(f => f.tickets.ok && f.tickets.partial);
+  return `
+  <div class="cards">
+    <div class="card"><label>PR opened → merged</label><b>${hours(medianOf(fs.flatMap(f => f.prs.ok ? f.prs.merged7d.map(p => (Date.parse(p.mergedAt) - Date.parse(p.createdAt)) / 36e5) : [])))}</b><span>median, 7 days</span></div>
+    <div class="card"><label>Landed</label><b>${sum(fs, f => f.tickets.ok && f.tickets.landed7d)}</b><span>tickets done in 7 days</span></div>
+    <div class="card"><label>Open PRs</label><b>${open.length}</b><span>${open.filter(p => p.checks === 'failing').length} failing checks</span></div>
+    <div class="card"><label>Blocked</label><b>${sum(fs, f => f.tickets.ok && f.tickets.blocked.length)}</b><span>tickets</span></div>
+  </div>
+  <h3>Where the time went <small>ticket-hours per state, last 7 days</small></h3>
+  <div class="list">${states.length ? `<div class="bar">${states.map(([s, h], i) => `<i style="width:${h / total * 100}%;background:${COLORS[i % COLORS.length]}" title="${esc(s)}"></i>`).join('')}</div>
+    <div class="legend">${states.map(([s, h], i) => `<div><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span><span class="grow">${esc(s)}${i === 0 ? ' <span class="tag warn">bottleneck</span>' : ''}</span><span class="num muted">${Math.round(h / total * 100)}% · ${hours(h)}</span></div>`).join('')}</div>` : '<div class="empty">No ticket moved through a working state in the last 7 days.</div>'}</div>
+  <p class="note">Each ticket counts for the hours it sat in a state, so ten tickets waiting a day each read as 240 hours.${partial ? ' Only the 60 most recently updated tickets per factory are counted.' : ''}</p>
+  <div class="grid2"><div><h3>Tickets by state now</h3><div class="list"><table>${Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td class="r">${n}</td></tr>`).join('') || '<tr><td class="muted">No open tickets.</td></tr>'}</table></div></div>
+  <div><h3>Open pull requests</h3><div class="list">${open.length ? open.map(p => `<div class="row"><span class="tag ${p.checks === 'failing' ? 'bad' : p.checks === 'passing' ? 'ok' : ''}">${esc(p.checks)}</span><span class="grow">${link(p.url, `#${p.number} ${p.title}`)}</span><span class="muted num">${ago(p.createdAt)}</span></div>`).join('') : '<div class="empty">No open pull requests.</div>'}</div></div></div>`;
+}
+
+function employees(fs) {
+  const rows = fs.flatMap(f => f.agents.map(a => ({ ...a, name: f.name })));
+  const order = { blocked: 0, working: 1, done: 2, idle: 3 };
+  rows.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
+  const by = k => rows.reduce((m, a) => (m[a[k] || 'none'] = (m[a[k] || 'none'] || 0) + 1, m), {});
+  const st = by('status'), un = route().scope === 'all' ? snap.unassignedAgents : [];
+  return `
+  <div class="cards">${['working', 'blocked', 'done', 'idle'].map(s => `<div class="card"><label><span class="dot ${s}"></span> ${s}</label><b>${st[s] || 0}</b></div>`).join('')}</div>
+  <h3>Agents <small>${rows.length} open sessions</small></h3>
+  <div class="list"><table><tr><th></th><th>Tab</th><th>Persona</th><th>Harness</th><th>Factory</th><th>Working on</th></tr>
+  ${rows.map(a => `<tr><td><span class="dot ${esc(a.status)}" title="${esc(a.status)}"></span></td><td>${esc(a.label || a.pane)}</td><td>${a.persona ? `<span class="tag">${esc(a.persona)}</span>` : '<span class="muted">none</span>'}</td><td>${esc(a.kind)}</td><td>${esc(a.name)}</td><td class="muted">${esc(a.title)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No agent is running in this factory.</td></tr>'}</table></div>
+  <p class="note">Persona is read from the tab label, <code>… (persona)</code>. A session started by hand has none.</p>
+  ${un.length ? `<h3>Outside every factory <small>${un.length} agents in checkouts that are not registered</small></h3><div class="list">${un.map(a => `<div class="row"><span class="dot ${esc(a.status)}"></span><span class="grow">${esc(a.title || a.pane)}</span><span class="tag">${esc(a.cwd)}</span></div>`).join('')}</div>` : ''}`;
+}
+
+function breakdown(title, map) {
+  const rows = Object.entries(map).sort((a, b) => b[1].cost - a[1].cost).slice(0, 12);
+  return `<div><h3>${title}</h3><div class="list"><table><tr><th></th><th class="r">Cost</th><th class="r">Calls</th><th class="r">Tokens</th></tr>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${money(v.cost)}</td><td class="r">${v.calls}</td><td class="r">${(v.tokens / 1e6).toFixed(1)}M</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No traced calls.</td></tr>'}</table></div></div>`;
+}
+
+function spend(fs) {
+  const ok = fs.filter(f => f.spend.ok);
+  const days = merge(ok, f => f.spend.byDay);
+  const span = (ok[0] && ok[0].spend.windowDays) || 14;
+  const keys = Array.from({ length: span }, (_, i) => { const d = new Date(Date.now() - (span - 1 - i) * 864e5); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); });
+  const max = Math.max(1e-9, ...keys.map(k => (days[k] || {}).cost || 0));
+  const landed = sum(fs, f => f.prs.ok && f.prs.merged7d.length), d7 = sum(ok, f => f.spend.d7);
+  const untraced = fs.filter(f => f.spend.ok && !f.spend.calls).map(f => f.name);
+  const stale = ok.filter(f => f.spend.calls).map(f => `${f.name} last traced ${ago(f.spend.lastSeen)}`);
+  return `
+  <div class="cards">
+    <div class="card"><label>Today</label><b>${money(sum(ok, f => f.spend.today))}</b></div>
+    <div class="card"><label>Last 7 days</label><b>${money(d7)}</b></div>
+    <div class="card"><label>Last ${span} days</label><b>${money(sum(ok, f => f.spend.d14))}</b><span>${sum(ok, f => f.spend.calls)} model calls</span></div>
+    <div class="card"><label>Cost per landed PR</label><b>${landed ? money(d7 / landed) : '–'}</b><span>7 days</span></div>
+  </div>
+  <p class="note">From Langfuse traces, so this is only what was traced. ${untraced.length ? `No traces at all from: ${esc(untraced.join(', '))}. ` : ''}${esc(stale.join(' · '))}${sum(ok, f => f.spend.unpriced) ? ` · ${sum(ok, f => f.spend.unpriced)} calls have no price in Langfuse and count as $0.` : ''}</p>
+  <h3>Per day</h3><div class="list"><div class="spark">${keys.map(k => `<i style="height:${((days[k] || {}).cost || 0) / max * 100}%" title="${k}: ${money((days[k] || {}).cost)}"></i>`).join('')}</div><div class="axis"><span>${keys[0]}</span><span>${keys[keys.length - 1]}</span></div></div>
+  <div class="grid2">${breakdown('By model', merge(ok, f => f.spend.byModel))}${breakdown('By persona', merge(ok, f => f.spend.byPersona))}</div>
+  <div class="grid2">${breakdown('By ticket', merge(ok, f => f.spend.byTicket))}<div><h3>By factory</h3><div class="list"><table><tr><th></th><th class="r">7 days</th><th class="r">${span} days</th></tr>${ok.map(f => `<tr><td>${esc(f.name)}</td><td class="r">${money(f.spend.d7)}</td><td class="r">${money(f.spend.d14)}</td></tr>`).join('')}</table></div>
+  ${snap.langfuseUrl ? `<p class="note">${link(snap.langfuseUrl, 'Open Langfuse')} for traces, skills and per-session detail.</p>` : ''}</div></div>`;
+}
+
+function runs(fs) {
+  const have = fs.filter(f => f.orchestrator.ok && f.orchestrator.present);
+  if (!have.length) return `<div class="list"><div class="empty">No orchestrator record yet. A factory gets one at <code>.agent-brain/orchestrator.db</code> the first time a session is started with <code>/orchestrator</code>; its sessions and routing decisions then appear here.</div></div>`;
+  const sessions = have.flatMap(f => f.orchestrator.sessions.map(s => ({ ...s, name: f.name })));
+  const decisions = have.flatMap(f => f.orchestrator.decisions.map(d => ({ ...d, name: f.name })));
+  return `<h3>Sessions <small>${sessions.length}</small></h3><div class="list"><table><tr><th>Session</th><th>Persona</th><th>Ticket</th><th>Status</th><th>Model</th><th class="r">Compactions</th><th class="r">Active</th></tr>
+  ${sessions.map(s => `<tr><td>S${s.id} ${esc(s.title)}${s.held ? ' <span class="tag warn">held prompt</span>' : ''}</td><td>${esc(s.persona || '–')}</td><td>${esc(s.ticket || '–')}</td><td>${esc(s.status)}</td><td>${esc(s.model || s.harness)}</td><td class="r">${s.compactions}</td><td class="r">${ago(s.last_active_at)}</td></tr>`).join('')}</table></div>
+  <h3>Routing decisions</h3><div class="list">${decisions.map(d => `<div class="row"><span class="tag">${esc(d.action)}</span><span class="grow" title="${esc(d.reason)}">${esc(d.request)}</span><span class="muted">${esc(d.outcome || '')}</span><span class="muted num">${ago(d.at)}</span></div>`).join('') || '<div class="empty">None recorded.</div>'}</div>`;
+}
+
+const VIEWS = { home, flow, employees, spend, runs };
+
+function render() {
+  if (!snap) return;
+  const { scope, page } = route();
+  document.getElementById('side').innerHTML = `<h1><i></i>Megafactory</h1>
+    <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${snap.totals.needsYou ? `<span class="badge">${snap.totals.needsYou}</span>` : ''}</a>
+    <h2>Factories</h2>${snap.factories.map(f => `<a href="#/${f.id}/${page}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
+  document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
+  document.getElementById('stamp').textContent = 'as of ' + new Date(snap.generatedAt).toLocaleTimeString();
+  const fs = scoped();
+  document.getElementById('view').innerHTML = (VIEWS[page] || home)(fs) + sourceNotes(fs);
+}
+
+async function load(fresh) {
+  try {
+    const res = await fetch('/api/snapshot' + (fresh ? '?fresh' : ''));
+    const body = await res.json();
+    if (body.error) throw new Error(body.error);
+    snap = body; render();
+  } catch (e) { document.getElementById('stamp').textContent = 'refresh failed: ' + e.message; }
+}
+
+window.addEventListener('hashchange', render);
+document.getElementById('refresh').addEventListener('click', () => load(true));
+load(); setInterval(load, 30000);

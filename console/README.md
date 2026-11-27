@@ -1,0 +1,58 @@
+# Console
+
+The megafactory's page: one place to see every factory's output, bottleneck, employees and cost.
+
+A **factory** is a project that runs under the brain. The **megafactory** is this repository: it pulls from every factory registered with it and adds them up. The brain is itself a factory and is registered like any other, with `--brain`.
+
+The console is source-only. It is never installed into a project, it holds no state of its own, and it changes nothing it reads.
+
+## Run it
+
+```bash
+node console/bin/console.js register ~/code/my-project      # once per factory
+node console/bin/console.js serve                           # http://localhost:4517
+```
+
+Node 22.5 or newer; no dependencies. Inside Sheprd, open it beside the terminals with `sheprd browser open http://localhost:4517`.
+
+| Command | Does |
+|---|---|
+| `register <path> [--name N] [--repo owner/name] [--linear-team KEY] [--linear-key-from FILE] [--langfuse-project NAME] [--brain]` | adds or replaces a factory; what is not given is read from the checkout (GitHub repository from `origin`, Linear team from `.env`) |
+| `unregister <id\|path>` | removes it |
+| `list` | the registered factories |
+| `snapshot` | prints what the page shows, as JSON |
+| `serve [--port N]` | serves the page on localhost only |
+
+The registry is `~/.config/agent-brain/console/factories.json` (`CONSOLE_HOME` moves it). It holds paths and names, never a credential.
+
+## Where each number comes from
+
+| Shown | Source | Read with |
+|---|---|---|
+| Agents, their state, tab and persona | the Herdr daemon | `herdr agent list`, `herdr tab list`; an agent belongs to the factory whose checkout or worktree it runs in |
+| Pull requests, landed counts, open-to-merge time | GitHub | `gh pr list` |
+| Tickets by state, blocked, time in each state, the bottleneck | Linear | the GraphQL API, with `LINEAR_API_KEY` read from the factory's `.env` (or `--linear-key-from`) at collection time |
+| Cost, calls and tokens by day, model, persona and ticket | Langfuse | Observations API v2, credentials from `~/.config/agent-brain/langfuse.json`; rows are split by the `projectName` the brain's tracing stamps on them |
+| Sessions and routing decisions | the factory's `.agent-brain/orchestrator.db` | `node:sqlite`, read-only |
+
+A source that fails is named at the foot of the page; its numbers show as `–`, never as zero. Spend is only what was traced: a factory without tracing shows none, and the page says which.
+
+**Needs you** lists agents blocked on an answer, tickets in a Blocked state, and open non-draft pull requests whose checks are not still running.
+
+**Where the time went** adds up, per state, the hours each recently updated ticket sat there in the last 7 days. The state with the most hours is marked as the bottleneck. Only the 60 most recently updated tickets per factory are counted.
+
+## Layout
+
+```
+bin/console.js      the CLI
+server.js           one JSON endpoint (/api/snapshot, cached 30 s) and the static page
+lib/registry.js     the registered factories
+lib/snapshot.js     builds the snapshot and the "needs you" list
+lib/collect/        one read-only collector per source
+public/             the page: plain HTML, CSS and JavaScript, no build step
+test/               node --test console/test/console-test.js
+```
+
+## Not here yet
+
+Control (starting, messaging or stopping an agent from the page), scorers, and the learnings inbox.

@@ -18,6 +18,7 @@ package.json     the brain's version (`version`) and the list of what a project 
 CHANGELOG.md     one section per brain version, newest first
 scripts/         validators, the eval runner, and build-brain.js
 infra/           source-only, never installed: dev-machines/ (Terraform, scripts, and policy for the EC2 machines developers work on)
+console/         source-only, never installed: the megafactory's page over every registered factory (console/README.md)
 .claude/commands/ .gemini/commands/ commands/ .pi/prompts/   slash commands: /brain, /brain-status, /orchestrator (plus the upstream set in the first three)
 evals/           trigger and routing evals; every skill needs a case
 docs/            anatomies and per-tool setup guides
@@ -37,6 +38,7 @@ docs/            anatomies and per-tool setup guides
 | Brain version and changelog | `node scripts/validate-changelog.js --base origin/main` |
 | Assemble the brain from `manifest.json` | `node scripts/build-brain.js` → `build/` |
 | Register and prove the telemetry hooks for an agent harness (`runtime/telemetry/README.md`) | `node scripts/agent-brain.js onboard [<harness>]` |
+| Console (the megafactory's page) | `node console/bin/console.js serve`; tests: `node --test console/test/console-test.js` |
 | Flow map (which flows are code, agent, or mixed): edit `docs/flow-map.json`, then | `node scripts/build-flow-map.js` → `docs/flow-map.html` |
 
 ## The interactive flow map is maintained
@@ -69,6 +71,8 @@ This gate applies to the brain repository itself, not automatically to projects 
 4. **Resolve before merge.** Address the required fixes and record their disposition and verification on the PR. Reviews and synthesis must cover the final revision; changed content must receive the applicable review passes and synthesis before merge.
 
 This is mandatory, including for changes already in progress. Local checks or a single review do not satisfy it. Launch each agent with the exact model identifier from `models.json`, authenticated; if a model there is unavailable or its identifier is unclear, stop at that gate and ask the user rather than substitute another model or claim completion. The models are always the latest available: when a newer one ships, change `models.json` (and `project/models.json` for projects) in its own PR, never the prose here; `node scripts/validate-models.js` flags configured model names and common GPT, Claude and Gemini spellings in either AGENTS.md. Each model family runs on one harness, named in the entry's `harness`: Codex models on `pi`, Claude models on `claude` (Claude Code), Gemini models on `agy` (Antigravity; use an id listed by `agy models` that ends in the configured effort), each with that CLI's exact model id and effort. The `artifact-sync` entry runs on `pi` or `claude` only, the harnesses its runner starts. A PR that changes `models.json` is reviewed on the base branch's configuration, unless the owner explicitly approves reviewing it on the proposed one; record that approval on the PR. Do not merge until both independent passes and the third-agent synthesis are complete.
+
+**Exception: `console/`.** A change confined to `console/` does not need the double-pass review or the synthesis: it is source-only, read-only over what it shows, and never reaches a consuming repository. It still goes through a PR with its tests passing (`node --test console/test/console-test.js`). A change that touches anything outside `console/` follows the full workflow.
 
 **Exception: artifact PRs.** A PR opened by the artifact sync (`documentation` W12) skips the two passes and the synthesis only when it is merged with `node skills/documentation/scripts/artifact-sync.js merge --pr <number>`, run in the clone whose sync published it. That command checks the PR's own base and head commits: the same repository, the head branch `<base>-artifacts`, the head commit the sync recorded as published, and changes to the flow map only (`docs/flow-map.json` and `docs/flow-map.html`). It runs `node scripts/build-flow-map.js --check` in a fresh worktree at that head, refuses if GitHub reports any check that is not green, confirms the base and head again, and merges exactly that head. Any other artifact, a Markdown or HTML page or `models.json` included, means the full gate applies. The exemption covers review only, and the code PR it merges into keeps its own final-revision rule.
 
