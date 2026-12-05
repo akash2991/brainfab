@@ -77,3 +77,4 @@ td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .elbow.last { height: 15px; align-self: flex-start; }
 .elbow::after { content: ""; position: absolute; left: 0; top: 14px; width: 12px; border-top: 1px solid #36525b; }
 .dot.ended { background: transparent; border: 1px solid #51666b; }
+.node .col.wide { width: 250px; }

@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['spend', 'Spend'], ['runs', 'Runs']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Runs']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -9,6 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const money = n => '$' + (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const hours = h => h == null ? '–' : h < 1 ? Math.round(h * 60) + 'm' : h < 48 ? h.toFixed(1) + 'h' : (h / 24).toFixed(1) + 'd';
 const ago = iso => { if (!iso) return 'never'; const m = (Date.now() - Date.parse(iso)) / 6e4; return m < 60 ? Math.round(m) + 'm ago' : m < 2880 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; };
+const dur = ms => ms == null ? '–' : ms < 6e4 ? Math.round(ms / 1e3) + 's' : hours(ms / 36e5);
 const route = () => { const [, scope = 'all', page = 'home'] = location.hash.split('/'); return { scope, page }; };
 const scoped = () => { const { scope } = route(); return scope === 'all' ? snap.factories : snap.factories.filter(f => f.id === scope); };
 const medianOf = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -70,6 +71,15 @@ function flow(fs) {
   <div><h3>Open pull requests</h3><div class="list">${open.length ? open.map(p => `<div class="row"><span class="tag ${p.checks === 'failing' ? 'bad' : p.checks === 'passing' ? 'ok' : ''}">${esc(p.checks)}</span><span class="grow">${link(p.url, `#${p.number} ${p.title}`)}</span><span class="muted num">${ago(p.createdAt)}</span></div>`).join('') : '<div class="empty">No open pull requests.</div>'}</div></div></div>`;
 }
 
+// What a session did, from telemetry: prompts, the wait on a person, and its acts.
+function workLine(w) {
+  const bits = [`${w.prompts} prompt${w.prompts === 1 ? '' : 's'}`];
+  if (w.waitMs) bits.push(`waited ${dur(w.waitMs)}`);
+  if (w.acts.commit) bits.push(`${w.acts.commit} commit${w.acts.commit === 1 ? '' : 's'}`);
+  if (w.acts.test) bits.push(`${w.acts.test} test run${w.acts.test === 1 ? '' : 's'}${w.testFails ? ` (${w.testFails} failed)` : ''}`);
+  return esc(bits.join(' · '));
+}
+
 function treeNode(n, depth, last) {
   const name = n.label || n.agentName || n.title || (n.session || '').slice(0, 8);
   const sub = [n.live && n.label && n.title ? n.title : null, n.agentName && n.label ? n.agentName : null].filter(Boolean).join(' · ');
@@ -80,6 +90,7 @@ function treeNode(n, depth, last) {
     <span class="col muted">${esc(n.model || n.harness || '')}${n.effort ? ' · ' + esc(n.effort) : ''}</span>
     <span class="col r num">${n.turns == null ? '<span class="muted" title="This session sends no traces">untraced</span>' : n.turns + ' turn' + (n.turns === 1 ? '' : 's')}</span>
     <span class="col r num">${n.cost == null ? '' : money(n.children.length ? n.treeCost : n.cost)}</span>
+    <span class="col wide r muted num">${n.work ? workLine(n.work) : ''}</span>
     <span class="col r muted num">${n.live ? esc(n.status) : ago(n.end)}</span></div>
     ${n.children.map((c, i) => treeNode(c, depth + 1, i === n.children.length - 1)).join('')}`;
 }
@@ -94,7 +105,7 @@ function employees(fs) {
   <div class="cards">${['working', 'blocked', 'done', 'idle'].map(s => `<div class="card"><label><span class="dot ${s}"></span> ${s}</label><b>${st[s] || 0}</b></div>`).join('')}</div>
   ${fs.map(f => `<h3>${esc(f.name)} <small>${f.tree.reduce((s, n) => s + count(n), 0)} agents · ${f.agents.length} live</small></h3>
     <div class="list tree">${f.tree.map(n => treeNode(n, 0, true)).join('') || '<div class="empty">No agent is running and none was traced in the last 7 days.</div>'}</div>`).join('')}
-  <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>
+  <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, and prompts, waits, commits and test runs from the agents' hooks, all joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>
   ${un.length ? `<h3>Outside every factory <small>${un.length} agents in checkouts that are not registered</small></h3><div class="list">${un.map(a => `<div class="row"><span class="dot ${esc(a.status)}"></span><span class="grow">${esc(a.title || a.pane)}</span><span class="tag">${esc(a.cwd)}</span></div>`).join('')}</div>` : ''}`;
 }
 
@@ -136,7 +147,39 @@ function runs(fs) {
   <h3>Routing decisions</h3><div class="list">${decisions.map(d => `<div class="row"><span class="tag">${esc(d.action)}</span><span class="grow" title="${esc(d.reason)}">${esc(d.request)}</span><span class="muted">${esc(d.outcome || '')}</span><span class="muted num">${ago(d.at)}</span></div>`).join('') || '<div class="empty">None recorded.</div>'}</div>`;
 }
 
-const VIEWS = { home, flow, employees, spend, runs };
+function work(fs) {
+  const ok = fs.filter(f => f.work.ok);
+  const t = k => sum(ok, f => f.work[k]);
+  const can = k => sum(ok, f => f.work.can[k]);
+  const sessions = fs.flatMap(f => { const out = []; const walk = n => { if (n.work) out.push({ ...n, name: f.name }); n.children.forEach(walk); }; f.tree.forEach(walk); return out; })
+    .sort((a, b) => b.work.end - a.work.end);
+  const harness = {};
+  for (const f of ok) for (const [h, v] of Object.entries(f.work.byHarness)) { const e = harness[h] || (harness[h] = { sessions: 0, prompts: 0, last: 0 }); e.sessions += v.sessions; e.prompts += v.prompts; e.last = Math.max(e.last, v.last); }
+  const without = fs.filter(f => f.work.ok && !f.work.installed).map(f => f.name);
+  const opt = (k, n) => can(k) ? n : '–';
+  return `
+  <div class="cards">
+    <div class="card"><label>Agents waited on a person</label><b>${dur(t('waitMs'))}</b><span>between a turn ending and the next prompt · ${dur(t('blockedMs'))} at permission prompts</span></div>
+    <div class="card"><label>Times a person stepped in</label><b>${t('prompts')}</b><span>prompts across ${t('sessions')} sessions</span></div>
+    <div class="card"><label>Shipped</label><b>${t('commits')}</b><span>commits · ${t('pushes')} pushes · ${t('prsOpened')} PRs opened · ${t('prsMerged')} merged</span></div>
+    <div class="card"><label>Test runs</label><b>${t('tests')}</b><span>${t('testFails')} failed · ${t('toolFails')} of ${t('tools')} tool calls failed</span></div>
+  </div>
+  <p class="note">Recorded by each agent's own hooks, last ${(ok[0] && ok[0].work.windowDays) || 7} days. Nothing here is reported by an agent.${without.length ? ` The hooks are not in the main checkout of ${esc(without.join(', '))} yet, so only sessions in a worktree that carries them report from there.` : ''}${t('sessions') ? '' : ' No session has reported yet.'}</p>
+  <div class="grid2"><div><h3>Trouble</h3><div class="list"><table>
+    <tr><td>Permission prompts</td><td class="r">${opt('permissions', t('permissions'))}</td></tr>
+    <tr><td>Context compactions</td><td class="r">${opt('compactions', t('compactions'))}</td></tr>
+    <tr><td>Turns that failed</td><td class="r">${opt('failedTurns', t('failedTurns'))}</td></tr>
+    <tr><td>Agents launched by agents</td><td class="r">${t('launches')}</td></tr></table></div>
+    <p class="note">A dash means no session in view ran on a harness that can report it.</p></div>
+  <div><h3>By harness</h3><div class="list"><table><tr><th></th><th class="r">Sessions</th><th class="r">Prompts</th><th class="r">Last event</th></tr>
+    ${Object.entries(harness).sort((a, b) => b[1].sessions - a[1].sessions).map(([h, v]) => `<tr><td>${esc(h)}</td><td class="r">${v.sessions}</td><td class="r">${v.prompts}</td><td class="r">${ago(new Date(v.last).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No harness has reported.</td></tr>'}</table></div></div></div>
+  <h3>Sessions <small>${sessions.length}</small></h3>
+  <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Prompts</th><th class="r">Waited</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
+  ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td>
+    <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
+}
+
+const VIEWS = { home, flow, employees, work, spend, runs };
 
 function render() {
   if (!snap) return;

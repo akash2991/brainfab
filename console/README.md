@@ -34,6 +34,7 @@ The registry is `~/.config/agent-brain/console/factories.json` (`CONSOLE_HOME` m
 | Tickets by state, blocked, time in each state, the bottleneck | Linear | the GraphQL API, with `LINEAR_API_KEY` read from the factory's `.env` (or `--linear-key-from`) at collection time |
 | Cost, calls and tokens by day, model, persona and ticket | Langfuse | Observations API v2, credentials from `~/.config/agent-brain/langfuse.json`; rows are split by the `projectName` the brain's tracing stamps on them |
 | Sessions and routing decisions | the factory's `.agent-brain/orchestrator.db` | `node:sqlite`, read-only |
+| Work: waits on a person, prompts, commits, pushes, PRs, test runs, failures, which agent started which | Factory telemetry, written by each harness's hooks (`runtime/telemetry/`) | `runtime/telemetry/read.cjs` over `~/.local/state/agent-brain/telemetry/` |
 
 A source that fails is named at the foot of the page; its numbers show as `–`, never as zero. Spend is only what was traced: a factory without tracing shows none, and the page says which.
 

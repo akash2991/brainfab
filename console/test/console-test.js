@@ -104,3 +104,35 @@ test('the agent tree hangs subagents under the session that started them', () =>
   assert.equal(root.treeCost, 3);
   assert.equal(tree[1].traced, false);
 });
+
+test('telemetry sessions land in their factory, fill the tree, and sum only what a harness can report', () => {
+  const { collect } = require('../lib/collect/telemetry');
+  const { agentTree } = require('../lib/snapshot');
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'console-telemetry-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'console-factory-')));
+  const at = min => iso(now - HOUR + min * 60000);
+  const lead = { harness: 'claude', session: 'lead', project: root, pane: 'w1:p1', ticket: 'FAC-1', persona: 'orchestrator' };
+  const kid = { harness: 'antigravity', session: 'kid', project: root, pane: 'w1:p2' };
+  const events = [
+    { t: at(0), event: 'session.start', ...lead }, { t: at(1), event: 'prompt', ...lead },
+    { t: at(2), event: 'tool', ...lead, ok: true, acts: ['spawn'], targets: ['w1:p2'] },
+    { t: at(3), event: 'tool', ...lead, ok: false, acts: ['test'] }, { t: at(4), event: 'tool', ...lead, ok: true, acts: ['commit'] },
+    { t: at(5), event: 'permission', ...lead }, { t: at(6), event: 'turn.end', ...lead }, { t: at(16), event: 'prompt', ...lead },
+    { t: at(3), event: 'session.start', ...kid }, { t: at(4), event: 'invoke', ...kid }, { t: at(5), event: 'turn.end', ...kid },
+    { t: at(1), event: 'prompt', harness: 'pi', session: 'stranger', project: '/somewhere/else' },
+  ];
+  fs.writeFileSync(path.join(store, `events-${iso(now).slice(0, 10)}.jsonl`), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  const out = collect([{ id: 'fa', root }, { id: 'fb', root: os.tmpdir() }], now, { AGENT_BRAIN_TELEMETRY_DIR: store });
+  assert.deepEqual(out.perFactory.fa.map(s => s.session).sort(), ['kid', 'lead']);
+  assert.equal(out.perFactory.fb.length, 0);
+  assert.deepEqual(out.installed, { fa: false, fb: false });
+  const t = out.totals.fa;
+  assert.deepEqual([t.sessions, t.prompts, t.waitMs, t.tests, t.testFails, t.commits, t.launches, t.toolFails, t.tools], [2, 3, 600000, 1, 1, 1, 1, 1, 3]);
+  // Only the Claude session can report a permission prompt; Antigravity's absence is not a zero.
+  assert.deepEqual([t.permissions, t.can.permissions, t.byHarness.antigravity.sessions], [1, 1, 1]);
+
+  const tree = agentTree([{ session: 'lead', pane: 'w1:p1', status: 'working', kind: 'claude' }], [], now, 7, out.perFactory.fa);
+  assert.deepEqual(tree.map(n => n.session), ['lead']);
+  assert.deepEqual([tree[0].persona, tree[0].ticket, tree[0].traced, tree[0].work.prompts], ['orchestrator', 'FAC-1', false, 2]);
+  assert.deepEqual([tree[0].children[0].session, tree[0].children[0].parentFrom, tree[0].children[0].harness, tree[0].children[0].live], ['kid', 'spawn', 'antigravity', false]);
+});
