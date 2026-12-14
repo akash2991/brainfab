@@ -118,14 +118,12 @@ function employees(fs) {
   const all = fs.flatMap(f => f.agents);
   const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
   const count = n => 1 + n.children.reduce((s, c) => s + count(c), 0);
-  const un = route().scope === 'all' ? snap.unassignedAgents : [];
   const untraced = fs.reduce((k, f) => k + f.tree.filter(n => n.live && !n.traced).length, 0);
   return `
   <div class="cards">${['working', 'blocked', 'done', 'idle'].map(s => `<div class="card"><label><span class="dot ${s}"></span> ${s}</label><b>${st[s] || 0}</b></div>`).join('')}</div>
   ${fs.map(f => `<h3>${esc(f.name)} <small>${f.tree.reduce((s, n) => s + count(n), 0)} agents · ${f.agents.length} live</small></h3>
     <div class="list tree">${f.tree.map(n => treeNode(n, 0, true, f.id)).join('') || '<div class="empty">No agent is running and none was traced in the last 7 days.</div>'}</div>`).join('')}
-  <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, and prompts, waits, commits and test runs from the agents' hooks, all joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>
-  ${un.length ? `<h3>Outside every factory <small>${un.length} agents in checkouts that are not registered</small></h3><div class="list">${un.map(a => `<div class="row"><span class="dot ${esc(a.status)}"></span><span class="grow">${esc(a.title || a.pane)}</span><span class="tag">${esc(a.cwd)}</span></div>`).join('')}</div>` : ''}`;
+  <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, and prompts, waits, commits and test runs from the agents' hooks, all joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>`;
 }
 
 function breakdown(title, map) {
