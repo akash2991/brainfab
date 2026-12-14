@@ -10,7 +10,7 @@ function capture(config) {
   const st=fs.lstatSync(config);
   if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
   const c = JSON.parse(fs.readFileSync(config, 'utf8'));
-  const gaps = [], turns = [], sessions = {};
+  const gaps = [], turns = [], sessions = {}, reportDigests = {};
   const db = new DatabaseSync(path.join(c.root, '.agent-brain/orchestrator.db'), {readOnly:true});
   try {
     if (db.prepare('select root from project').get()?.root !== c.root) throw Error('Project identity mismatch');
@@ -43,11 +43,13 @@ function capture(config) {
       if(!r || digest(r.request)!==hash){gaps.push(`D${id}: routing evidence unavailable`);continue;}
       routes[id]={session:r.session_id,outcome:r.outcome};
       const s=db.prepare('select id,ticket,status,summary,summary_at,last_active_at from sessions where id=?').get(r.session_id);
-      if(s) sessions[s.id]={status:s.status,ticket:s.ticket,at:s.summary_at||s.last_active_at,prs:[...new Set((s.summary||'').match(/(?:PR\s*#)\d+/gi)||[])],summary:c.summaries?.[digest(s.summary||'')]||null};
+      if(s) reportDigests[s.id]=digest(s.summary||'');
+      if(s) sessions[s.id]={reportedAt:s.summary_at,status:s.status,ticket:s.ticket,at:s.summary_at||s.last_active_at,prs:[...new Set((s.summary||'').match(/(?:PR\s*#)\d+/gi)||[])],summary:c.summaries?.[digest(s.summary||'')]||null};
     }
     const latest=db.prepare('select max(id) as id from decisions').get().id;
     if(latest>Math.max(0,...Object.keys(c.routes).map(Number))) gaps.push('New routing decisions await verified turn attribution');
-    return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps};
+    const brief=require('./outcome-brief').buildBrief(c,{turns,routes,sessions},reportDigests);
+    return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps, brief};
   } finally {db.close();}
 }
 module.exports={capture,digest};

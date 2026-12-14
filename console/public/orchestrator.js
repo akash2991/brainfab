@@ -21,20 +21,20 @@ function card([key,[title,ids,next,reviewedStatus]],items){const {sessions={},ro
  const evidence=disclosure(n,`History & evidence (${scoped.length} turns)`, 'topic-'+key);
  add(evidence,'small',ids.map(i=>routes[i]?`D${i} → S${routes[i].session} (${routes[i].outcome})`:`D${i}: unavailable`).join(' · ')||'No verified routing decision.');turns(evidence,scoped,key+'-');
 }
-function draw(restore=false){const open=restore?[...view.querySelectorAll('details[open]')].map(n=>n.id):[];const focused=restore?document.activeElement?.id:null;
- view.replaceChildren();const section=location.hash.slice(1)||'asks';const mode=section==='history'?'history':section==='sessions'||/^session-\d+$/.test(section)?'sessions':'asks';
+function draw(restore=false){const toggles=restore?[...view.querySelectorAll('details')].map(n=>[n.id,n.open]):[];const focused=restore?document.activeElement?.id:null;
+ view.replaceChildren();const section=location.hash.slice(1)||'brief';const mode=section==='history'||section.startsWith('turn-')?'history':section==='sessions'||/^session-\d+$/.test(section)?'sessions':section==='asks'?'asks':'brief';
  for(const a of document.querySelectorAll('nav a')){if(a.hash==='#'+mode)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
- const items=data.turns||[];if(mode==='history'){add(view,'h2','Chronological history');turns(view,items,'all-');}
+ const items=data.turns||[];if(mode==='brief'){drawBrief(data);}else if(mode==='history'){add(view,'h2','Chronological history');const one=section.startsWith('turn-');turns(view,one?items.filter(t=>t.id===section.slice(5)):items,'all-');if(one){const entry=view.querySelector('details');if(entry)entry.open=true;anchor(view,'Full chronology','history');}}
  else if(mode==='sessions'){const selected=section.match(/^session-(\d+)$/)?.[1];for(const [id,s] of Object.entries(data.sessions||{}))if(!selected||selected===id)session(view,id,s);if(selected)anchor(view,'All linked sessions','sessions').id='all-sessions';}
  else{const lastAsk=k=>items.findLast(t=>t.role==='user'&&t.topics.includes(k))?.at||'';
  const groups=Object.entries(data.topics||{}).sort(([a],[b])=>lastAsk(b).localeCompare(lastAsk(a)));page=Math.max(0,Math.min(page,Math.ceil(groups.length/size)-1));
  if(groups.length){const pager=add(view,'div','','pager');const move=(label,delta,disabled)=>{const b=add(pager,'button',label);b.id='page-'+label;b.disabled=disabled;b.onclick=()=>{page+=delta;draw();(el(b.id).disabled?el('page-'+(delta===1?'Previous':'Next')):el(b.id)).focus();};};
  move('Previous',-1,page===0);add(pager,'span',`${page*size+1}–${Math.min(groups.length,(page+1)*size)} of ${groups.length} asks · newest first`);move('Next',1,(page+1)*size>=groups.length);
  for(const group of groups.slice(page*size,(page+1)*size))card(group,items);}else add(view,'p','No reviewed asks available.');}
- for(const id of open){const n=el(id);if(n)n.open=true;}if(focused)el(focused)?.focus({preventScroll:true});
+ for(const [id,open] of toggles){const n=el(id);if(n)n.open=open;}if(focused)el(focused)?.focus({preventScroll:true});
 }
-async function refresh(){try{const r=await fetch('/api/orchestrator',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();const key=JSON.stringify(d)+Math.floor(Date.now()/60000);if(key===previous)return;previous=key;data=d;
+async function refresh(){try{const r=await fetch('/api/orchestrator',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();const key=JSON.stringify(d)+Math.floor(Date.now()/60000);if(key===previous)return;previous=key;data=d;updateNotice(d);
  el('coverage').textContent=`${Object.keys(d.topics||{}).length} grouped asks · ${Object.keys(d.sessions||{}).length} linked sessions · Project-private`;
  const g=el('gaps');g.hidden=!d.gaps?.length;g.querySelector('summary').textContent=`${d.gaps?.length||0} coverage notices`;const list=g.querySelector('ul');list.replaceChildren();for(const gap of d.gaps||[])add(list,'li',gap);draw(true);
- }catch{data={};previous=null;el('coverage').textContent='Private capture unavailable.';el('gaps').hidden=true;draw();}}
+ }catch{data={};previous=null;updateNotice(data);el('coverage').textContent='Private capture unavailable.';el('gaps').hidden=true;draw();}}
 addEventListener('hashchange',()=>{draw();view.tabIndex=-1;view.focus();});refresh();setInterval(refresh,30000);
