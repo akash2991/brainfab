@@ -20,6 +20,21 @@ function serve({ port = 4517 } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
+    if (url.pathname === '/api/orchestrator') {
+      const host = req.headers.host;
+      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '') ||
+          (req.headers.origin && req.headers.origin !== `http://${host}`) ||
+          req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403).end(); return; }
+      res.setHeader('Cache-Control','no-store');
+      res.setHeader('X-Content-Type-Options','nosniff');
+      res.setHeader('Content-Type','application/json');
+      try {
+        const config = process.env.FACTORY_PRIVATE_PARENT;
+        if (!config) throw Error();
+        res.end(JSON.stringify(require('./lib/orchestrator').capture(config)));
+      } catch { res.end(JSON.stringify({gaps:['Private parent not configured, unavailable, or identity changed. No fallback source.']})); }
+      return;
+    }
     if (url.pathname === '/api/snapshot') {
       try {
         const body = await snapshot(url.searchParams.has('fresh'));

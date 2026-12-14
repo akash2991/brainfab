@@ -1,0 +1,53 @@
+'use strict';
+// Local opt-in only. No transcript discovery, provider calls, or worker lookups.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+const digest = s => crypto.createHash('sha256').update(s).digest('hex');
+function capture(config) {
+  const st=fs.lstatSync(config);
+  if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
+  const c = JSON.parse(fs.readFileSync(config, 'utf8'));
+  const gaps = [], turns = [], sessions = {};
+  const db = new DatabaseSync(path.join(c.root, '.agent-brain/orchestrator.db'), {readOnly:true});
+  try {
+    if (db.prepare('select root from project').get()?.root !== c.root) throw Error('Project identity mismatch');
+    const file = db.prepare('select agent_session from owner').get()?.agent_session;
+    const dir = path.join(os.homedir(), '.pi/agent/sessions', '--'+c.root.split('/').filter(Boolean).join('-')+'--');
+    if (!file || path.dirname(file)!==dir || !/^[\w.-]+\.jsonl$/.test(path.basename(file)) || !path.basename(file).endsWith('_'+c.parent+'.jsonl') || fs.realpathSync(file)!==file) throw Error('Pinned parent unavailable');
+    const rows = fs.readFileSync(file,'utf8').trimEnd().split('\n');
+    const header = JSON.parse(rows.shift());
+    if (header.type!=='session' || header.id!==c.parent || header.cwd!==c.root) throw Error('Parent identity mismatch');
+    let started = false;
+    const seen = new Set();
+    for (const line of rows) {
+      let e; try { e=JSON.parse(line); } catch { gaps.push('Incomplete transcript record'); continue; }
+      if (e.id===c.first) started=true;
+      if (!started || e.type!=='message' || seen.has(e.id)) continue;
+      const m=e.message;
+      if (!(m.role==='user' || m.role==='assistant')) continue;
+      const text=(Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
+      if (!text) continue;
+      seen.add(e.id);
+      const note=c.turns[e.id], verified=note && note.digest===digest(text);
+      turns.push({id:e.id,at:e.timestamp,role:m.role,text:verified?note.text:null,topics:verified?note.topics:[]});
+      if (!verified) gaps.push(`${e.id}: text and routing await privacy review`);
+    }
+    if (!started) gaps.push('First handoff missing');
+    for(const id of Object.keys(c.turns)) if(!seen.has(id)) gaps.push(`${id}: expected public turn missing`);
+    const routes={};
+    for(const [id,hash] of Object.entries(c.routes)) {
+      const r=db.prepare('select request,session_id,outcome from decisions where id=?').get(Number(id));
+      if(!r || digest(r.request)!==hash){gaps.push(`D${id}: routing evidence unavailable`);continue;}
+      routes[id]={session:r.session_id,outcome:r.outcome};
+      const s=db.prepare('select id,ticket,status,summary,summary_at,last_active_at from sessions where id=?').get(r.session_id);
+      if(s) sessions[s.id]={status:s.status,ticket:s.ticket,at:s.summary_at||s.last_active_at,prs:[...new Set((s.summary||'').match(/(?:PR\s*#)\d+/gi)||[])],summary:c.summaries?.[digest(s.summary||'')]||null};
+    }
+    const latest=db.prepare('select max(id) as id from decisions').get().id;
+    if(latest>Math.max(0,...Object.keys(c.routes).map(Number))) gaps.push('New routing decisions await verified turn attribution');
+    return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps};
+  } finally {db.close();}
+}
+module.exports={capture,digest};
