@@ -13,7 +13,7 @@ async function check() {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(process.env.CONSOLE_URL || 'http://localhost:4517');
       await page.waitForSelector('#tabs a');
-      const tabs = await page.locator('#tabs a').evaluateAll(links => links.map(a => a.hash));
+      const tabs = await page.locator('#tabs a').evaluateAll(links => links.map(a => a.hash).filter(Boolean));
       assert.ok(tabs.length, 'expected navigation links');
       for (const hash of tabs) {
         await page.locator('#tabs a').filter({ visible: true }).evaluateAll((links, hash) => links.find(a => a.hash === hash).click(), hash);

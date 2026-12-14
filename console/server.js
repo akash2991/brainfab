@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { build } = require('./lib/snapshot');
 
+const { artifactRoutes } = require('./lib/artifact-routes');
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const TTL_MS = 30000;
@@ -20,11 +21,15 @@ function serve({ port = 4517 } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
-    if (url.pathname === '/api/orchestrator') {
+    if (['/api/orchestrator', '/orchestrator.html', '/orchestrator.js'].includes(url.pathname)) {
       const host = req.headers.host;
       if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '') ||
+          req.socket.remoteAddress !== '127.0.0.1' ||
+          Object.keys(req.headers).some(k => k === 'forwarded' || k.startsWith('x-forwarded-')) ||
           (req.headers.origin && req.headers.origin !== `http://${host}`) ||
           req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403).end(); return; }
+    }
+    if (url.pathname === '/api/orchestrator') {
       res.setHeader('Cache-Control','no-store');
       res.setHeader('X-Content-Type-Options','nosniff');
       res.setHeader('Content-Type','application/json');
@@ -42,6 +47,7 @@ function serve({ port = 4517 } = {}) {
       } catch (e) { res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: e.message })); }
       return;
     }
+    if (await artifactRoutes(req, res)) return;
     const file = path.join(PUBLIC, path.normalize(url.pathname === '/' ? '/index.html' : url.pathname));
     if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
     fs.readFile(file, (err, data) => {

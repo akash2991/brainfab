@@ -188,6 +188,10 @@ function render() {
     <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${snap.totals.needsYou ? `<span class="badge">${snap.totals.needsYou}</span>` : ''}</a>
     <h2>Factories</h2>${snap.factories.map(f => `<a href="#/${f.id}/${page}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
   document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
+  const tabs = document.getElementById('tabs');
+  tabs.insertAdjacentHTML('beforeend', '<a href="/orchestrator.html">Orchestrator</a>');
+  const selected = snap.factories.find(f => f.id === scope);
+  if (selected) tabs.insertAdjacentHTML('beforeend', `<a href="/artifacts/${esc(encodeURIComponent(selected.id))}/">Artifacts</a>`);
   document.getElementById('stamp').textContent = 'as of ' + new Date(snap.generatedAt).toLocaleTimeString();
   const fs = scoped();
   const title = page === 'home' ? 'Operations overview' : PAGES.find(([id]) => id === page)?.[1] || 'Overview';
