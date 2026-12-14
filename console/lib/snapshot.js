@@ -71,7 +71,7 @@ async function build(now = Date.now()) {
   const [live, spend, work] = await Promise.all([source(() => herdr.collect()), source(() => langfuse.collect(factories, now)), source(async () => telemetry.collect(factories, now))]);
   const out = await Promise.all(factories.map(async f => {
     const [roots, prs, tickets, orch] = await Promise.all([
-      checkouts(f.root), source(() => github.collect(f, now)), source(() => linear.collect(f, now)), source(async () => orchestrator.collect(f)),
+      checkouts(f.root), source(() => github.collect(f, now)), source(() => linear.collect(f, now)), source(async () => orchestrator.collect(f, live.ok ? live : null)),
     ]);
     const agents = live.ok ? live.agents.filter(a => a.cwd && under(a.cwd, roots)) : [];
     const fac = {

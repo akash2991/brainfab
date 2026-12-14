@@ -7,10 +7,12 @@ const herdr = async (...args) => JSON.parse(await run(process.env.HERDR_BIN_PATH
 async function collect() {
   const [{ agents = [] }, { workspaces = [] }] = await Promise.all([herdr('agent', 'list'), herdr('workspace', 'list')]);
   const tabs = new Map();
+  let inventoryComplete = true;
   await Promise.all(workspaces.map(async w => {
-    try { for (const t of (await herdr('tab', 'list', '--workspace', w.workspace_id)).tabs || []) tabs.set(t.tab_id, t); } catch { /* a workspace that just closed */ }
+    try { for (const t of (await herdr('tab', 'list', '--workspace', w.workspace_id)).tabs || []) tabs.set(t.tab_id, t); } catch { inventoryComplete = false; }
   }));
   return {
+    tabIds: new Set(tabs.keys()), inventoryComplete,
     agents: agents.map(a => {
       const label = (tabs.get(a.tab_id) || {}).label || '';
       const persona = (/\(([a-z][a-z-]*)\)\s*$/.exec(label) || [])[1] || null;

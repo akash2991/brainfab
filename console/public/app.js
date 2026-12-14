@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Runs']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -159,10 +159,9 @@ function runs(fs) {
   const have = fs.filter(f => f.orchestrator.ok && f.orchestrator.present);
   if (!have.length) return `<div class="list"><div class="empty">No orchestrator record yet. A factory gets one at <code>.agent-brain/orchestrator.db</code> the first time a session is started with <code>/orchestrator</code>; its sessions and routing decisions then appear here.</div></div>`;
   const sessions = have.flatMap(f => f.orchestrator.sessions.map(s => ({ ...s, name: f.name })));
-  const decisions = have.flatMap(f => f.orchestrator.decisions.map(d => ({ ...d, name: f.name })));
-  return `<h3>Sessions <small>${sessions.length}</small></h3><div class="list"><table><tr><th>Session</th><th>Persona</th><th>Ticket</th><th>Status</th><th>Model</th><th class="r">Compactions</th><th class="r">Active</th></tr>
-  ${sessions.map(s => `<tr><td>S${s.id} ${esc(s.title)}${s.held ? ' <span class="tag warn">held prompt</span>' : ''}</td><td>${esc(s.persona || '–')}</td><td>${esc(s.ticket || '–')}</td><td>${esc(s.status)}</td><td>${esc(s.model || s.harness)}</td><td class="r">${s.compactions}</td><td class="r">${ago(s.last_active_at)}</td></tr>`).join('')}</table></div>
-  <h3>Routing decisions</h3><div class="list">${decisions.map(d => `<div class="row"><span class="tag">${esc(d.action)}</span><span class="grow" title="${esc(d.reason)}">${esc(d.request)}</span><span class="muted">${esc(d.outcome || '')}</span><span class="muted num">${ago(d.at)}</span></div>`).join('') || '<div class="empty">None recorded.</div>'}</div>`;
+  const filter = location.hash.split('/')[3] || 'all';
+  const shown = sessions.filter(s => filter === 'all' || s.tabState === filter || s.status === filter || (filter === 'parked' && s.status === 'open' && s.tabState === 'closed'));
+  return `<h3>Orchestrator-owned sessions</h3><p>Work status comes from the orchestrator record. Tab and runtime come from Herdr. Closing a tab does not resolve the work.</p><nav aria-label="Filter sessions" class="session-filters">${['all','live','closed','parked','resolved','open'].map(k => `<a href="#/${esc(route().scope)}/runs/${k}" ${filter===k?'aria-current="page"':''}>${k}</a>`).join('')}</nav><p class="note">${shown.length} matching · up to 100 recent records per factory · refreshes every 30 seconds. Parked means open work with a closed tab. <a href="/orchestrator.html#sessions">Reviewed timeline sessions ↗</a></p><div class="list">${shown.map(s => `<article class="session-entry"><div><small>${esc(s.name)} · S${s.id}</small><strong>${esc(s.title)}</strong></div><span>Work: <b>${esc(s.status)}</b></span><span>Tab: <b>${esc(s.tabState || 'unknown')}</b></span><span>Runtime: <b>${esc(s.runtime || 'not observed')}</b></span><small>${esc(s.ticket || '')} · updated ${ago(s.last_active_at)}</small></article>`).join('') || '<div class="empty">No matching sessions.</div>'}</div>`;
 }
 
 function work(fs) {
