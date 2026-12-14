@@ -84,22 +84,36 @@ function workLine(w) {
   return esc(bits.join(' · '));
 }
 
-function treeNode(n, depth, last) {
+const agentHref = (factory, n) => `#/${encodeURIComponent(factory)}/employees/${encodeURIComponent(n.session)}`;
+function treeNode(n, depth, last, factory) {
   const name = n.label || n.agentName || n.title || (n.session || '').slice(0, 8);
   const sub = [n.live && n.label && n.title ? n.title : null, n.agentName && n.label ? n.agentName : null].filter(Boolean).join(' · ');
   const rail = depth ? `<span class="rail" style="width:${(depth - 1) * 22}px"></span><span class="elbow ${last ? 'last' : ''}"></span>` : '';
   return `<div class="node">${rail}<span class="dot ${esc(n.status)}" title="${esc(n.status)}"></span>
-    <span class="grow"><b>${esc(name)}</b>${sub ? ` <span class="muted">${esc(sub)}</span>` : ''}${n.children.length ? ` <span class="tag">${n.children.length} subagent${n.children.length > 1 ? 's' : ''}</span>` : ''}</span>
+    <span class="grow"><a href="${esc(agentHref(factory,n))}"><b>${esc(name)}</b></a>${sub ? ` <span class="muted">${esc(sub)}</span>` : ''}${n.children.length ? ` <span class="tag">${n.children.length} subagent${n.children.length > 1 ? 's' : ''}</span>` : ''}</span>
     ${n.persona ? `<span class="tag">${esc(n.persona)}</span>` : ''}${n.ticket ? `<span class="tag">${esc(n.ticket)}</span>` : ''}
     <span class="col muted">${esc(n.model || n.harness || '')}${n.effort ? ' · ' + esc(n.effort) : ''}</span>
     <span class="col r num">${n.turns == null ? '<span class="muted" title="This session sends no traces">untraced</span>' : n.turns + ' turn' + (n.turns === 1 ? '' : 's')}</span>
     <span class="col r num">${n.cost == null ? '' : money(n.children.length ? n.treeCost : n.cost)}</span>
     <span class="col wide r muted num">${n.work ? workLine(n.work) : ''}</span>
     <span class="col r muted num">${n.live ? esc(n.status) : ago(n.end)}</span></div>
-    ${n.children.map((c, i) => treeNode(c, depth + 1, i === n.children.length - 1)).join('')}`;
+    ${n.children.map((c, i) => treeNode(c, depth + 1, i === n.children.length - 1, factory)).join('')}`;
 }
 
 function employees(fs) {
+  const selected = location.hash.split('/')[3];
+  if (selected) {
+    const f = fs[0], nodes = new Map();
+    function visit(n, parent) { nodes.set(encodeURIComponent(n.session), {n,parent}); n.children.forEach(c => visit(c,n)); }
+    (f?.tree || []).forEach(n => visit(n,null));
+    const hit = nodes.get(selected), back = `<a href="#/${esc(encodeURIComponent(f?.id || 'all'))}/employees">← Agent tree</a>`;
+    if (!hit) return `${back}<p>Session not present in this snapshot.</p>`;
+    const {n,parent} = hit, name = a => a.label || a.agentName || a.session;
+    const jump = a => `<a href="${esc(agentHref(f.id,a))}">${esc(name(a))}</a>`;
+    const elapsed = Date.parse(n.end) - Date.parse(n.start);
+    const fields = [['Harness',n.harness],['Model',n.model],['Thinking effort',n.effort],['Observed turns',n.turns],['Observed span',Number.isFinite(elapsed) && elapsed >= 0 ? dur(elapsed) : null],['Status',n.status],['Ticket',n.ticket]];
+    return `${back}<h3>${esc(name(n))}</h3><div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div><h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Automatic refresh pauses here; Refresh updates this session.</p>`;
+  }
   const all = fs.flatMap(f => f.agents);
   const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
   const count = n => 1 + n.children.reduce((s, c) => s + count(c), 0);
@@ -108,7 +122,7 @@ function employees(fs) {
   return `
   <div class="cards">${['working', 'blocked', 'done', 'idle'].map(s => `<div class="card"><label><span class="dot ${s}"></span> ${s}</label><b>${st[s] || 0}</b></div>`).join('')}</div>
   ${fs.map(f => `<h3>${esc(f.name)} <small>${f.tree.reduce((s, n) => s + count(n), 0)} agents · ${f.agents.length} live</small></h3>
-    <div class="list tree">${f.tree.map(n => treeNode(n, 0, true)).join('') || '<div class="empty">No agent is running and none was traced in the last 7 days.</div>'}</div>`).join('')}
+    <div class="list tree">${f.tree.map(n => treeNode(n, 0, true, f.id)).join('') || '<div class="empty">No agent is running and none was traced in the last 7 days.</div>'}</div>`).join('')}
   <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, and prompts, waits, commits and test runs from the agents' hooks, all joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>
   ${un.length ? `<h3>Outside every factory <small>${un.length} agents in checkouts that are not registered</small></h3><div class="list">${un.map(a => `<div class="row"><span class="dot ${esc(a.status)}"></span><span class="grow">${esc(a.title || a.pane)}</span><span class="tag">${esc(a.cwd)}</span></div>`).join('')}</div>` : ''}`;
 }
@@ -214,4 +228,4 @@ async function load(fresh) {
 
 window.addEventListener('hashchange', render);
 document.getElementById('refresh').addEventListener('click', () => load(true));
-load(); setInterval(load, 30000);
+load(); setInterval(() => { if (!(route().page === 'employees' && location.hash.split('/')[3])) load(); }, 30000);
