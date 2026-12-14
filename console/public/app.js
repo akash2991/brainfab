@@ -38,6 +38,10 @@ function home(fs) {
     <div class="card"><label>Queued</label><b>${sum(fs, f => f.tickets.ok && f.tickets.queued)}</b><span>tickets ready · ${sum(fs, f => f.tickets.ok && f.tickets.backlog)} in backlog</span></div>
     <div class="card"><label>Spent today</label><b>${money(sum(fs, f => f.spend.ok && f.spend.today))}</b><span>${money(sum(fs, f => f.spend.ok && f.spend.d7))} in 7 days</span></div>
   </div>
+  <section class="floor"><div class="floor-heading"><span class="eyebrow">Live operations</span><h3>Factory floor</h3><p>Select a station to inspect its agents.</p></div><div class="stations">${fs.map(f => {
+    const active = f.agents.filter(a => a.status === 'working').length;
+    return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} working · ${f.agents.length} open`}</span></a>`;
+  }).join('') || '<p>No registered stations.</p>'}</div></section>
   <h3>Needs you <small>${needs.length}</small></h3>
   <div class="list">${needs.length ? needs.map(n => `<div class="row"><span class="tag ${n.kind === 'agent' ? 'warn' : ''}">${esc(n.kind)}</span><span class="tag">${esc(n.name)}</span><span class="grow">${link(n.url, n.text)}</span></div>`).join('') : '<div class="empty">Nothing needs you.</div>'}</div>
   ${route().scope === 'all' ? `<h3>Factories</h3><div class="list"><table><tr><th>Factory</th><th class="r">Needs you</th><th class="r">Working</th><th class="r">Landed 7d</th><th class="r">In flight</th><th>Bottleneck (7d)</th><th class="r">Spent 7d</th></tr>
@@ -184,7 +188,7 @@ const VIEWS = { home, flow, employees, work, spend, runs };
 function render() {
   if (!snap) return;
   const { scope, page } = route();
-  document.getElementById('side').innerHTML = `<h1><i></i>Megafactory</h1>
+  document.getElementById('side').innerHTML = `<h1><a class="brand" href="#/all/home" aria-label="brainfab home"><i aria-hidden="true"></i>brainfab</a></h1>
     <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${snap.totals.needsYou ? `<span class="badge">${snap.totals.needsYou}</span>` : ''}</a>
     <h2>Factories</h2>${snap.factories.map(f => `<a href="#/${f.id}/${page}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
   document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
@@ -195,7 +199,8 @@ function render() {
   document.getElementById('stamp').textContent = 'as of ' + new Date(snap.generatedAt).toLocaleTimeString();
   const fs = scoped();
   const title = page === 'home' ? 'Operations overview' : PAGES.find(([id]) => id === page)?.[1] || 'Overview';
-  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">Factory console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (VIEWS[page] || home)(fs) + sourceNotes(fs);
+  document.title = `${title} · brainfab`;
+  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (VIEWS[page] || home)(fs) + sourceNotes(fs);
 }
 
 async function load(fresh) {

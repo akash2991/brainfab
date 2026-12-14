@@ -100,6 +100,15 @@ h3 { font-size: 18px; letter-spacing: -.025em; } h3 small { font-size: 12px; }
 .list { overflow-x: auto; } th { background: #e9eee8; white-space: nowrap; }
 .tag.ok { color: #126140; } .tag.bad { color: #9a3325; } .tag.warn { color: #775910; }
 .tree .node { min-width: 800px; } .grid2 { grid-template-columns: repeat(2,minmax(0,1fr)); }
+aside .brand { align-items:center; color:inherit; padding:0; font-size:22px; }
+.floor { margin:20px 0; padding:20px; border-radius:14px; color:#f2f8e9; background-color:#18382f; background-image:radial-gradient(#527262 1px, transparent 1px); background-size:16px 16px; }
+.floor-heading { background:#18382f; width:fit-content; padding:4px 10px 8px 0; }
+.floor .eyebrow,.floor p { color:#c1d7c4; } .floor h3 { font: 32px Georgia,serif; margin:3px 0; } .floor p { margin:0; }
+.stations { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); gap:12px; margin-top:12px; }
+.station { display:grid; grid-template-columns:44px 1fr; align-items:center; gap:2px 12px; text-decoration:none; background:#254c40; border:1px solid #718d79; padding:12px; border-radius:10px; overflow-wrap:anywhere; } .station:hover { background:#34604e; }
+.station>span:last-child { grid-column:2; color:#d0dfcf; font-size:12px; } .machine { display:flex; justify-content:center; align-items:center; gap:3px; grid-row:span 2; height:40px; background:#112d24; border-radius:8px; } .machine i { width:6px;height:17px;background:#94af9a;border-radius:4px; } .station.active .machine i { background:#d3ed86; animation:station-wave 1.5s ease-in-out infinite alternate; } .station.active i:nth-child(2){animation-delay:-.5s} .station.active i:nth-child(3){animation-delay:-1s}
+@keyframes station-wave { to { transform:scaleY(.4); } } @media(prefers-reduced-motion:reduce){.station.active .machine i{animation:none}}
+.row .grow,.node .grow,.node .col { white-space:normal; overflow:visible; overflow-wrap:anywhere; } .row .tag { white-space:normal; overflow-wrap:anywhere; max-width:42%; }
 :focus-visible { outline: 3px solid #658add; outline-offset: -3px; }
 @media (max-width: 900px) {
   aside { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 10px 14px; white-space: nowrap; min-width: 0; }
