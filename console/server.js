@@ -10,6 +10,12 @@ const { artifactRoutes } = require('./lib/artifact-routes');
 const PUBLIC = path.join(__dirname, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const TTL_MS = 30000;
+const { createHash } = require('node:crypto');
+function uiVersion() {
+  const hash = createHash('sha256');
+  for (const file of ['index.html','app.js','worker.js','style.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
+  return hash.digest('hex').slice(0, 20);
+}
 
 function serve({ port = 4517 } = {}) {
   let cache = null, inflight = null;
@@ -40,6 +46,11 @@ function serve({ port = 4517 } = {}) {
       } catch { res.end(JSON.stringify({gaps:['Private parent not configured, unavailable, or identity changed. No fallback source.']})); }
       return;
     }
+    if (url.pathname === '/api/ui-version') {
+      try { res.writeHead(200, {'Cache-Control':'no-store','Content-Type':'text/plain'}).end(uiVersion()); }
+      catch { res.end(); }
+      return;
+    }
     if (url.pathname === '/api/snapshot') {
       try {
         const body = await snapshot(url.searchParams.has('fresh'));
@@ -52,6 +63,10 @@ function serve({ port = 4517 } = {}) {
     if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
     fs.readFile(file, (err, data) => {
       if (err) { res.writeHead(404).end('not found'); return; }
+      if (file === path.join(PUBLIC, 'index.html')) {
+        try { data = data.toString().replace('<head>', `<head><meta name="ui-version" content="${uiVersion()}">`); }
+        catch { res.writeHead(503).end(); return; }
+      }
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' }).end(data);
     });
   });

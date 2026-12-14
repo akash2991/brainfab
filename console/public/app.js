@@ -113,7 +113,7 @@ function employees(fs) {
     const jump = a => `<a href="${esc(agentHref(f.id,a))}">${esc(name(a))}</a>`;
     const elapsed = Date.parse(n.end) - Date.parse(n.start);
     const fields = [['Harness',n.harness],['Model',n.model],['Thinking effort',n.effort],['Observed turns',n.turns],['Observed span',Number.isFinite(elapsed) && elapsed >= 0 ? dur(elapsed) : null],['Status',n.status],['Ticket',n.ticket]];
-    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p><div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div>${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Automatic refresh pauses here; Refresh updates this session.</p>`;
+    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p><div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div>${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Updates every 30 seconds without closing expanded calls.</p>`;
   }
   const all = fs.flatMap(f => f.agents);
   const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
@@ -215,13 +215,39 @@ function render() {
   document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (VIEWS[page] || home)(fs) + sourceNotes(fs);
 }
 
-async function load(fresh) {
+const uiVersion = document.querySelector('meta[name="ui-version"]')?.content;
+let pending = false;
+function viewState() {
+  return { hash: location.hash, y: scrollY, open: [...document.querySelectorAll('#view details')].map(el => el.open) };
+}
+window.addEventListener('pagehide', () => sessionStorage.setItem('brainfab:view', JSON.stringify(viewState())));
+async function checkVersion() {
+  if (!uiVersion || document.hidden) return;
   try {
-    const res = await fetch('/api/snapshot' + (fresh ? '?fresh' : ''));
+    const response = await fetch('/api/ui-version', {cache:'no-store'});
+    const current = await response.text();
+    if (response.ok && /^[a-f0-9]{20}$/.test(current) && current !== uiVersion) location.reload();
+  } catch { /* Keep the existing UI available during a server restart. */ }
+}
+async function load(fresh) {
+  if (pending) return;
+  pending = true;
+  const button = document.getElementById('refresh');
+  button.disabled = true;
+  button.textContent = 'Updating…';
+  try {
+    const res = await fetch('/api/snapshot' + (fresh ? '?fresh' : ''), {cache:'no-store'});
     const body = await res.json();
     if (body.error) throw new Error(body.error);
+    const state = snap ? viewState() : JSON.parse(sessionStorage.getItem('brainfab:view') || 'null');
+    sessionStorage.removeItem('brainfab:view');
     snap = body; render();
+    if (state?.hash === location.hash) {
+      document.querySelectorAll('#view details').forEach((el,i) => { el.open = Boolean(state.open[i]); });
+      window.scrollTo(0, state.y);
+    }
   } catch (e) { document.getElementById('stamp').textContent = 'refresh failed: ' + e.message; }
+  finally { pending = false; button.disabled = false; button.textContent = 'Refresh'; }
 }
 
 const positions = new Map();
@@ -232,4 +258,9 @@ window.addEventListener('hashchange', event => {
   window.scrollTo(0, positions.get(event.newURL) || 0);
 });
 document.getElementById('refresh').addEventListener('click', () => load(true));
-load(); setInterval(() => { if (!(route().page === 'employees' && location.hash.split('/')[3])) load(); }, 30000);
+load();
+setInterval(checkVersion, 15000);
+setInterval(() => { if (!document.hidden) load(true); }, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { checkVersion(); if (!snap || Date.now() - Date.parse(snap.generatedAt) >= 30000) load(true); }
+});
