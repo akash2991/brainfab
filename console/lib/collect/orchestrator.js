@@ -8,7 +8,7 @@ function lifecycle(s, live) {
   const agent = live?.agents?.find(a => a.tab === s.tab_id && a.pane === s.pane_id);
   const tabState = !s.tab_id ? 'closed' : agent || live?.tabIds?.has(s.tab_id) ? 'live' : live?.inventoryComplete ? 'closed' : 'unknown';
   const { pane_id, tab_id, ...metadata } = s;
-  return { ...metadata, tabState, runtime: agent?.status || (tabState === 'closed' ? 'not attached' : 'not observed') };
+  return { ...metadata, ...(agent ? { workerPane: agent.pane } : {}), tabState, runtime: agent?.status || (tabState === 'closed' ? 'not attached' : 'not observed') };
 }
 function collect(factory, live) {
   const file = path.join(factory.root, '.agent-brain', 'orchestrator.db');

@@ -42,6 +42,7 @@ function home(fs) {
     const active = f.agents.filter(a => a.status === 'working').length;
     return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} working · ${f.agents.length} open`}</span></a>`;
   }).join('') || '<p>No registered stations.</p>'}</div></section>
+  ${onShift(fs)}
   <h3>Needs you <small>${needs.length}</small></h3>
   <div class="list">${needs.length ? needs.map(n => `<div class="row"><span class="tag ${n.kind === 'agent' ? 'warn' : ''}">${esc(n.kind)}</span><span class="tag">${esc(n.name)}</span><span class="grow">${link(n.url, n.text)}</span></div>`).join('') : '<div class="empty">Nothing needs you.</div>'}</div>
   ${route().scope === 'all' ? `<h3>Factories</h3><div class="list"><table><tr><th>Factory</th><th class="r">Needs you</th><th class="r">Working</th><th class="r">Landed 7d</th><th class="r">In flight</th><th>Bottleneck (7d)</th><th class="r">Spent 7d</th></tr>
@@ -112,7 +113,7 @@ function employees(fs) {
     const jump = a => `<a href="${esc(agentHref(f.id,a))}">${esc(name(a))}</a>`;
     const elapsed = Date.parse(n.end) - Date.parse(n.start);
     const fields = [['Harness',n.harness],['Model',n.model],['Thinking effort',n.effort],['Observed turns',n.turns],['Observed span',Number.isFinite(elapsed) && elapsed >= 0 ? dur(elapsed) : null],['Status',n.status],['Ticket',n.ticket]];
-    return `${back}<h3>${esc(name(n))}</h3><div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div><h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Automatic refresh pauses here; Refresh updates this session.</p>`;
+    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p><div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div>${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Automatic refresh pauses here; Refresh updates this session.</p>`;
   }
   const all = fs.flatMap(f => f.agents);
   const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
@@ -225,6 +226,12 @@ async function load(fresh) {
   } catch (e) { document.getElementById('stamp').textContent = 'refresh failed: ' + e.message; }
 }
 
-window.addEventListener('hashchange', render);
+const positions = new Map();
+history.scrollRestoration = 'manual';
+window.addEventListener('hashchange', event => {
+  positions.set(event.oldURL, window.scrollY);
+  render();
+  window.scrollTo(0, positions.get(event.newURL) || 0);
+});
 document.getElementById('refresh').addEventListener('click', () => load(true));
 load(); setInterval(() => { if (!(route().page === 'employees' && location.hash.split('/')[3])) load(); }, 30000);

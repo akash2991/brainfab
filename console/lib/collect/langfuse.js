@@ -66,15 +66,17 @@ function summarize(rows, factories, now = Date.now()) {
 // One node per agent session, from the AGENT observations: who started it
 // (parentSessionId), what it is (agentName, persona), and how many turns it took.
 // Cost and calls come from the generations that carry the same session id.
-function sessions(agentRows, generationRows, factories) {
+function sessions(agentRows, generationRows, factories, tools = null) {
   const byProject = new Map(factories.map(f => [f.langfuseProject, f.id]));
   const nodes = new Map();
   for (const o of agentRows) {
     const md = o.metadata || {};
     const factory = byProject.get(md.projectName);
     if (!factory || !md.nativeSessionId) continue;
-    const n = nodes.get(md.nativeSessionId) || { session: md.nativeSessionId, factory, parent: null, turns: 0, cost: 0, calls: 0, start: o.startTime, end: o.endTime || o.startTime };
+    const key = JSON.stringify([factory, md.nativeSessionId]);
+    const n = nodes.get(key) || { session: md.nativeSessionId, factory, parent: null, turns: 0, cost: 0, calls: 0, start: o.startTime, end: o.endTime || o.startTime };
     n.turns += 1;
+    if (o.traceId && o.projectId && (!n.trace || n.trace.at < o.startTime)) n.trace = {id:o.traceId, project:o.projectId, at:o.startTime};
     n.parent = md.parentSessionId || n.parent;
     n.agentName = md.agentName || n.agentName || null;
     n.persona = md.persona || n.persona || null;
@@ -85,20 +87,35 @@ function sessions(agentRows, generationRows, factories) {
     n.outcome = md.outcome || n.outcome || null;
     if (o.startTime < n.start) n.start = o.startTime;
     if ((o.endTime || o.startTime) > n.end) n.end = o.endTime || o.startTime;
-    nodes.set(md.nativeSessionId, n);
+    nodes.set(key, n);
   }
+  const match = o => nodes.get(JSON.stringify([byProject.get(o.metadata?.projectName), o.metadata?.nativeSessionId]));
   for (const o of generationRows) {
-    const n = nodes.get((o.metadata || {}).nativeSessionId);
-    if (n) { n.cost += o.totalCost || 0; n.calls += 1; }
+    const n = match(o);
+    if (!n) continue;
+    n.calls += 1;
+    const u = o.usageDetails || {};
+    for (const [key,value] of Object.entries({priced:o.totalCost, input:o.inputUsage ?? u.input, output:o.outputUsage ?? u.output, cacheRead:u.cache_read_input_tokens, cacheWrite:u.cache_creation_input_tokens})) {
+      if (Number.isFinite(value)) n[key] = (n[key] || 0) + value;
+    }
+    n.cost = n.priced ?? null;
+  }
+  for (const n of nodes.values()) { if (!n.calls) n.cost = null; if (tools) n.tools = []; }
+  for (const o of tools || []) {
+    const n = match(o);
+    if (!n) continue;
+    const ms = Date.parse(o.endTime) - Date.parse(o.startTime);
+    const name = o.metadata.toolName;
+    n.tools.push({name:typeof name === 'string' && /^[\w.:-]{1,100}$/.test(name) ? name : 'Tool', at:o.startTime, ms:ms >= 0 ? ms : null});
   }
   return [...nodes.values()];
 }
 
 async function collect(factories, now = Date.now()) {
-  const [gen, agents] = await Promise.all([observations('GENERATION', now), observations('AGENT', now)]);
+  const [gen, agents, tools] = await Promise.all([observations('GENERATION', now), observations('AGENT', now), observations('TOOL', now).catch(() => null)]);
   return {
     windowDays: WINDOW_DAYS, truncated: gen.truncated || agents.truncated, baseUrl: gen.baseUrl,
-    perFactory: summarize(gen.rows, factories, now), sessions: sessions(agents.rows, gen.rows, factories),
+    perFactory: summarize(gen.rows, factories, now), sessions: sessions(agents.rows, gen.rows, factories, tools?.rows).map(n => ({...n, partial: Boolean(gen.truncated || agents.truncated || tools?.truncated)})),
   };
 }
 

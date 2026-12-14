@@ -93,7 +93,7 @@ test('the agent tree hangs subagents under the session that started them', () =>
   const traced = sessions(
     [agent('root', iso(now - 3 * HOUR)), agent('root', iso(now - 2 * HOUR)), agent('kid', iso(now - 2 * HOUR), { parentSessionId: 'root', agentName: 'general-purpose' }),
       agent('old', iso(now - 30 * 24 * HOUR)), agent('elsewhere', iso(now), { projectName: 'zzz' })],
-    [{ totalCost: 2, metadata: { nativeSessionId: 'kid' } }, { totalCost: 1, metadata: { nativeSessionId: 'root' } }],
+    [{ totalCost: 2, metadata: { projectName: 'a', nativeSessionId: 'kid' } }, { totalCost: 1, metadata: { projectName: 'a', nativeSessionId: 'root' } }, { totalCost: 9, metadata: { projectName: 'other', nativeSessionId: 'root' } }],
     [{ id: 'fa', langfuseProject: 'a' }]);
   assert.equal(traced.find(t => t.session === 'root').turns, 2);
   const tree = agentTree([{ session: 'root', pane: 'p1', status: 'working', label: 'tab', kind: 'claude' }, { session: 'untraced', pane: 'p2', status: 'idle' }], traced, now);
