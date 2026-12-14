@@ -190,7 +190,8 @@ function render() {
   document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
   document.getElementById('stamp').textContent = 'as of ' + new Date(snap.generatedAt).toLocaleTimeString();
   const fs = scoped();
-  document.getElementById('view').innerHTML = (VIEWS[page] || home)(fs) + sourceNotes(fs);
+  const title = page === 'home' ? 'Operations overview' : PAGES.find(([id]) => id === page)?.[1] || 'Overview';
+  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">Factory console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (VIEWS[page] || home)(fs) + sourceNotes(fs);
 }
 
 async function load(fresh) {
