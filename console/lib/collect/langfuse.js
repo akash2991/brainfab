@@ -108,6 +108,14 @@ function sessions(agentRows, generationRows, factories, tools = null) {
     const name = o.metadata.toolName;
     n.tools.push({name:typeof name === 'string' && /^[\w.:-]{1,100}$/.test(name) ? name : 'Tool', at:o.startTime, ms:ms >= 0 ? ms : null});
   }
+  const byWorker = new Map();
+  for (const row of [...agentRows, ...generationRows, ...(tools || [])]) {
+    const n = match(row);
+    if (!n) continue;
+    if (!byWorker.has(n)) byWorker.set(n, []);
+    byWorker.get(n).push(row);
+  }
+  for (const [n, rows] of byWorker) n.usage = require('../usage').usage(rows);
   return [...nodes.values()];
 }
 

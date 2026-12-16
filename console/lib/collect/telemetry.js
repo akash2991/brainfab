@@ -31,12 +31,22 @@ function totals(sessions) {
 
 function collect(factories, now = Date.now(), env = process.env) {
   const { load, summarize } = reader();
-  const sessions = summarize(load({ days: DAYS, env, now }));
+  const events = load({ days: DAYS, env, now });
+  const sessions = summarize(events);
+  const calls = new Map();
+  for (const event of events) {
+    if (event.event !== 'tool' || !event.session || !event.project) continue;
+    const key = JSON.stringify([event.project,event.session]);
+    if (!calls.has(key)) calls.set(key,new Map());
+    const counts = calls.get(key);
+    const name = typeof event.tool === 'string' && /^[\w.:-]{1,100}$/.test(event.tool) ? event.tool : 'Unnamed tool';
+    counts.set(name,(counts.get(name)||0)+1);
+  }
   const roots = factories.map(f => [f.id, real(f.root)]);
   const perFactory = Object.fromEntries(factories.map(f => [f.id, []]));
   for (const s of sessions) {
     const hit = roots.find(([, root]) => s.project === root);
-    if (hit) perFactory[hit[0]].push(s);
+    if (hit) perFactory[hit[0]].push({...s, hookTools:[...(calls.get(JSON.stringify([s.project,s.session])) || [])]});
   }
   // Whether a factory's main checkout carries the hooks at all: without them no event can arrive.
   const installed = Object.fromEntries(roots.map(([id, root]) => [id, ['.agent-brain/telemetry', 'runtime/telemetry'].some(dir => fs.existsSync(path.join(root, dir, 'collect.cjs')))]));

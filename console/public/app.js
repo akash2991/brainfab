@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions'], ['sources', 'Sources']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions'], ['sources', 'Sources']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -88,7 +88,7 @@ function workLine(w) {
 
 const agentHref = (factory, n) => `#/${encodeURIComponent(factory)}/employees/${encodeURIComponent(n.session)}`;
 function treeNode(n, depth, last, factory) {
-  const name = n.label || n.agentName || n.title || (n.session || '').slice(0, 8);
+  const name = workerName(n);
   const sub = [n.live && n.label && n.title ? n.title : null, n.agentName && n.label ? n.agentName : null].filter(Boolean).join(' · ');
   const rail = depth ? `<span class="rail" style="width:${(depth - 1) * 22}px"></span><span class="elbow ${last ? 'last' : ''}"></span>` : '';
   return `<div class="node">${rail}<span class="dot ${esc(n.status)}" title="${esc(n.status)}"></span>
@@ -110,11 +110,11 @@ function employees(fs) {
     (f?.tree || []).forEach(n => visit(n,null));
     const hit = nodes.get(selected), back = `<a href="#/${esc(encodeURIComponent(f?.id || 'all'))}/employees">← Agent tree</a>`;
     if (!hit) return `${back}<p>Session not present in this snapshot.</p>`;
-    const {n,parent} = hit, name = a => a.label || a.agentName || a.session;
+    const {n,parent} = hit, name = workerName;
     const jump = a => `<a href="${esc(agentHref(f.id,a))}">${esc(name(a))}</a>`;
     const elapsed = Date.parse(n.end) - Date.parse(n.start);
     const fields = [['Harness',n.harness],['Model',n.model],['Thinking effort',n.effort],['Observed turns',n.turns],['Observed span',Number.isFinite(elapsed) && elapsed >= 0 ? dur(elapsed) : null],['Status',n.status],['Ticket',n.ticket]];
-    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p><div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div>${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Updates every 30 seconds without closing expanded calls.</p>`;
+    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p>${nextStep(f,n)}<div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div><h3>Skills & tools</h3>${usageBreakdown(n)}${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Updates every 30 seconds without closing expanded calls.</p>`;
   }
   const all = fs.flatMap(f => f.agents);
   const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
@@ -196,7 +196,7 @@ function work(fs) {
     <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
 }
 
-const VIEWS = { home, flow, employees, work, spend, runs, sources };
+const VIEWS = { home, flow, employees, skills, work, spend, runs, sources };
 
 function render() {
   if (!snap) return;

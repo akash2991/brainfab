@@ -9,7 +9,7 @@ function assignment(f, n) {
 function onShift(fs) {
   const workers = fs.flatMap(f => f.agents.filter(a => ['working','blocked'].includes(a.status)).map(a => ({f,a})));
   if (!workers.length) return '';
-  return `<h3>On shift <small>Working or waiting for input</small></h3><div class="list">${workers.map(({f,a}) => `<a class="shift" href="${esc(agentHref(f.id,{session:a.session || a.pane}))}"><span><b>${esc(a.label || a.pane)}</b> · ${esc(f.name)}</span><span>${esc(assignment(f,{...a,live:true}))}</span><strong>${esc(a.status)} →</strong></a>`).join('')}</div>`;
+  return `<h3>On shift <small>Working or waiting for input</small></h3><div class="list">${workers.map(({f,a}) => `<a class="shift" href="${esc(agentHref(f.id,{session:a.session || a.pane}))}"><span><b>${esc(workerName(a))}</b> · ${esc(f.name)}</span><span>${esc(assignment(f,{...a,live:true}))}</span><strong>${esc(a.status)} →</strong></a>`).join('')}</div>`;
 }
 function evidence(n) {
   if (!n.trace && n.turns == null) return '<h3>Trace evidence</h3><p>No matching Langfuse agent observation in this snapshot. This is not a measurement of zero activity.</p>';

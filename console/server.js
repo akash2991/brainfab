@@ -13,7 +13,7 @@ const TTL_MS = 30000;
 const { createHash } = require('node:crypto');
 function uiVersion() {
   const hash = createHash('sha256');
-  for (const file of ['index.html','app.js','worker.js','delivery.js','style.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
+  for (const file of ['index.html','app.js','worker.js','delivery.js','skills.js','style.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
   return hash.digest('hex').slice(0, 20);
 }
 

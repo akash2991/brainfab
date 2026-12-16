@@ -39,7 +39,7 @@ function agentTree(agents, traced, now, days = 7, seen = []) {
   for (const a of agents) {
     const key = a.session || a.pane;
     const n = nodes.get(key) || { session: key, turns: null, cost: null, calls: null, parent: null, children: [] };
-    nodes.set(key, { ...n, live: true, traced: n.turns != null, status: a.status, label: a.label, title: a.title, pane: a.pane, harness: a.kind || n.harness, persona: a.persona || n.persona });
+    nodes.set(key, { ...n, workerId:a.workerId, assignedAt:a.assignedAt, live: true, traced: n.turns != null, status: a.status, label: a.label, title: a.title, pane: a.pane, harness: a.kind || n.harness, persona: a.persona || n.persona });
   }
   const roots = [];
   for (const n of nodes.values()) {
@@ -74,6 +74,10 @@ async function build(now = Date.now()) {
       checkouts(f.root), source(() => github.collect(f, now)), source(() => linear.collect(f, now)), source(async () => orchestrator.collect(f, live.ok ? live : null)),
     ]);
     const agents = live.ok ? live.agents.filter(a => a.cwd && under(a.cwd, roots)) : [];
+    for (const agent of agents) {
+      const recorded = orch.sessions?.find(s => s.workerPane === agent.pane);
+      if (recorded) { agent.workerId = `S${recorded.id}`; agent.assignedAt = recorded.started_at; }
+    }
     const fac = {
       id: f.id, name: f.name, brain: f.brain, repo: f.repo, linearTeam: f.linearTeam, root: f.root,
       agents, prs, tickets, orchestrator: orch, tabInventoryComplete: live.inventoryComplete,
