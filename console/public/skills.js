@@ -1,6 +1,15 @@
 'use strict';
 function workerName(n) {
-  return n.workerId || n.agentName || `Worker · ${(n.session || n.pane || 'unknown').slice(-10)}`;
+  if (n.fixedName || n.workerId != null) return [n.fixedName,n.workerId].filter(v=>v!=null).join(' · ');
+  if (n.sessionNumber != null) return `Session S${n.sessionNumber}`;
+  return n.agentName || (n.session && n.session!==n.pane ? `Session · ${n.session.slice(-10)}` : 'Worker identity unknown');
+}
+function workerHistory(s) {
+  const w=s.identity;
+  const parts = [w?.fixed_name, w?.worker_id, w?.current_name, w?.predecessor_id != null && `Predecessor S${w.predecessor_id}`, w?.delegated_by != null && `Delegated by S${w.delegated_by}`,
+    ...(s.successors || []).map(id=>`Successor S${id}`), ...(s.children || []).map(id=>`Child S${id}`),
+    ...(s.handoffs || []).map(h=>`${h.action}: ${h.state}`)].filter(v=>v!==false && v!=null);
+  return parts.length ? `<small>${esc(parts.join(' · '))}</small>` : '';
 }
 function nextStep(f,n) {
   const s=f.orchestrator.sessions?.find(s=>n.live && n.pane && s.workerPane===n.pane);
@@ -9,7 +18,7 @@ function nextStep(f,n) {
   if (ticket && f.tickets.blocked?.some(t=>t.id===ticket)) holds.push('Linear: blocked');
   if (n.live && n.status==='blocked') holds.push('Herdr: waiting for input');
   const elapsed = Date.parse(snap.generatedAt)-Date.parse(n.assignedAt);
-  return `<p class="note">${elapsed>=0 ? `Session age ${dur(elapsed)} · ` : ''}Holds: ${esc(holds.join(' · ') || 'none reported')} · Next checkpoint: not reported · ETA: unknown</p>`;
+  return `${s ? workerHistory(s) : ''}<p class="note">${elapsed>=0 ? `Session age ${dur(elapsed)} · ` : ''}Holds: ${esc(holds.join(' · ') || 'none reported')} · Next checkpoint: not reported · ETA: unknown</p>`;
 }
 function usageBreakdown(n) {
   if (!n.usage?.length && !n.work?.hookTools?.length) return '<p>No matched skill or tool evidence.</p>';
