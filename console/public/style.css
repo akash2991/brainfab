@@ -113,6 +113,13 @@ aside .brand { align-items:center; color:inherit; padding:0; font-size:22px; }
 .session-entry { display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; padding:14px 18px; border-bottom:1px solid var(--line); } .session-entry div { flex:1 1 220px; } .session-entry strong { display:block; } .session-entry small { color:var(--muted); }
 .shift { display:grid; grid-template-columns:1fr 2fr auto; gap:12px; padding:14px 18px; text-decoration:none; border-bottom:1px solid var(--line); overflow-wrap:anywhere; } .shift:hover {background:var(--panel2)}
 @media(max-width:700px){ .shift { grid-template-columns:1fr; gap:4px; } }
+.source-line,.stage { padding:14px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.source-line { display:grid; grid-template-columns:100px 1fr 190px; gap:12px; }
+.source-line small { color:var(--muted); }
+.delivery details { margin-top:8px; border-radius:8px; background:white; border:1px solid var(--line); }
+.delivery summary { cursor:pointer; padding:12px; font-weight:600; }
+.stage div { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:6px; color:var(--muted); }
+@media(max-width:800px){.source-line{grid-template-columns:1fr;gap:4px}}
 :focus-visible { outline: 3px solid #658add; outline-offset: -3px; }
 @media (max-width: 900px) {
   aside { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 10px 14px; white-space: nowrap; min-width: 0; }

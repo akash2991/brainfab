@@ -29,7 +29,8 @@ const ticketOf = text => { const m = /\b([A-Z]{2,6}-\d+)\b/.exec(text || ''); re
 
 // Wraps a collector so one failing source never fails the snapshot: it reports why instead.
 async function source(fn) {
-  try { return { ok: true, ...(await fn()) }; } catch (e) { return { ok: false, error: e.message }; }
+  try { return { ok: true, ...(await fn()), checked: new Date().toISOString() }; }
+  catch (e) { return { ok: false, error: e.message, checked: new Date().toISOString() }; }
 }
 
 module.exports = { run, envValue, DAY, startOfToday, median, ticketOf, source };

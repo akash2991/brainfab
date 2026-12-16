@@ -61,7 +61,7 @@ function needsYou(f) {
   if (f.prs.ok) for (const p of f.prs.open) {
     if (p.draft) continue;
     if (p.checks === 'failing') items.push({ kind: 'pr', factory: f.id, text: `PR #${p.number} has failing checks: ${p.title}`, url: p.url });
-    else if (p.checks !== 'running') items.push({ kind: 'pr', factory: f.id, text: `PR #${p.number} is open and waits for a merge decision: ${p.title}`, url: p.url });
+    else if (p.blockers?.length || p.checks !== 'running') items.push({ kind: 'pr', factory: f.id, text: `PR #${p.number} · ${p.blockers?.join(' · ') || 'Open'}: ${p.title}`, url: p.url });
   }
   return items;
 }
@@ -76,7 +76,8 @@ async function build(now = Date.now()) {
     const agents = live.ok ? live.agents.filter(a => a.cwd && under(a.cwd, roots)) : [];
     const fac = {
       id: f.id, name: f.name, brain: f.brain, repo: f.repo, linearTeam: f.linearTeam, root: f.root,
-      agents, prs, tickets, orchestrator: orch,
+      agents, prs, tickets, orchestrator: orch, tabInventoryComplete: live.inventoryComplete,
+      sourceChecks: Object.fromEntries(Object.entries({Herdr:live, GitHub:prs, Linear:tickets, Langfuse:spend, Telemetry:work, SQLite:orch}).map(([k,v]) => [k, {ok:v.ok, checked:v.checked}])),
       tree: agentTree(agents, spend.ok ? spend.sessions.filter(t => t.factory === f.id) : [], now, 7, work.ok ? work.perFactory[f.id] : []),
       work: work.ok ? { ok: true, windowDays: work.windowDays, installed: work.installed[f.id], ...work.totals[f.id] } : work,
       spend: spend.ok ? { ok: true, windowDays: spend.windowDays, truncated: spend.truncated, ...spend.perFactory[f.id] } : spend,

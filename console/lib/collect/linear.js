@@ -6,10 +6,12 @@ const { envValue, DAY, startOfToday } = require('../util');
 const WINDOW_DAYS = 7;
 const QUERY = `query($team: String!, $since: DateTimeOrDuration!) {
   issues(first: 60, orderBy: updatedAt, filter: { team: { key: { eq: $team } }, updatedAt: { gt: $since } }) {
-    nodes { identifier title url createdAt completedAt state { name type }
-      history(first: 40) { nodes { createdAt fromState { name type } toState { name type } } } }
+    pageInfo { hasNextPage }
+    nodes { identifier title url createdAt updatedAt completedAt state { name type }
+      history(first: 40) { pageInfo { hasNextPage } nodes { createdAt fromState { name type } toState { name type } } } }
   }
   open: issues(first: 200, filter: { team: { key: { eq: $team } }, state: { type: { in: ["unstarted", "started"] } } }) {
+    pageInfo { hasNextPage }
     nodes { identifier title url updatedAt state { name type } }
   }
   backlog: issues(first: 250, filter: { team: { key: { eq: $team } }, state: { type: { in: ["backlog", "triage"] } } }) { nodes { id } }
@@ -21,6 +23,7 @@ function timeInState(issues, now, windowMs) {
   const from = now - windowMs;
   const hours = {};
   for (const issue of issues) {
+    if (issue.history.pageInfo?.hasNextPage) continue;
     const moves = (issue.history.nodes || []).filter(h => h.toState && h.fromState).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     let state = moves.length ? moves[0].fromState : issue.state;
     let at = Date.parse(issue.createdAt);
@@ -56,6 +59,9 @@ async function collect(factory, now = Date.now()) {
   const brief = i => ({ id: i.identifier, title: i.title, url: i.url, state: i.state.name, updatedAt: i.updatedAt });
   return {
     team: factory.linearTeam, windowDays: WINDOW_DAYS, byState,
+    openCount: open.length, openPartial: body.data.open.pageInfo.hasNextPage,
+    stages: recent.map(i => ({ ...brief(i), dwell: i.history.pageInfo.hasNextPage ? null : timeInState([i], now, WINDOW_DAYS * DAY) })),
+    latestUpdate: recent[0]?.updatedAt || null,
     backlog: body.data.backlog.nodes.length,
     blocked: open.filter(i => /blocked/i.test(i.state.name)).map(brief),
     inReview: open.filter(i => /review/i.test(i.state.name)).map(brief),
@@ -66,7 +72,7 @@ async function collect(factory, now = Date.now()) {
     timeInState: hours,
     bottleneck: bottleneck ? { state: bottleneck[0], hours: bottleneck[1] } : null,
     // The recent-issues page is capped; say so rather than present a partial total as whole.
-    partial: recent.length >= 60,
+    partial: body.data.issues.pageInfo.hasNextPage,
   };
 }
 

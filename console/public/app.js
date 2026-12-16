@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions'], ['sources', 'Sources']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -68,9 +68,10 @@ function flow(fs) {
     <div class="card"><label>Open PRs</label><b>${open.length}</b><span>${open.filter(p => p.checks === 'failing').length} failing checks</span></div>
     <div class="card"><label>Blocked</label><b>${sum(fs, f => f.tickets.ok && f.tickets.blocked.length)}</b><span>tickets</span></div>
   </div>
+  ${delivery(fs)}
   <h3>Where the time went <small>ticket-hours per state, last 7 days</small></h3>
   <div class="list">${states.length ? `<div class="bar">${states.map(([s, h], i) => `<i style="width:${h / total * 100}%;background:${COLORS[i % COLORS.length]}" title="${esc(s)}"></i>`).join('')}</div>
-    <div class="legend">${states.map(([s, h], i) => `<div><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span><span class="grow">${esc(s)}${i === 0 ? ' <span class="tag warn">bottleneck</span>' : ''}</span><span class="num muted">${Math.round(h / total * 100)}% · ${hours(h)}</span></div>`).join('')}</div>` : '<div class="empty">No ticket moved through a working state in the last 7 days.</div>'}</div>
+    <div class="legend">${states.map(([s, h], i) => `<div><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span><span class="grow">${esc(s)}${i === 0 ? ' <span class="tag warn">most ticket-hours</span>' : ''}</span><span class="num muted">${Math.round(h / total * 100)}% · ${hours(h)}</span></div>`).join('')}</div>` : '<div class="empty">No ticket moved through a working state in the last 7 days.</div>'}</div>
   <p class="note">Each ticket counts for the hours it sat in a state, so ten tickets waiting a day each read as 240 hours.${partial ? ' Only the 60 most recently updated tickets per factory are counted.' : ''}</p>
   <div class="grid2"><div><h3>Tickets by state now</h3><div class="list"><table>${Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td class="r">${n}</td></tr>`).join('') || '<tr><td class="muted">No open tickets.</td></tr>'}</table></div></div>
   <div><h3>Open pull requests</h3><div class="list">${open.length ? open.map(p => `<div class="row"><span class="tag ${p.checks === 'failing' ? 'bad' : p.checks === 'passing' ? 'ok' : ''}">${esc(p.checks)}</span><span class="grow">${link(p.url, `#${p.number} ${p.title}`)}</span><span class="muted num">${ago(p.createdAt)}</span></div>`).join('') : '<div class="empty">No open pull requests.</div>'}</div></div></div>`;
@@ -195,7 +196,7 @@ function work(fs) {
     <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
 }
 
-const VIEWS = { home, flow, employees, work, spend, runs };
+const VIEWS = { home, flow, employees, work, spend, runs, sources };
 
 function render() {
   if (!snap) return;
