@@ -38,6 +38,7 @@ function home(fs) {
     <div class="card"><label>Queued</label><b>${sum(fs, f => f.tickets.ok && f.tickets.queued)}</b><span>tickets ready · ${sum(fs, f => f.tickets.ok && f.tickets.backlog)} in backlog</span></div>
     <div class="card"><label>Spent today</label><b>${money(sum(fs, f => f.spend.ok && f.spend.today))}</b><span>${money(sum(fs, f => f.spend.ok && f.spend.d7))} in 7 days</span></div>
   </div>
+  ${projectOverview(fs)}
   <section class="floor"><div class="floor-heading"><span class="eyebrow">Live operations</span><h3>Factory floor</h3><p>Select a station to inspect its agents.</p></div><div class="stations">${fs.map(f => {
     const active = f.agents.filter(a => a.status === 'working').length;
     return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} working · ${f.agents.length} open`}</span></a>`;

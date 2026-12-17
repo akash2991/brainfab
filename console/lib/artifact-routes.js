@@ -21,7 +21,7 @@ async function artifactRoutes(req,res) {
     const wrapper = !kind;
     if (wrapper && ((h['sec-fetch-site'] && !['same-origin','none'].includes(h['sec-fetch-site'])) || (h['sec-fetch-dest'] && h['sec-fetch-dest']!=='document'))) return send(403);
     const f=load().find(f=>f.id===project); if (!f) return send(404);
-    const cat=await catalog(f), base=`/artifacts/${project}/`, title=`${f.name} artifacts`;
+    const cat=await catalog(f), base=`/artifacts/${project}/`, title=`${require('./collect/maintenance').displayName(f)} artifacts`;
     if (!key && parts.length<=2) {
       const list=[...cat.artifacts.values()].sort((a,b)=>a.entry.localeCompare(b.entry)).map(a=>`<li><a href="${base}${a.key}">${esc(a.entry)}</a></li>`).join('');
       return send(200,page(title,`<h1>${esc(title)}</h1>${list?`<ul>${list}</ul>`:'<p>No registered HTML artifacts at this revision.</p>'}`),'text/html; charset=utf-8',wrapperPolicy);
