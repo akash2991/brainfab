@@ -13,7 +13,7 @@ const TTL_MS = 30000;
 const { createHash } = require('node:crypto');
 function uiVersion() {
   const hash = createHash('sha256');
-  for (const file of ['index.html','app.js','worker.js','delivery.js','skills.js','style.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
+  for (const file of ['index.html','app.js','worker.js','delivery.js','skills.js','style.css','orchestrator.js','outcome-brief.js','orchestrator.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
   return hash.digest('hex').slice(0, 20);
 }
 
@@ -42,7 +42,10 @@ function serve({ port = 4517 } = {}) {
       try {
         const config = process.env.FACTORY_PRIVATE_PARENT;
         if (!config) throw Error();
-        res.end(JSON.stringify(require('./lib/orchestrator').capture(config)));
+        const scope=url.searchParams.get('scope') || 'all';
+        const root=scope==='all'?undefined:require('./lib/registry').load().find(f=>f.id===scope)?.root;
+        if(scope!=='all' && !root) throw Error('Unconfigured scope');
+        res.end(JSON.stringify(require('./lib/orchestrator').capture(config,root)));
       } catch { res.end(JSON.stringify({gaps:['Private parent not configured, unavailable, or identity changed. No fallback source.']})); }
       return;
     }

@@ -1,40 +1,67 @@
 'use strict';
-const el=id=>document.getElementById(id), view=el('view');
-const size=4; let data={},previous=null,page=0;
-function add(p,tag,text='',cls=''){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;p.append(n);return n;}
-function anchor(p,label,target){const n=add(p,'a',label);n.href='#'+target;return n;}
-function line(p,label,value){const n=add(p,'p');add(n,'span',label+' · ','label');n.append(value);}
-function disclosure(p,label,id){const n=add(p,'details');n.id=id;const s=add(n,'summary',label);s.id=id+'-toggle';return n;}
-function age(at){const mins=Math.max(0,Math.floor((Date.now()-Date.parse(at))/60000));return !Number.isFinite(mins)?'age unknown':mins<1?'just now':mins<60?`${mins}m ago`:mins<1440?`${Math.floor(mins/60)}h ago`:`${Math.floor(mins/1440)}d ago`;}
-function time(at){return at?`${at.slice(0,16).replace('T',' ')} UTC`:'time unknown';}
-function brief(text){const sentence=text.match(/^[\s\S]+?[.!?](?=\s|$)/)?.[0]||text;return sentence.length>120?sentence.slice(0,116).replace(/\s+\S*$/,'')+'…':sentence;}
-function turns(p,items,prefix){for(const t of items){const n=disclosure(p,`${t.role==='user'?'User request':'Parent update'} · ${time(t.at)} · ${t.id}`,prefix+t.id);add(n,'pre',t.text??'[Withheld pending privacy review]');}}
-function session(p,id,s){const n=add(p,'article');add(n,'h2',`S${id} · ${s.status}`);line(n,'Recorded',`${time(s.at)} · ${age(s.at)}`);line(n,'Ticket / PR',[s.ticket||'No ticket recorded',...(s.prs.length?s.prs:['No reported PR'])].join(' · '));add(n,'p',s.summary||'No reviewed summary for this revision.');}
-function card([key,[title,ids,next,reviewedStatus]],items){const {sessions={},routes={}}=data;
- const scoped=items.filter(t=>t.topics.includes(key)), linked=[...new Set(ids.map(i=>routes[i]?.session).filter(id=>sessions[id]))];
- const latest=linked.toSorted((a,b)=>(sessions[b].at||'').localeCompare(sessions[a].at||''))[0];const report=sessions[latest];
- const states=[...new Set(linked.map(i=>sessions[i].status))];const n=add(view,'article'),row=add(n,'div','','row');
- add(row,'h2',title);add(row,'span',reviewedStatus || (states.length?`Session${linked.length===1?'':'s'}: ${states.join(' / ')}`:'No worker route'),'badge');
- const last=scoped.at(-1);line(n,'Latest',report?`S${latest} · ${age(report.at)} · ${report.summary?brief(report.summary):'Worker linked; no reviewed update yet.'}`:last?`${last.role==='user'?'Request':'Parent update'} · ${age(last.at)} · see history below.`:'No update recorded.');
- line(n,'Next',next||'No next action recorded.');
- if(linked.length){const links=add(n,'div','','links');for(const id of linked)anchor(links,`S${id}`+(sessions[id].ticket?' · '+sessions[id].ticket:''),'session-'+id).id=`${key}-session-${id}`;}
- const evidence=disclosure(n,`History & evidence (${scoped.length} turns)`, 'topic-'+key);
- add(evidence,'small',ids.map(i=>routes[i]?`D${i} → S${routes[i].session} (${routes[i].outcome})`:`D${i}: unavailable`).join(' · ')||'No verified routing decision.');turns(evidence,scoped,key+'-');
+// The old URL is only a bookmark adapter; there is exactly one console shell.
+if(location.pathname==='/orchestrator.html'){
+  const old=location.hash.slice(1);
+  location.replace('/#/all/orchestrator'+(/^(brief|asks|sessions|session-\d+|turn-[\w-]+)$/.test(old)?'/'+old:''));
 }
-function draw(restore=false){const toggles=restore?[...view.querySelectorAll('details')].map(n=>[n.id,n.open]):[];const focused=restore?document.activeElement?.id:null;
- view.replaceChildren();const section=location.hash.slice(1)||'brief';const mode=section==='history'||section.startsWith('turn-')?'history':section==='sessions'||/^session-\d+$/.test(section)?'sessions':section==='asks'?'asks':'brief';
- for(const a of document.querySelectorAll('nav a')){if(a.hash==='#'+mode)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
- const items=data.turns||[];if(mode==='brief'){drawBrief(data);}else if(mode==='history'){add(view,'h2','Chronological history');const one=section.startsWith('turn-');turns(view,one?items.filter(t=>t.id===section.slice(5)):items,'all-');if(one){const entry=view.querySelector('details');if(entry)entry.open=true;anchor(view,'Full chronology','history');}}
- else if(mode==='sessions'){const selected=section.match(/^session-(\d+)$/)?.[1];for(const [id,s] of Object.entries(data.sessions||{}))if(!selected||selected===id)session(view,id,s);if(selected)anchor(view,'All linked sessions','sessions').id='all-sessions';}
- else{const lastAsk=k=>items.findLast(t=>t.role==='user'&&t.topics.includes(k))?.at||'';
- const groups=Object.entries(data.topics||{}).sort(([a],[b])=>lastAsk(b).localeCompare(lastAsk(a)));page=Math.max(0,Math.min(page,Math.ceil(groups.length/size)-1));
- if(groups.length){const pager=add(view,'div','','pager');const move=(label,delta,disabled)=>{const b=add(pager,'button',label);b.id='page-'+label;b.disabled=disabled;b.onclick=()=>{page+=delta;draw();(el(b.id).disabled?el('page-'+(delta===1?'Previous':'Next')):el(b.id)).focus();};};
- move('Previous',-1,page===0);add(pager,'span',`${page*size+1}–${Math.min(groups.length,(page+1)*size)} of ${groups.length} asks · newest first`);move('Next',1,(page+1)*size>=groups.length);
- for(const group of groups.slice(page*size,(page+1)*size))card(group,items);}else add(view,'p','No reviewed asks available.');}
- for(const [id,open] of toggles){const n=el(id);if(n)n.open=open;}if(focused)el(focused)?.focus({preventScroll:true});
-}
-async function refresh(){try{const r=await fetch('/api/orchestrator',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();const key=JSON.stringify(d)+Math.floor(Date.now()/60000);if(key===previous)return;previous=key;data=d;updateNotice(d);
- el('coverage').textContent=`${Object.keys(d.topics||{}).length} grouped asks · ${Object.keys(d.sessions||{}).length} linked sessions · Project-private`;
- const g=el('gaps');g.hidden=!d.gaps?.length;g.querySelector('summary').textContent=`${d.gaps?.length||0} coverage notices`;const list=g.querySelector('ul');list.replaceChildren();for(const gap of d.gaps||[])add(list,'li',gap);draw(true);
- }catch{data={};previous=null;updateNotice(data);el('coverage').textContent='Private capture unavailable.';el('gaps').hidden=true;draw();}}
-addEventListener('hashchange',()=>{draw();view.tabIndex=-1;view.focus();});refresh();setInterval(refresh,30000);
+const brainfabTimeline=(()=>{
+  const state=new WeakMap();
+  const add=(p,tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;p.append(e);return e;};
+  const time=iso=>Number.isFinite(Date.parse(iso))?new Date(iso).toISOString().replace('T',' ').slice(0,19)+' UTC':'Time unavailable';
+  const age=iso=>iso?ago(iso):'age unknown';
+  function disclosure(p,title,id){const e=add(p,'details');e.id=id;add(e,'summary',title);return e;}
+  function line(p,label,text){const e=add(p,'p');add(e,'strong',label+': ');e.append(text);}
+  function paint(host,scope,d){
+    const mode=location.hash.split('/')[3]||'',base=`#/${scope}/orchestrator`;
+    const focus=document.activeElement,bookmark=host.contains(focus)?focus.getAttribute('href')||focus.closest('details')?.id:null;
+    const open=new Map([...host.querySelectorAll('details[id]')].map(n=>[n.id,n.open]));
+    host.replaceChildren();
+    const anchor=(p,title,id)=>{const e=add(p,'a',title);e.href=base+(id?'/'+encodeURIComponent(id):'');return e;};
+    const notes=d.gaps||[],rows=[...(d.turns||[])].sort((a,b)=>(Date.parse(a.at)||Infinity)-(Date.parse(b.at)||Infinity));
+    const users=rows.filter(t=>t.role==='user'),updates=rows.filter(t=>t.role==='assistant');
+    const topics=d.topics||{},routes=d.routes||{},sessions=d.sessions||{};
+    const members=t=>[...new Set(t.topics.flatMap(k=>(topics[k]?.[1]||[]).map(i=>routes[i]?.session)).filter(id=>id!=null))];
+    const notice=brainfabBrief.updateNotice(d);
+    const nav=add(host,'nav','','session-filters');nav.setAttribute('aria-label','Timeline views');
+    const section=mode==='brief'?'brief':mode==='asks'||mode.startsWith('ask-')?'asks':mode==='sessions'||mode.startsWith('session-')?'sessions':'';
+    for(const [id,title] of [['','Timeline'],['asks','By ask'],['sessions','By session'],['brief','Outcome brief']]){const a=anchor(nav,title,id);if(section===id)a.setAttribute('aria-current','page');}
+    const count=add(host,'p',`${users.length} user prompts · ${users.filter(t=>t.text==null).length} withheld · Oldest first · UTC`,'note');
+    if(notice){count.append(' · ');anchor(count,notice,'brief');}
+    function list(p,items,prefix=''){
+      const ul=add(p,'ol','','prompt-list');
+      for(const t of items){const li=add(ul,'li');li.dataset.turn=t.id;li.id=prefix+'turn-'+t.id;
+        const meta=add(li,'div','','note');const at=add(meta,'time',time(t.at));if(t.at)at.dateTime=t.at;
+        meta.append(` · ${t.role==='user'?'User prompt':'Assistant update'} · `);anchor(meta,t.id,'turn-'+t.id);
+        add(li,'p',t.text??'[Text unavailable pending privacy review.]','prompt-body');
+        if(t.role==='user'&&t.topics.length){const refs=disclosure(li,'Linked asks and sessions',prefix+'refs-'+t.id);const links=add(refs,'div','','prompt-links');for(const k of t.topics)if(topics[k])anchor(links,topics[k][0],'ask-'+k);for(const id of members(t))anchor(links,'S'+id,'session-'+id);}
+      }
+      return ul;
+    }
+    if(section==='brief'){brainfabBrief.drawBrief(d,{view:host,add,line,disclosure,anchor,age,time,draw:()=>paint(host,scope,d)});}
+    else if(section){
+      const byAsk=section==='asks',prefix=byAsk?'ask-':'session-',selected=mode.startsWith(prefix)?mode.slice(prefix.length):null;
+      const groups=new Map();for(const t of users){const keys=byAsk?t.topics:members(t);for(const k of keys.length?keys:['unassigned']){const key=String(k);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);}}
+      for(const [key,items] of groups){if(selected&&selected!==key)continue;const s=!byAsk&&sessions[key],label=key==='unassigned'?'No verified '+(byAsk?'ask':'session'):byAsk?topics[key]?.[0]||key:'S'+key;
+        const group=disclosure(host,`${label} · ${items.length} prompts`,prefix+key);if(selected)group.open=true;
+        if(s)line(group,'Recorded session',[s.status,s.ticket,...s.prs,s.summary].filter(Boolean).join(' · '));
+        if(byAsk&&topics[key])line(group,'Routing evidence',topics[key][1].map(id=>routes[id]?`D${id} → S${routes[id].session}`:`D${id} unavailable`).join(' · ')||'No route recorded');
+        list(group,items,prefix+key+'-');}
+      if(selected&&!groups.has(selected))add(host,'p','No reviewed prompts linked to this group.','note');
+    }else{
+      list(host,users);if(!users.length)add(host,'p','No authorized prompts available.','empty');
+      const assistant=disclosure(host,`Assistant updates (${updates.length})`,'assistant-updates');assistant.className='parent-updates';list(assistant,updates);
+    }
+    if(notes.length){const gap=disclosure(host,`Coverage notes (${notes.length})`,'timeline-gaps');for(const note of notes)add(gap,'p',note,'note');}
+    for(const n of host.querySelectorAll('details[id]'))if(open.has(n.id))n.open=open.get(n.id);
+    if(bookmark){const n=[...host.querySelectorAll('a')].find(a=>a.getAttribute('href')===bookmark)||document.getElementById(bookmark)?.querySelector('summary');n?.focus({preventScroll:true});}
+    if(mode.startsWith('turn-')&&host.dataset.jump!==mode){const target=document.getElementById(mode);if(target){for(let n=target.parentElement;n&&n!==host;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;target.scrollIntoView();target.tabIndex=-1;target.focus({preventScroll:true});}}
+    host.dataset.jump=mode;
+  }
+  return async function mount(host,scope){host.dataset.scope=scope;const hash=location.hash;let s=state.get(host);if(!s){s={};state.set(host,s);add(host,'p','Loading reviewed prompts…','muted');}
+    if(s.hash!==hash&&s.data){paint(host,scope,s.data);s.hash=hash;}
+    if(s.loading)return;s.loading=true;
+    try{const r=await fetch('/api/orchestrator?scope='+encodeURIComponent(scope),{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();if(!host.isConnected)return;const stamp=JSON.stringify(d);if(s.stamp!==stamp||s.hash!==location.hash){paint(host,scope,d);s.data=d;s.stamp=stamp;s.hash=location.hash;}}
+    catch{if(host.isConnected){s.data=null;s.stamp=null;paint(host,scope,{gaps:['Private parent unavailable. No fallback source.']});}}
+    finally{s.loading=false;}
+  };
+})();

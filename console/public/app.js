@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions'], ['sources', 'Sources']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions'], ['sources', 'Sources'], ['orchestrator','Orchestrator']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -200,21 +200,24 @@ function work(fs) {
 const VIEWS = { home, flow, employees, skills, work, spend, runs, sources };
 
 function render() {
-  if (!snap) return;
   const { scope, page } = route();
+  if (!snap && page!=='orchestrator') { document.getElementById('view').textContent='Loading the factories…'; return; }
+  const frame=snap||{totals:{},factories:[]};
   document.getElementById('side').innerHTML = `<h1><a class="brand" href="#/all/home" aria-label="brainfab home"><i aria-hidden="true"></i>brainfab</a></h1>
-    <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${snap.totals.needsYou ? `<span class="badge">${snap.totals.needsYou}</span>` : ''}</a>
-    <h2>Factories</h2>${snap.factories.map(f => `<a href="#/${f.id}/${page}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
+    <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${frame.totals.needsYou ? `<span class="badge">${frame.totals.needsYou}</span>` : ''}</a>
+    <h2>Factories</h2>${frame.factories.map(f => `<a href="#/${f.id}/${page}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
   document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
   const tabs = document.getElementById('tabs');
-  tabs.insertAdjacentHTML('beforeend', '<a href="/orchestrator.html">Orchestrator</a>');
-  const selected = snap.factories.find(f => f.id === scope);
+  const selected = frame.factories.find(f => f.id === scope);
   if (selected) tabs.insertAdjacentHTML('beforeend', `<a href="/artifacts/${esc(encodeURIComponent(selected.id))}/">Artifacts</a>`);
-  document.getElementById('stamp').textContent = 'as of ' + new Date(snap.generatedAt).toLocaleTimeString();
-  const fs = scoped();
+  document.getElementById('stamp').textContent = snap ? 'as of ' + new Date(snap.generatedAt).toLocaleTimeString() : 'Loading console navigation…';
+  const fs = snap ? scoped() : [];
   const title = page === 'home' ? 'Operations overview' : PAGES.find(([id]) => id === page)?.[1] || 'Overview';
   document.title = `${title} · brainfab`;
-  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (VIEWS[page] || home)(fs) + sourceNotes(fs);
+  const host=document.getElementById('view');
+  if (page==='orchestrator' && host.querySelector('#prompt-stream')?.dataset.scope===scope) { brainfabTimeline(host.lastElementChild,scope); return; }
+  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (page==='orchestrator' ? '<section id="prompt-stream" aria-label="Private prompt timeline"></section>' : (VIEWS[page] || home)(fs) + sourceNotes(fs));
+  if (page==='orchestrator') brainfabTimeline(host.lastElementChild,scope);
 }
 
 const uiVersion = document.querySelector('meta[name="ui-version"]')?.content;
@@ -232,6 +235,7 @@ async function checkVersion() {
   } catch { /* Keep the existing UI available during a server restart. */ }
 }
 async function load(fresh) {
+  if (route().page==='orchestrator') render();
   if (pending) return;
   pending = true;
   const button = document.getElementById('refresh');
@@ -257,7 +261,7 @@ history.scrollRestoration = 'manual';
 window.addEventListener('hashchange', event => {
   positions.set(event.oldURL, window.scrollY);
   render();
-  window.scrollTo(0, positions.get(event.newURL) || 0);
+  if (!/\/orchestrator\/turn-[\w-]+$/.test(location.hash)) window.scrollTo(0, positions.get(event.newURL) || 0);
 });
 document.getElementById('refresh').addEventListener('click', () => load(true));
 load();

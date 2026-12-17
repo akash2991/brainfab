@@ -6,10 +6,11 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
-function capture(config) {
+function capture(config, scopedRoot) {
   const st=fs.lstatSync(config);
   if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
   const c = JSON.parse(fs.readFileSync(config, 'utf8'));
+  if(scopedRoot!==undefined && c.root!==scopedRoot) throw Error('No reviewed parent for this factory');
   const gaps = [], turns = [], sessions = {}, reportDigests = {};
   const db = new DatabaseSync(path.join(c.root, '.agent-brain/orchestrator.db'), {readOnly:true});
   try {

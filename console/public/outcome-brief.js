@@ -1,4 +1,5 @@
 'use strict';
+const brainfabBrief=(()=>{
 // One private browser baseline per parent; persist only opaque revision stamps.
 let visitKey='',baseline=null,observed=null,firstVisit=false,ephemeral=false;
 function trackBrief(d){
@@ -13,8 +14,8 @@ function trackBrief(d){
 function saveBrief(value){if(visitKey&&value)try{localStorage.setItem(visitKey,JSON.stringify(value));}catch{ephemeral=true;}}
 let noticed=[],lastRead=null;
 addEventListener('pagehide',()=>saveBrief(lastRead));
-function updateNotice(d){noticed=trackBrief(d);const msg=noticed.length?`${noticed.length} thread${noticed.length===1?'':'s'} changed · open Brief for details.`:'';if(el('signal').textContent!==msg)el('signal').textContent=msg;}
-function drawBrief(d){const rows=d.brief||[];if(!document.hidden)lastRead=observed;if(!rows.length){add(view,'p','No verified outcome brief available.');return;}
+function updateNotice(d){noticed=trackBrief(d);const msg=noticed.length?`${noticed.length} thread${noticed.length===1?'':'s'} changed · open Brief for details.`:'';return msg;}
+function drawBrief(d,{view,add,line,disclosure,anchor,age,time,draw}){const rows=d.brief||[];if(!document.hidden)lastRead=observed;if(!rows.length){add(view,'p','No verified outcome brief available.');return;}
  const done=rows.filter(r=>r.kind==='done'),unknown=rows.filter(r=>r.kind==='unknown'),waiting=rows.filter(r=>/wait|hold/.test(r.kind));
  const panel=add(view,'section','','panel');add(panel,'h2','Where things stand');add(panel,'p',`${done.length} outcomes confirmed done · ${waiting.length} waiting or held · ${rows.filter(r=>r.kind==='moving').length} in progress · ${rows.filter(r=>r.kind==='execution failure').length} failed · ${unknown.length} without a verified outcome.`);
  if(done.length)line(panel,'Delivered',done.map(r=>r.goal).slice(0,3).join(' · ')+(done.length>3?' · more below':''));
@@ -23,7 +24,7 @@ function drawBrief(d){const rows=d.brief||[];if(!document.hidden)lastRead=observ
  const delta=add(view,'section','','panel');add(delta,'h2','Since your last visit');add(delta,'p',noticed.length?'Meaningful changes on this device:':firstVisit?'First visit on this device. Your comparison starts here.':'No new outcome, routing or checkpoint changes.');
  if(ephemeral)add(delta,'small','Browser storage unavailable; comparison lasts only for this tab.');
  let moreChanges;for(const [index,item] of noticed.entries()){if(index===3)moreChanges=disclosure(delta,`${noticed.length-3} other changed threads`,'other-changes');const r=rows.find(x=>x.key===item.key);const msg=r.stale&&item.fields.includes('checkpoint')?'checkpoint now overdue':r.changedSource&&item.fields.includes('outcome')?'new evidence needs review':item.fields.join(' + ')+' changed';add(moreChanges||delta,'p',`${r.goal}: ${msg} · ${r.kind}.`);}
- if(noticed.length){const btn=add(delta,'button','Mark changes seen');btn.id='ack-changes';btn.onclick=()=>{baseline=observed;firstVisit=false;saveBrief(observed);updateNotice(d);draw();el('view').tabIndex=-1;el('view').focus();};}
+ if(noticed.length){const btn=add(delta,'button','Mark changes seen');btn.id='ack-changes';btn.onclick=()=>{baseline=observed;firstVisit=false;saveBrief(observed);updateNotice(d);draw();view.tabIndex=-1;view.focus();};}
  const priority=r=>noticed.some(i=>i.key===r.key)?0:r.stale?1:r.kind==='execution failure'?2:r.human?.length?3:r.kind==='done'?4:r.kind==='moving'?5:r.kind==='unknown'?7:6;
  const ordered=[...rows].sort((a,b)=>priority(a)-priority(b)||(b.at||'').localeCompare(a.at||''));
  add(view,'h2','Thread outcomes');let extra;for(const [i,r] of ordered.entries()){
@@ -38,3 +39,5 @@ function drawBrief(d){const rows=d.brief||[];if(!document.hidden)lastRead=observ
   line(n,'Human decision',r.human||'No decision request evidenced.');const links=add(n,'div','','links');if(r.original)anchor(links,'Original request','turn-'+r.original);for(const id of r.linked)anchor(links,'S'+id,'session-'+id);
  }
 }
+return {updateNotice,drawBrief};
+})();
