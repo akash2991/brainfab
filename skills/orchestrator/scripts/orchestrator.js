@@ -561,7 +561,11 @@ function uncertainNote(err, what = 'the agent') {
 }
 
 const emptyTabCause = err => (err.emptyTab ? 'its new pane was left open after recording it failed' : 'Herdr did not confirm creating the tab');
-const unrecordedPaneNote = err => `No agent was started by this command. Verify ${err.emptyTab ? `pane ${err.emptyTab}` : 'any pane left by the attempt'} in Herdr and close only that pane manually if wanted`;
+const verifyUnrecordedPane = err => `Verify ${err.emptyTab ? `pane ${err.emptyTab}` : 'any pane left by the attempt'} in Herdr and close only that pane manually if wanted`;
+const unrecordedPaneNote = err => `No agent was started by this command. ${verifyUnrecordedPane(err)}`;
+const tabCreateNote = (id, err) => `No agent was started by this command. The current owner should check status S${id} without --ask ` +
+  `and inspect the recorded conversation, even if its pane is gone, before resubmitting anything. ` +
+  `Another launch may already have delivered work. ${verifyUnrecordedPane(err)}.`;
 const holdsExactRequest = (held, id, request) => held.some(e =>
   e.request !== undefined ? e.request === request : e.text === `[orchestrator S${id}] ${request}`);
 
@@ -610,23 +614,19 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
   const restore = Object.fromEntries(RESTORE.map(k => [k, before[k]]));
   const generation = before.launches + 1;
   const token = crypto.randomUUID();
-  let tab;
+  let pane, tabId;
   try {
-    tab = herdr(['tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', row.cwd,
+    const tab = herdr(['tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', row.cwd,
       '--label', tabLabel(row), '--no-focus',
       '--env', `ORCHESTRATOR_DB=${dbFile}`, '--env', `ORCHESTRATOR_SESSION=${row.id}`, '--env', `ORCHESTRATOR_LAUNCH=${token}`,
       '--env', `ORCHESTRATOR_CLI=${CLI}`, '--env', `ORCHESTRATOR_NODE=${process.execPath}`]);
+    pane = tab?.root_pane?.pane_id;
+    tabId = tab?.tab?.tab_id || tab?.root_pane?.tab_id;
+    if (!pane || !tabId) throw new CliError(`herdr tab create returned no pane or tab id: ${JSON.stringify(tab)}`);
   } catch (err) {
-    // Nothing was recorded. A local timeout may still have left an empty tab.
-    Object.assign(err, { startFailed: true, confirmed: !['local_timeout', 'timeout'].includes(err.herdrCode), tabRecorded: false });
-    throw err;
-  }
-  const pane = tab?.root_pane?.pane_id;
-  const tabId = tab?.tab?.tab_id || tab?.root_pane?.tab_id;
-  if (!pane || !tabId) {
-    const failure = new CliError(`herdr tab create returned no pane or tab id: ${JSON.stringify(tab)}`);
-    Object.assign(failure, { startFailed: true, confirmed: false, tabRecorded: false, emptyTab: pane });
-    throw failure;
+    // This command did not stage a launch or issue agent start, but has not
+    // checked its snapshot since tab create; another command may have routed work.
+    throw Object.assign(err, { tabCreateFailed: true, startFailed: true, tabRecorded: false, emptyTab: pane });
   }
   const agentName = `orch-s${row.id}-${crypto.randomBytes(2).toString('hex')}`;
   const beforeStagingFailure = (error, routeChanged) => Object.assign(new CliError(error), {
@@ -1047,6 +1047,9 @@ const commands = {
             throw err;
           }
           err.parentNote = parentNote;
+          if (err.tabCreateFailed) {
+            throw fromLaunch(err, `S${id} is recorded, but tab creation for its launch was not confirmed: ${err.message}. ${tabCreateNote(id, err)}`);
+          }
           if (err.beforeStaging) {
             const retry = err.routeChanged
               ? `The current owner should check status S${id}. If it is still open with its brief held and no worker, resume S${id} without --request; do not repeat new.`
@@ -1097,6 +1100,7 @@ const commands = {
         const asks = [...held, ...(ask && !alreadyHeld ? [{ text: ask, state: 'pending' }] : [])];
         const fail = (err, what) => {
           if (!err.startFailed) return err;
+          if (err.tabCreateFailed) return fromLaunch(err, `${what} S${id} failed: ${err.message}. ${tabCreateNote(id, err)}`);
           const retry = alreadyHeld
             ? needsBrief
               ? `Do not send the request again; relaunch S${id} with a continuation request to carry held work`
@@ -1132,7 +1136,7 @@ const commands = {
         try {
           launched = launch(db, file, row, { owner, resume: true, prompts: asks, request });
         } catch (err) {
-          const unknownPlace = err.startFailed && !err.tabClosed && !err.routeChanged && !row.transcript_path
+          const unknownPlace = err.startFailed && !err.tabCreateFailed && !err.tabClosed && !err.routeChanged && !row.transcript_path
             ? ' Its transcript location was never recorded; if Herdr confirms the pane is gone and the conversation was never written, relaunch it.' : '';
           const out = fail(err, 'resuming');
           out.message += unknownPlace;
@@ -1174,6 +1178,10 @@ const commands = {
         } catch (err) {
           if (err.workerStarted) logEvent(db, id, 'relaunched', previousText);
           if (!err.startFailed) throw err;
+          if (err.tabCreateFailed) {
+            logEvent(db, id, 'relaunch-failed', `did not stage a replacement for ${previousText} (${err.message})`);
+            throw fromLaunch(err, `relaunching S${id} failed: ${err.message}. ${tabCreateNote(id, err)}`);
+          }
           const kept = !err.confirmed && err.tabRecorded;
           const disposition = err.routeChanged ? 'left the current record unchanged; the' : kept ? 'kept the new conversation; the' : 'restored the';
           logEvent(db, id, 'relaunch-failed', `${disposition} ${previousText} (${err.message})`);

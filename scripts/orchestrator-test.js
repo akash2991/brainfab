@@ -76,11 +76,16 @@ if (group === 'pane' && verb === 'get') {
     process.exit(1);
   }
 } else if (group === 'tab' && verb === 'create') {
-  if (s.holdTabCreate) hold();
-  if (s.failTabCreate) fail('failed', 'server unavailable');
+  const { failTabCreate, badTabCreate } = s;
+  if (s.holdTabCreate) {
+    hold();
+    // Keep this call's planned outcome but do not clobber Herdr state from
+    // a competing launch that completed while the call was paused.
+    Object.assign(s, JSON.parse(fs.readFileSync(file, 'utf8')));
+  }
+  if (failTabCreate) fail('failed', 'server unavailable');
   if (s.hangTabCreate && s.hangLeavesTab) { const n = ++s.seq; s.panes['w1:p' + n] = { pane_id: 'w1:p' + n, tab_id: 'w1:t' + n, agent: null, env: [] }; save(); }
   if (s.hangTabCreate) { const end = Date.now() + s.hangTabCreate; while (Date.now() < end) {} process.exit(0); }
-  if (s.badTabCreate) ok({});
   const n = ++s.seq;
   const pane = { pane_id: 'w1:p' + n, tab_id: 'w1:t' + n, agent: null, env: [] };
   for (let i = 0; i < args.length; i++) {
@@ -91,6 +96,7 @@ if (group === 'pane' && verb === 'get') {
   // As Herdr does: a tab cannot open in a directory that does not exist.
   if (pane.cwd && !fs.existsSync(pane.cwd)) fail('failed', 'no such directory: ' + pane.cwd);
   s.panes[pane.pane_id] = pane;
+  if (badTabCreate) return ok({ root_pane: { pane_id: pane.pane_id } });
   ok({ tab: { tab_id: pane.tab_id }, root_pane: { pane_id: pane.pane_id, tab_id: pane.tab_id } });
 } else if (group === 'agent' && verb === 'start') {
   let pane = s.panes[args[args.indexOf('--pane') + 1]];
@@ -225,6 +231,14 @@ function setup() {
 
 const ok = r => { assert.strictEqual(r.status, 0, `exit ${r.status}: ${r.stderr}${r.stdout}`); return r; };
 const json = r => JSON.parse(ok(r).stdout);
+function assertTabCreateGuidance(result, id) {
+  assert.strictEqual(result.status, 1);
+  assert.strictEqual(result.stdout, '');
+  assert.match(result.stderr, new RegExp(`No agent was started by this command\\. The current owner should check status S${id} without --ask ` +
+    'and inspect the recorded conversation, even if its pane is gone, before resubmitting'));
+  assert.doesNotMatch(result.stderr, /nothing changed|retry with|retry resume|same --request|without --request|relaunch (?:it|S\d+)/i);
+  assert.match(result.stderr, /close only that pane manually/);
+}
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 function waitFor(check, ms = 5000) {
   const end = Date.now() + ms;
@@ -418,13 +432,15 @@ test('relaunch replaces the conversation only when a worker may have started, an
     t.patchHerdr(s => { delete s.panes[first.pane_id]; });
 
     for (const [failure, patch] of [['agent start', s => { s.failStart = 'failed'; }], ['tab create', s => { s.failTabCreate = true; }],
-      ['a malformed tab create', s => { s.badTabCreate = true; }]]) {
+      ['an incomplete tab create', s => { s.badTabCreate = true; }]]) {
       t.patchHerdr(patch);
       const r = t.run(['relaunch', 'S1', '--request', 'now the footer', '--reason', 'resume keeps failing']);
-      assert.strictEqual(r.status, 1, failure);
-      assert.match(r.stderr, failure === 'a malformed tab create'
-        ? /Nothing changed in the launch record[\s\S]*close only that pane manually/
-        : /previous conversation is still the recorded one/, failure);
+      if (failure === 'agent start') {
+        assert.strictEqual(r.status, 1);
+        assert.match(r.stderr, /previous conversation is still the recorded one/);
+      } else {
+        assertTabCreateGuidance(r, 1);
+      }
       assert.strictEqual(t.row(1).native_session_id, id, failure);
       assert.strictEqual(t.row(1).transcript_path, transcript, failure);
       t.patchHerdr(s => { s.failStart = null; s.failTabCreate = false; s.badTabCreate = false; });
@@ -433,13 +449,14 @@ test('relaunch replaces the conversation only when a worker may have started, an
     // herdr times out creating the tab: nothing was recorded, so nothing is claimed as kept.
     t.patchHerdr(s => { s.promptPlan = []; s.hangTabCreate = 2500; });
     const timedOut = t.run(['relaunch', 'S1', '--request', 'now the footer', '--reason', 'r'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1000' });
-    assert.match(timedOut.stderr, /Nothing changed in the launch record[\s\S]*Verify any pane left by the attempt/);
+    assertTabCreateGuidance(timedOut, 1);
+    assert.match(timedOut.stderr, /Verify any pane left by the attempt/);
     assert.doesNotMatch(timedOut.stderr, /Its tab is kept/);
     assert.strictEqual(t.row(1).native_session_id, id);
     sleep(2000);
     t.patchHerdr(s => { s.hangTabCreate = 0; });
     const d0 = t.open();
-    assert.match(store.recentEvents(d0, 1, 50).filter(e => e.kind === 'relaunch-failed').at(-1).detail, /^restored the previous conversation/);
+    assert.match(store.recentEvents(d0, 1, 50).filter(e => e.kind === 'relaunch-failed').at(-1).detail, /^did not stage a replacement for previous conversation/);
     // Each attempt is its own decision, and none claims a relaunch that did not happen.
     assert.deepStrictEqual(store.recentDecisions(d0, 1, 4).map(x => x.outcome.split(':')[0]), ['failed', 'failed', 'failed', 'failed']);
     d0.close();
@@ -1317,8 +1334,9 @@ test('a tab waiting on the user keeps its brief held; a failed start keeps it fo
     // herdr times out creating the tab: no agent start ran, so none is called uncertain.
     t.patchHerdr(s => { s.hangTabCreate = 2500; s.hangLeavesTab = true; });
     const timedOut = t.run(['new', '--title', 'Third', '--request', 'write the docs', '--reason', 'r'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1000' });
-    assert.match(timedOut.stderr, /brief held, but no agent started[\s\S]*Verify any pane left by the attempt[\s\S]*Retry with resume S3, without --request/);
-    assert.doesNotMatch(timedOut.stderr, /uncertain|Nothing changed|Its tab is kept/);
+    assertTabCreateGuidance(timedOut, 3);
+    assert.match(timedOut.stderr, /S3 is recorded[\s\S]*Verify any pane left by the attempt/);
+    assert.doesNotMatch(timedOut.stderr, /uncertain|brief held|Its tab is kept/);
     sleep(2000);
     t.patchHerdr(s => { s.hangTabCreate = 0; s.hangLeavesTab = false; });
     const orphan = Object.values(t.herdrState().panes).find(p => !p.agent && !p.env.length);
@@ -1927,6 +1945,52 @@ test('when resolution wins during tab creation, the new pane is not recorded, st
     } finally { t.cleanup(); }
   }
 });
+
+for (const [flag, outcome] of [['failTabCreate', 'an error'], ['badTabCreate', 'an incomplete reply']]) {
+  test(`a competing resume delivers R once when the losing tab create returns ${outcome}`, async () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const initial = json(t.run(['new', '--json', '--title', 'Site', '--request', 'Initial', '--reason', 'r']));
+      const original = t.row(1);
+      const owner = t.owner();
+      t.patchHerdr(s => { delete s.panes[initial.pane_id]; s.holdTabCreate = true; s[flag] = true; });
+      const args = ['resume', 'S1', '--request', 'Unique R', '--reason', 'r'];
+      const since = t.trace().length;
+      let winner, winningRow, winningOwner;
+      const loser = await duringHerdrCall(t, args, () => {
+        t.patchHerdr(s => { s.holdTabCreate = false; s[flag] = false; });
+        ok(t.run(['release']));
+        ok(t.run(['start']));
+        winningOwner = t.owner();
+        assert.strictEqual(winningOwner.pane_id, owner.pane_id);
+        assert.notStrictEqual(winningOwner.claim_id, owner.claim_id);
+        winner = json(t.run([...args, '--json']));
+        assert.strictEqual(winner.action, 'resumed');
+        winningRow = t.row(1);
+      });
+      assertTabCreateGuidance(loser, 1);
+      if (flag === 'badTabCreate') {
+        assert.match(loser.stderr, /returned no pane or tab id[\s\S]*Verify pane w1:p3 in Herdr/);
+        assert.strictEqual(t.herdrState().panes['w1:p3'].agent, null, 'the unrecorded pane was neither started nor closed');
+      } else {
+        assert.match(loser.stderr, /server unavailable[\s\S]*Verify any pane left by the attempt/);
+      }
+      assert.strictEqual(winningRow.pane_id, winner.pane_id);
+      assert.strictEqual(winningRow.launches, original.launches + 1);
+      assert.strictEqual(winningRow.native_session_id, original.native_session_id);
+      assert.strictEqual(winningRow.pending, null);
+      assert.deepStrictEqual(t.row(1), winningRow);
+      assert.deepStrictEqual(t.owner(), winningOwner);
+      const h = t.herdrState();
+      assert.strictEqual(h.panes[winner.pane_id].agent_session.value, original.native_session_id);
+      assert.deepStrictEqual(h.prompts.slice(1), [{ pane: winner.pane_id, text: '[orchestrator S1] Unique R', wait: false }]);
+      assert.deepStrictEqual(t.trace().slice(since).filter(([group, verb]) => group === 'agent' && verb === 'start')
+        .map(call => call[call.indexOf('--pane') + 1]), [winner.pane_id]);
+      assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+    } finally { t.cleanup(); }
+  });
+}
 
 test('a failed relaunch cannot roll back a staged placement that resolved during the missing-pane check', async () => {
   const t = setup();

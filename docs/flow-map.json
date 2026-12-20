@@ -932,7 +932,7 @@
           ""
         ],
         [
-          "Name the recorded session and any unstarted pane on pre-start failure; after an attempted start restore only on confirmed absence and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
+          "Name the recorded session and any unstarted pane on pre-start failure. On a tab-create error or incomplete reply, direct the current owner to check status and the worker's conversation before resubmitting. After an attempted start restore only on confirmed absence and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
