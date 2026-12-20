@@ -1164,7 +1164,7 @@
           ""
         ],
         [
-          "Reject shared Pi bootstrap settings roles during planning, including dry-run; recheck tracing consent and every settings input after version checks and cache preparation, accounting for preceding installer stages",
+          "Reject shared Pi bootstrap settings roles during planning, including unchanged custom harness files and dry-run; recheck consent and settings inputs after version checks and cache preparation",
           "det",
           "scripts/lib/langfuse.js",
           ""
@@ -1390,7 +1390,7 @@
           ""
         ],
         [
-          "Keep Claude compaction in the same process and occupancy window; discard open prompt and permission gaps across process restarts without resetting measured totals",
+          "Use the inherited Claude or Codex compaction contract to preserve the process, pane occupancy and timing; discard open prompt and permission gaps on a restart without resetting measured totals",
           "det",
           "runtime/telemetry/read.cjs",
           ""

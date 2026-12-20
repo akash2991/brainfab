@@ -34,20 +34,23 @@ function reports(harness) {
   return new Set(Object.values(core.REGISTRY.harnesses[harness]?.events || {}));
 }
 
-function isClaudeCompactStart(event) {
-  return event.harness === 'claude' && event.event === 'session.start' && event.source === 'compact';
+function isSameProcessCompaction(event, entry) {
+  // The native source is retained even in historical records marked `sessionOrigin: reopen`.
+  // Both Claude and Codex (including --like adapters) declare `source: compact` in sessionStart.
+  const start = entry?.sessionStart;
+  return event.event === 'session.start' && event.source === 'compact' && start?.field === 'source' &&
+    Array.isArray(start.reopen) && start.reopen.includes('compact');
 }
 
 // These intervals are only for tentative launch matches. A late event after shutdown may still count
-// toward session totals, but only a native start can reopen a pane's observed occupancy.
-function observeOccupancy(windows, event, at) {
+// toward session totals, but only a process start can reopen a pane's observed occupancy.
+function observeOccupancy(windows, event, at, startsProcess) {
   let window = windows.at(-1);
-  const nativeStart = event.event === 'session.start' && !isClaudeCompactStart(event);
-  if (!window || nativeStart) {
+  if (!window || startsProcess) {
     if (window && window.closedAt === undefined) window.closedAt = at;
-    const reopen = nativeStart && (event.sessionOrigin === 'reopen' || ['resume', 'reload'].includes(event.reason) ||
+    const reopen = startsProcess && (event.sessionOrigin === 'reopen' || ['resume', 'reload'].includes(event.reason) ||
       ['resume', 'compact'].includes(event.source));
-    window = { start: at, end: at, origin: !window, fresh: nativeStart && event.sessionOrigin === 'fresh' && !reopen };
+    window = { start: at, end: at, origin: !window, fresh: startsProcess && event.sessionOrigin === 'fresh' && !reopen };
     windows.push(window);
   }
   if (window.closedAt !== undefined) return;
@@ -211,6 +214,7 @@ function summarize(events) {
     if (!event.session) continue;
     const at = Date.parse(event.t);
     const entry = REGISTRY.harnesses[event.harness];
+    const startsProcess = event.event === 'session.start' && !isSameProcessCompaction(event, entry);
     const separateSubagentSessions = entry?.separateSubagentSessions === true;
     const stopHookContinuations = entry?.stopHookContinuations === true;
     // Claude's historical `compact` events were PreCompact; never reclassify them as completions.
@@ -252,7 +256,7 @@ function summarize(events) {
       (event.event === 'session.start' || ownTurnEnd || event.event === 'session.end')) {
       s.ended = false;
     }
-    const window = observeOccupancy(s.occupancy, event, at);
+    const window = observeOccupancy(s.occupancy, event, at, startsProcess);
     if (event.pane) {
       if (window) {
         if (!occupancyByPane.has(event.pane)) occupancyByPane.set(event.pane, new Map());
@@ -267,8 +271,7 @@ function summarize(events) {
       for (const key of ['pane', 'tab', 'workspace', 'model']) if (event[key]) s[key] = event[key];
     }
     // A resume can arrive without its predecessor's shutdown; don't measure across processes.
-    // Claude's post-compaction start is not a restart, even in older records marked `reopen`.
-    const processStart = event.event === 'session.start' && !isClaudeCompactStart(event) && !sharedChild;
+    const processStart = startsProcess && !sharedChild;
     if (processStart) { s.idleSince = null; s.blockedSince = null; }
     else if (s.blockedSince !== null && event.event !== 'permission' && event.event !== 'notify') {
       s.blockedMs += at - s.blockedSince;

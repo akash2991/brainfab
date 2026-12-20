@@ -118,7 +118,10 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
     globalPi: path.resolve(agentDir, 'settings.json'),
     globalClaude: path.resolve(claudeDir, 'settings.json'),
   };
-  if (options.worktreeBootstrap) assertSeparateBootstrapProfile(profile, [...Object.values(otherRoles), ...(projected?.keys() ?? [])]);
+  if (options.worktreeBootstrap) assertSeparateBootstrapProfile(profile, [
+    ...Object.values(otherRoles), path.resolve(target, '.agents/hooks.json'), path.resolve(target, '.agent-brain/tracing.json'),
+    ...(options.settingsRolePaths ?? []), ...(projected?.keys() ?? []),
+  ]);
   const snapshots = Object.fromEntries(Object.entries({ ...otherRoles, globalPi: profile }).map(([key, file]) => [key, snapshot(file)]));
   const { pi, claude, local, globalPi, globalClaude } = Object.fromEntries(
     Object.entries(snapshots).map(([key, { value }]) => [key, value]));

@@ -225,7 +225,10 @@ try {
       const telemetryPlan = registry ? telemetry.planTelemetry(target, { registry, projected, scope }) : [];
       const telemetryWrites = telemetryPlan.flatMap(({ write }) => write ? [write] : []);
       for (const write of telemetryWrites) projected.set(write.file, write);
-      const tracing = parsed.langfuse ? planLangfuseSettings(target, tracingOptions, projected, scope) : null;
+      // A settings role can constrain the Pi profile even when its file needs no write.
+      const tracing = parsed.langfuse ? planLangfuseSettings(target, {
+        ...tracingOptions, settingsRolePaths: telemetryPlan.map(({ file }) => file),
+      }, projected, scope) : null;
       if (!parsed.dryRun) {
         const priorWrites = [...artifacts, ...guard, ...telemetryPlan];
         if (tracing) preflightLangfuse(target, undefined, tracingOptions, tracing, priorWrites);

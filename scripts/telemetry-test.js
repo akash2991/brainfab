@@ -525,24 +525,42 @@ test('Claude and Codex resume without shutdown discards stale prompt and permiss
   }
 });
 
-test('Claude compact starts preserve a continued Stop and the original pane occupancy', () => {
-  const at = (seconds, native, fields = {}, session = 'compacted-child') => ({
-    t: new Date(seconds * 1000).toISOString(), ...(session === 'compacted-child' && { pane: 'w1:p2' }),
-    ...core.normalize('claude', { hook_event_name: native, session_id: session, ...fields }),
-  });
-  const compact = at(110, 'SessionStart', { source: 'compact' });
-  const launch = at(111, 'PostToolUse', { tool_name: 'Bash', tool_input: { command: 'herdr agent start child --kind claude --pane w1:p2' } }, 'caller');
-  const [start, prompt, stop] = [at(100, 'SessionStart', { source: 'startup' }), at(101, 'UserPromptSubmit'), at(103, 'Stop', { stop_hook_active: false })];
-  const [continued, next] = [at(115, 'Stop', { stop_hook_active: true }), at(120, 'UserPromptSubmit')];
-  const child = events => summarize(events).find(summary => summary.session === 'compacted-child');
-  assert.equal(compact.sessionOrigin, 'reopen', 'historical compact records still carry this origin marker');
-  const active = child([start, prompt, stop, at(107, 'PermissionRequest'), compact, launch, continued, next]);
-  assert.deepEqual([active.turns, active.prompts, active.promptGapMs, active.unconfirmedSpawnFrom], [1, 2, 5_000, 'caller']);
-  assert.deepEqual([active.permissions, active.blockedMs], [1, 3_000], 'compaction is a same-process event, not a discarded interval');
-  const firstSeen = child([{ ...compact, sessionOrigin: 'fresh' }, launch, next]);
-  assert.equal(firstSeen.unconfirmedSpawnFrom, undefined, 'a compact-only first observation is not a launch');
-  const ended = child([start, prompt, stop, at(105, 'SessionEnd'), compact]);
-  assert.equal(ended.ended, true, 'compaction alone does not reopen a closed process');
+test('Claude and Codex compact starts preserve inherited Stop timing and pane occupancy', async t => {
+  const brain = brainFixture();
+  const claudeLike = install.planHarnessDefinition(brain, 'claude-like', { like: 'claude', config: '.derived/claude.json' });
+  writeJson(claudeLike.file, claudeLike.registry);
+  const { registry } = install.planHarnessDefinition(brain, 'codex-like', { like: 'codex', config: '.derived/codex.json' });
+  t.mock.getter(core, 'REGISTRY', () => registry);
+  for (const [harness, base] of [['claude', 'claude'], ['claude-like', 'claude'], ['codex', 'codex'], ['codex-like', 'codex']]) {
+    await t.test(harness, () => {
+      const at = (seconds, native, fields = {}) => ({
+        t: new Date(seconds * 1000).toISOString(), pane: 'w1:p2',
+        ...core.normalize(harness, { hook_event_name: native, session_id: 'compacted-child', ...fields }, registry.harnesses[harness]),
+      });
+      const compact = at(110, 'SessionStart', { source: 'compact' });
+      const resume = at(110, 'SessionStart', { source: 'resume' });
+      // Use normalized launch evidence to test the reader even for custom names the shell classifier does not infer.
+      const launch = { t: new Date(111_000).toISOString(), harness: 'claude', session: 'caller', event: 'tool',
+        ok: true, acts: ['spawn'], targets: ['w1:p2'], launchHarness: harness };
+      const start = at(100, 'SessionStart', { source: 'startup' });
+      const firstStop = at(103, 'Stop', { stop_hook_active: false, turn_id: 'turn-one' });
+      const before = [start, at(101, 'UserPromptSubmit'), firstStop, at(107, 'PermissionRequest')];
+      const continued = base === 'claude' ? [at(115, 'Stop', { stop_hook_active: true })] : [];
+      const next = at(120, 'UserPromptSubmit');
+      const child = events => summarize(events).find(summary => summary.session === 'compacted-child');
+      assert.equal(compact.sessionOrigin, 'reopen', 'historical compact records still carry this origin marker');
+      const active = child([...before, compact, launch, ...continued, next]);
+      assert.deepEqual([active.turns, active.prompts, active.promptGapMs, active.unconfirmedSpawnFrom], [1, 2, base === 'claude' ? 5_000 : 17_000, 'caller']);
+      assert.deepEqual([active.permissions, active.blockedMs], [1, 3_000], 'compaction is a same-process event');
+      const resumed = child([...before, resume, launch, next]);
+      assert.deepEqual([resumed.turns, resumed.prompts, resumed.promptGapMs, resumed.blockedMs], [1, 2, 0, 0]);
+      assert.equal(resumed.unconfirmedSpawnFrom, undefined, 'a real restart splits occupancy');
+      const firstSeen = child([{ ...compact, sessionOrigin: 'fresh' }, launch, next]);
+      assert.equal(firstSeen.unconfirmedSpawnFrom, undefined, 'a compact-only first observation is not a launch');
+      const ended = child([start, firstStop, at(105, 'SessionEnd'), compact]);
+      assert.equal(ended.ended, true, 'compaction alone does not reopen a closed process');
+    });
+  }
 });
 
 test('Claude counts compaction completions, not blocked attempts or historical PreCompact records', () => {
@@ -2347,6 +2365,69 @@ test('optional tracing settings are also bounded in dry-run and before a real pu
   const without = cli(ROOT, ['pull', '--dry-run', '--target', target], env);
   assert.equal(without.status, 0, without.stderr);
   for (const args of [['pull', '--langfuse', '--dry-run'], ['pull', '--langfuse']]) assertSettingsOverflow(target, args, env);
+});
+
+test('bootstrap refuses an overlapping unchanged custom hook path before native commands or target writes', () => {
+  const brain = brainFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-custom-role-home');
+  const config = '.extra/settings.json', name = 'codex-like';
+  const { file, registry } = install.planHarnessDefinition(brain, name, { like: 'codex', config });
+  writeJson(file, registry);
+  const env = { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
+  const installed = cli(brain, ['pull', '--target', target], env);
+  assert.equal(installed.status, 0, installed.stderr);
+  const [unchanged] = install.planTelemetry(target, { registry, only: name });
+  assert.equal(unchanged.changed, false, 'the shared custom file must be absent from the projected write set');
+  const nativeSettings = path.join(target, config);
+  const bytes = fs.readFileSync(nativeSettings), mtime = fs.statSync(nativeSettings).mtimeMs;
+  const stub = path.join(tmpDir('bootstrap-custom-role-stub'), 'preload.cjs');
+  const ledger = path.join(home, 'commands.jsonl'), distinct = path.join(home, 'profile');
+  const alias = path.join(home, 'aliased-profile');
+  fs.mkdirSync(alias);
+  fs.linkSync(nativeSettings, path.join(alias, 'settings.json'));
+  fs.writeFileSync(stub, `const fs = require('node:fs');
+const path = require('node:path');
+const cp = require('node:child_process');
+const spawn = cp.spawnSync;
+cp.spawnSync = (command, args, options) => {
+  if (!['pi', 'claude', 'npm', 'npm.cmd'].includes(command)) return spawn(command, args, options);
+  fs.appendFileSync(process.env.FIXTURE_LEDGER, JSON.stringify([command, args[0]]) + '\\n');
+  if (!process.env.FIXTURE_ALLOW_STUBS) throw new Error('unexpected native command during conflicting pull');
+  if (command === 'pi' && args[0] === 'install') {
+    const dir = options.env.PI_CODING_AGENT_DIR;
+    if (dir !== process.env.FIXTURE_PROFILE) throw new Error('unexpected fixture profile');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ packages: [path.relative(dir, args[1])] }));
+  }
+  return { status: 0, stdout: command === 'pi' ? '1.10.0' : '2.1.304' };
+};\n`);
+  const pull = (profile, flags, allow = '') => cli(brain, ['pull', '--langfuse', '--worktree-bootstrap', '--target', target, ...flags], {
+    ...env, PI_CODING_AGENT_DIR: profile, NODE_OPTIONS: `--require=${stub}`, FIXTURE_LEDGER: ledger,
+    FIXTURE_PROFILE: distinct, FIXTURE_ALLOW_STUBS: allow,
+  });
+  const before = treeSnapshot(target);
+  for (const profile of ['.extra', alias]) {
+    for (const flags of [['--dry-run'], []]) {
+      const out = pull(profile, flags);
+      assert.equal(out.status, 2, out.stderr);
+      assert.match(out.stderr, /Pi bootstrap profile settings overlap/);
+      assert.doesNotMatch(out.stdout, /register|installed/);
+      assert.equal(fs.existsSync(ledger), false);
+      assert.deepEqual(treeSnapshot(target), before);
+    }
+  }
+  const safePlan = pull(distinct, ['--dry-run']);
+  assert.equal(safePlan.status, 0, safePlan.stderr);
+  assert.match(safePlan.stdout, /would explicitly register a project-gated Pi user bootstrap/);
+  assert.equal(fs.existsSync(ledger), false);
+  assert.deepEqual(treeSnapshot(target), before);
+  const safeApply = pull(distinct, [], '1');
+  assert.equal(safeApply.status, 0, safeApply.stderr);
+  assert.match(safeApply.stdout, /Pi user bootstrap installed/);
+  const calls = fs.readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(calls.map(([, verb]) => verb), ['--version', '--version', 'ci', 'install']);
+  assert.ok(readJson(path.join(distinct, 'settings.json')).packages.length);
+  assert.deepEqual(fs.readFileSync(nativeSettings), bytes);
+  assert.equal(fs.statSync(nativeSettings).mtimeMs, mtime);
 });
 
 test('protected tracing rechecks every input after version checks and cache preparation', () => {
