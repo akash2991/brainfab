@@ -3086,6 +3086,8 @@ for (const [name, reply] of [
   ['the fake’s old shorthand', () => promptReply({ status: 'idle' })],
   ['an unrelated result type', pane_id => promptReply({ type: 'agent_started', agent: { pane_id, agent_status: 'idle' } })],
   ['a different pane', () => promptReply({ type: 'agent_prompted', agent: { pane_id: 'w1:p0', agent_status: 'idle' } })],
+  ['a different ID containing the expected ID', (pane_id, s) => promptReply({ type: 'agent_prompted',
+    agent: { pane_id, agent_status: 'done', agent_session: { kind: 'id', value: s.panes[pane_id].agent_session.value + '-other' } } })],
   ['a replacement conversation in the same pane', (pane_id, s) => {
     s.switchConversationOnGet = pane_id;
     s.waitStatus = 'done';

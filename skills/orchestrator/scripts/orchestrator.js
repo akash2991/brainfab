@@ -516,7 +516,9 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
       const expected = claim.queue.native_session_id;
       // A pane can switch conversations after preflight. Don't apply a status
       // that Herdr explicitly attributes to another tracked conversation.
-      const mismatch = expected && native && !sameId(native, expected);
+      const mismatch = expected && native != null && !(native === expected ||
+        (claim.queue.harness === 'pi' && agent.agent_session.kind === 'path' && typeof native === 'string' &&
+          path.basename(native).endsWith(`_${expected}.jsonl`)));
       if (reply?.type === 'agent_prompted' && agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status) && !mismatch) {
         observed = status;
       } else {
