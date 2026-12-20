@@ -4102,7 +4102,7 @@ test('Git-root delivery requires attributable session location, not the process 
     assert.deepEqual([codex.cwd, codex.sessionCwd, codex.physicalCwd, codex.root], [other, target, target, target]);
   } finally { process.chdir(before); }
 
-  const append = (session, fields = {}) => assert.ok(core.append({ event: 'session.start', harness: 'antigravity', session, root: target, ...fields }, { env }));
+  const append = (session, fields = {}) => assert.ok(core.append({ v: 1, event: 'session.start', harness: 'antigravity', session, root: target, ...fields }, { env }));
   append('root-only');
   append('out-of-scope', { cwd: other, physicalCwd: other });
   append('legacy-alias', { cwd: alias });
@@ -4133,10 +4133,10 @@ test('non-Git delivery requires recorded checkout absence and a captured physica
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
   const event = core.record('pi', { event: 'session_start', sessionId: 'recorded', cwd: alias }, { env });
   assert.deepEqual([event.cwd, event.physicalCwd, event.root, event.gitState], [alias, target, undefined, 'outside-checkout']);
-  assert.ok(core.append({ event: 'session.start', harness: 'pi', session: 'legacy-direct', cwd: target }, { env }));
-  assert.ok(core.append({ event: 'session.start', harness: 'pi', session: 'legacy-physical', cwd: target, physicalCwd: target }, { env }));
-  assert.ok(core.append({ event: 'session.start', harness: 'pi', session: 'missing-physical', cwd: target, gitState: 'outside-checkout' }, { env }));
-  assert.ok(core.append({ event: 'session.start', harness: 'pi', session: 'legacy-alias', cwd: alias }, { env }));
+  assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'legacy-direct', cwd: target }, { env }));
+  assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'legacy-physical', cwd: target, physicalCwd: target }, { env }));
+  assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'missing-physical', cwd: target, gitState: 'outside-checkout' }, { env }));
+  assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'legacy-alias', cwd: alias }, { env }));
   const check = dir => cli(ROOT, ['onboard', 'pi', '--check', '--target', dir], env);
   for (const dir of [target, alias]) {
     const right = check(dir);
@@ -4163,7 +4163,7 @@ test('a nested Git checkout cannot satisfy delivery for an independently install
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
   const emit = (cwd, sessionId) => core.record('pi', { event: 'session_start', cwd, sessionId }, { env });
   assert.equal(emit(path.join(inner, 'src'), 'inside-git').root, inner);
-  assert.ok(core.append({ event: 'session.start', harness: 'pi', session: 'unresolved-cwd', cwd: outsideGit, physicalCwd: outsideGit }, { env }));
+  assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'unresolved-cwd', cwd: outsideGit, physicalCwd: outsideGit }, { env }));
   const check = target => cli(ROOT, ['onboard', 'pi', '--check', '--target', target], env);
   const wrong = check(outer);
   assert.equal(wrong.status, 1);
@@ -4272,6 +4272,42 @@ test('historical onboarding reports unattributed activity but requires an in-sco
   assert.equal(complete.status, 0, complete.stderr);
   assert.match(complete.stdout, /claude: 1 events from 1 sessions.*1 unattributed events/);
   assert.doesNotMatch(complete.stdout, /probe|different-checkout/);
+});
+
+test('onboard --check counts supported stored records, including historical kinds, not arbitrary rows', () => {
+  const target = checkoutFixture(), store = tmpDir('stored-delivery-records');
+  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const now = Date.now() - 5000, at = offset => new Date(now + offset).toISOString();
+  const base = { v: 1, event: 'prompt', harness: 'claude', cwd: target, physicalCwd: target, root: target };
+  const unrecognized = [
+    { event: 'fixture.unknown' }, { event: '' }, { event: 'tool.fail' }, // Mapping-only alias, stored as tool.
+    { v: 2 }, { v: '1' }, { v: 0 }, { v: null }, { v: undefined },
+  ].map((patch, i) => ({ ...base, ...patch, session: `invalid-${i}`, t: at(i + 1) }));
+  const file = core.storeFile(now, env);
+  const writeHistory = events => fs.writeFileSync(file, events.map(event => JSON.stringify(event)).join('\n') + '\n', { mode: 0o600 });
+  const check = () => cli(ROOT, ['onboard', 'claude', '--check', '--target', target], env);
+  for (const row of unrecognized) {
+    writeHistory([row]);
+    const result = check();
+    assert.equal(result.status, 1, JSON.stringify(row));
+    assert.equal(result.stderr, '', 'not an unreadable shard');
+    assert.equal(result.stdout, 'claude: no event from a real session in the last 7 days\n');
+  }
+
+  const prompt = { ...base, session: 'valid', t: at(0) };
+  writeHistory([...unrecognized, prompt]);
+  const positive = check();
+  assert.equal(positive.status, 0, positive.stderr);
+  assert.equal(positive.stdout, `claude: 1 events from 1 sessions in the last 7 days (prompt 1); last at ${at(0)}\n`);
+
+  assert.ok(!Object.values(harnesses.claude.events).includes('compact'), 'no current Claude hook maps to the old kind');
+  const legacy = { ...base, event: 'compact', session: 'legacy-compaction', t: at(0) };
+  writeHistory([...unrecognized, legacy]);
+  const old = check();
+  assert.equal(old.status, 0, old.stderr);
+  assert.equal(old.stdout, `claude: 1 events from 1 sessions in the last 7 days (compact 1); last at ${at(0)}\n`);
+  assert.equal(summarize(load({ env, now })).find(row => row.session === legacy.session).compactions, 0,
+    'delivery of a legacy attempt does not prove successful compaction');
 });
 
 test('onboard --check streams bounded lines and aggregates only in-scope selected evidence', () => {

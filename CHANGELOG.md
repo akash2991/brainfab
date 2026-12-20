@@ -26,6 +26,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Telemetry preflight requires the built-in Pi adapter's native settings path and accepts optional registry notes only as an array of strings. Probe validation still rejects retained command text but does not mistake verified checkout path metadata for a leak.
 - FAC-57 — `onboard --check` streams bounded lines and aggregates only selected in-scope evidence, even when a day contains unrelated traffic. Shared-session Claude child events still count as activity but cannot change the owner's pane occupancy or tentative launch matches.
 - FAC-57 — Shared-session child spawns count as tool activity but do not supply owner launch evidence. Pull and dry-run reject managed files, including install state, that a bound settings path needs as a directory.
+- FAC-57 — `onboard --check` requires a recognized stored schema version and event kind as delivery evidence. Supported historical kinds still count without changing what they mean for session metrics.
 
 ## 2.1.1 - 2026-12-21
 

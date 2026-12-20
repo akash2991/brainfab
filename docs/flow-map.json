@@ -1570,6 +1570,12 @@
           ""
         ],
         [
+          "Count only recognized stored versions and kinds, including supported historical kinds absent from today's registry; keep delivery separate from metric semantics",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
           "Filter by selected harness and checkout while reading; retain only counts, session IDs, and the latest timestamp, and qualify incomplete history",
           "det",
           "scripts/agent-brain.js",

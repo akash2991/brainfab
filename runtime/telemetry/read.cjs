@@ -9,7 +9,14 @@ const { visitDayLines, sessionLocation, hasSessionId, hasToolOutcomeSignal, allo
 const DAY = 24 * 3600 * 1000;
 const SPAWN_LEAD_MS = 10 * 60 * 1000;
 const SPAWN_COMPLETION_MS = 60_000;
-// The stored history vocabulary, not arbitrary tool labels from a parseable line.
+// Stored kinds are a versioned reader contract, not today's adapter map. For example,
+// Claude's old compact and Pi's old turn.end are recognized without implying completion.
+// A mapped tool.fail is stored as tool with outcome metadata, not as its own kind.
+const HISTORY_KINDS_BY_VERSION = new Map([[1, new Set([
+  'session.start', 'session.end', 'prompt', 'invoke', 'tool', 'permission', 'notify',
+  'subagent.start', 'subagent.stop', 'turn.end', 'turn.fail', 'run.start', 'run.settled',
+  'compact', 'compact.completed', 'compact.failed',
+])]]);
 const HISTORY_ACTS = new Set(['test', 'commit', 'push', 'pr.create', 'pr.merge', 'spawn', 'dispatch']);
 const historyPane = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(value) && !value.startsWith('-');
 
@@ -21,6 +28,10 @@ function historyList(value, accepts) {
     entries.add(entry);
   }
   return entries;
+}
+
+function isRecognizedHistoryRecord(event) {
+  return HISTORY_KINDS_BY_VERSION.get(event?.v)?.has(event.event) === true;
 }
 
 function scanHistory(visit, { days = 7, env = process.env, now = Date.now() } = {}) {
@@ -400,4 +411,4 @@ function summarize(events) {
   return list.sort((a, b) => b.end - a.end);
 }
 
-module.exports = { load, loadHistory, scanHistory, summarize, reports, hasContinuationStop, promptSignal };
+module.exports = { load, loadHistory, scanHistory, isRecognizedHistoryRecord, summarize, reports, hasContinuationStop, promptSignal };
