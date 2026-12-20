@@ -25,21 +25,24 @@ function consumerPr(t) {
   git('config', 'user.email', 'test@example.com');
   git('config', 'commit.gpgsign', 'false');
   write(checker, fs.readFileSync(path.join(skill, 'scripts/brain-git-check.js')));
+  function add(indexEntries) {
+    git('add', '.');
+    // Use the index for paths the working filesystem cannot represent distinctly.
+    for (const [file, text] of indexEntries) {
+      const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: `${text}\n` }).toString().trim();
+      const input = Buffer.concat([Buffer.from(`100644 ${oid}\t`), Buffer.from(file), Buffer.from('\0')]);
+      execFileSync('git', ['-c', 'core.ignoreCase=false', 'update-index', '-z', '--index-info'], { cwd: dir, input });
+    }
+  }
   return {
     dir, write,
-    base() {
-      git('add', '.');
+    base(indexEntries = []) {
+      add(indexEntries);
       git('commit', '-qm', 'fixture base');
       git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     },
     check(body = '', indexEntries = []) {
-      git('add', '.');
-      // Write raw names directly into the Git index: macOS cannot create these paths on disk.
-      for (const entry of indexEntries) {
-        const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'design\n' }).toString().trim();
-        const input = Buffer.concat([Buffer.from(`100644 ${oid}\t`), entry, Buffer.from('\0')]);
-        execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: dir, input });
-      }
+      add(indexEntries);
       if (git('diff', '--cached', '--name-only')) {
         git('commit', '-qm', 'docs(design): update wording [ENG-123]\n\nModel: test\nThinking-effort: low\nHarness: test');
       }
@@ -128,7 +131,27 @@ test('consumer pr-rules: distinct raw Git paths cannot pair after lossy UTF-8 de
   const pr = consumerPr(t);
   pr.base();
   pr.write('docs/CHANGELOG.md', 'update designs\n');
-  const result = pr.check('', [Buffer.from('service\xff/docs/HLD.md', 'latin1'), Buffer.from('service\xfe/docs/HLD.html', 'latin1')]);
+  const result = pr.check('', [
+    [Buffer.from('service\xff/docs/HLD.md', 'latin1'), 'design'],
+    [Buffer.from('service\xfe/docs/HLD.html', 'latin1'), 'rendering'],
+  ]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /3 changed lines, 3 physical files, 3 logical files/);
+});
+
+test('consumer pr-rules: when both HLD drawing spellings exist, only the same stem pairs', t => {
+  const pr = consumerPr(t);
+  const upper = 'docs/HLD.drawio';
+  const lower = 'docs/hld.drawio';
+  pr.write('docs/CHANGELOG.md', 'before\n');
+  pr.write('docs/HLD.md', 'before\n');
+  pr.base([[upper, 'before'], [lower, 'before']]);
+  pr.write('docs/CHANGELOG.md', 'before\nupdated designs\n');
+  pr.write('docs/HLD.md', 'after\n');
+  let result = pr.check('', [[upper, 'before'], [lower, 'after']]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /5 changed lines, 3 physical files, 3 logical files/);
+  result = pr.check('', [[upper, 'after'], [lower, 'before']]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /5 changed lines, 3 physical files, 2 logical files/);
 });
