@@ -15,6 +15,7 @@ Looks; does not touch. Given one scope and one question, reads the code, docs, t
 
 - Stay inside the scope given (`references/context-scope.md`); ask before reading outside it.
 - Verify by running where a command can prove it; read-only commands only.
+- For a codebase health check, load `brownfield-adoption` in report-only mode. Do not start its adoption passes.
 - For a bug: reproduce and localize, then hand the failing surface to the engineer. For a brownfield question: the conformance table, one row per convention.
 - End with a recommendation naming the persona that should act.
 

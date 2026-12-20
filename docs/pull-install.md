@@ -40,13 +40,13 @@ changes since 1.2.0:
 
 `pull` and `pull --dry-run` open with the same comparison (`brain: 1.2.0 → 1.4.1 (minor)`) and the changelog sections in between. If the older CLI can read the installed state, it reports `(downgrade)` and lists what it removes, as does `status`; the list comes from the installed changelog, so when that file was edited or deleted the command says it cannot list the removals instead. An install made before the brain had versions shows as `unversioned`; the next pull gives it one. A brain older than 1.0.0 does not know the installed changelog and refuses to pull over a 1.0.0 or later install; to go back that far, revert the pull in Git.
 
-**Upgrading from 2.0.0 to 3.0.0:** update any CI or scheduled `agent-brain status --check` invocations pinned to 2.0.0 when you upgrade. The 2.0.0 reader rejects the new `.agent-brain/telemetry/` paths before version comparison, even after a clean install. Run `status --check` with the same 3.0.0 tag or reviewed commit used for `pull`.
+**Upgrading from `brain-v2.0.0` or `brain-v2.1.0` to 3.0.0:** update CI and scheduled `agent-brain status --check` to the same 3.0.0 tag or reviewed commit used for `pull`. Both older readers reject the new `.agent-brain/telemetry/` paths before version comparison, even after a clean install. Changing the check pin is part of the upgrade, not a rollback.
 
-**Rolling back to 2.0.0 is separate:** the pinned 2.0.0 CLI's `pull --dry-run` and `pull` cannot downgrade a 3.0.0 install. Restore the prior installation in Git first.
+**Rolling back is separate:** neither pinned CLI's `pull --dry-run` nor `pull` can downgrade a 3.0.0 install. Restore the original pre-upgrade installation in Git first.
 
 1. Before upgrading, commit the pre-upgrade managed files, `.agent-brain/install-state.json`, and the existing native settings. Keep secrets and user-level trust data out of Git.
 2. Commit the upgrade on its own, including the managed assets, install state, and changes to `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, and `.pi/settings.json`. Review the commit before proceeding.
-3. To return to 2.0.0, run `git revert <upgrade-commit>`. This restores the tracked files and project-owned hooks (or removes a settings file created by the upgrade). Then verify with the pinned 2.0.0 CLI's `status --check` and `pull --dry-run`. If any settings were kept out of Git, restore their pre-upgrade copies separately.
+3. Run `git revert <upgrade-commit>` to restore the release you actually upgraded from. This restores the tracked files and project-owned hooks (or removes a settings file created by the upgrade). Then verify with that original pin's `status --check` and `pull --dry-run`, and point CI or scheduled checks back to it. If any settings were kept out of Git, restore their pre-upgrade copies separately.
 
 Do not delete only the install state: it would leave telemetry files and hooks behind. A Git revert does not remove events already written to the private telemetry store outside the checkout.
 

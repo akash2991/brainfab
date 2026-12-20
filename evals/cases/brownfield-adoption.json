@@ -3,6 +3,10 @@
   "trigger": {
     "positive": [
       {
+        "prompt": "Run a report-only codebase health check on this module with the scout, not a refactor or adoption project",
+        "top_k": 3
+      },
+      {
         "prompt": "We just injected the organization into an existing codebase, bring it under the conventions: document the current state, build the conformance table, plan the refactors",
         "top_k": 3
       },

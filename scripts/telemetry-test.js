@@ -2729,16 +2729,18 @@ test('target aliases share physical registration, source detection and delivery 
   assert.equal(fs.existsSync(path.join(brain, install.TELEMETRY_PATH)), false, 'the alias is the authoring source, not a consumer');
 });
 
-test('Git revert restores the separately committed telemetry upgrade for the pinned 2.0.0 CLI', t => {
-  const base = '1e51a0d46082fd8424dbdfae48b458f8e5da1722';
+for (const [pin, base] of [
+  ['2.0.0', '1e51a0d46082fd8424dbdfae48b458f8e5da1722'],
+  ['2.1.0', 'b028456f3a170a9ab2ec6fd39405ff7acb688b6d'],
+]) test(`Git revert restores the separately committed telemetry upgrade for the pinned ${pin} CLI`, t => {
   if (spawnSync('git', ['cat-file', '-e', `${base}^{commit}`], { cwd: ROOT }).status !== 0) {
-    return t.skip('requires the pinned 2.0.0 Git object; run in a full checkout');
+    return t.skip(`requires the pinned ${pin} Git object; run in a full checkout`);
   }
   const source = tmpDir('rollback-base'), archive = path.join(source, 'base.tar');
   gitAt(ROOT, 'archive', `--output=${archive}`, base);
   const extracted = spawnSync('tar', ['-xf', archive, '-C', source], { encoding: 'utf8' });
   assert.equal(extracted.status, 0, extracted.stderr);
-  assert.equal(readJson(path.join(source, 'package.json')).version, '2.0.0');
+  assert.equal(readJson(path.join(source, 'package.json')).version, pin);
 
   const target = tmpDir('rollback-consumer');
   gitAt(target, 'init', '-q', '-b', 'main');
@@ -2766,17 +2768,18 @@ test('Git revert restores the separately committed telemetry upgrade for the pin
   const clean = () => assert.equal(gitAt(target, 'status', '--porcelain', '--untracked-files=all'), '');
 
   ok(source, 'pull');
-  const before = commit('Pin consumer at 2.0.0 with its own hooks');
-  assert.match(ok(source, 'status', '--check'), /installed: 2\.0\.0/);
+  const before = commit(`Pin consumer at ${pin} with its own hooks`);
+  assert.ok(ok(source, 'status', '--check').includes(`installed: ${pin}\n`));
   const stateBefore = readJson(path.join(target, state));
-  assert.equal(stateBefore.brain.version, '2.0.0');
+  assert.equal(stateBefore.brain.version, pin);
   const tracked = new Set(gitAt(target, 'ls-files').trim().split('\n'));
   for (const file of [...stateBefore.files.map(file => file.path), state, ...Object.keys(settings)]) assert.ok(tracked.has(file), file);
   const snapshot = () => [state, ...Object.keys(settings)].map(rel => fs.readFileSync(path.join(target, rel)));
   const bytesBefore = snapshot();
 
-  ok(ROOT, 'pull');
-  assert.equal(readJson(path.join(target, state)).brain.version, readJson(path.join(ROOT, 'package.json')).version);
+  const upgradeOutput = ok(ROOT, 'pull');
+  assert.ok(upgradeOutput.includes(`brain: ${pin} → 3.0.0 (major)`), upgradeOutput);
+  assert.equal(readJson(path.join(target, state)).brain.version, '3.0.0');
   assert.ok(fs.existsSync(path.join(target, install.TELEMETRY_PATH, 'collect.cjs')));
   for (const [i, bytes] of snapshot().entries()) assert.notDeepEqual(bytes, bytesBefore[i], 'upgrade should change state and each settings file');
   const upgrade = commit('Upgrade the brain to 3.0.0');
@@ -2797,7 +2800,7 @@ test('Git revert restores the separately committed telemetry upgrade for the pin
     clean();
   };
   restored();
-  assert.match(ok(source, 'status', '--check'), /installed: 2\.0\.0/);
+  assert.ok(ok(source, 'status', '--check').includes(`installed: ${pin}\n`));
   for (const args of [['pull', '--dry-run'], ['pull']]) assert.match(ok(source, ...args), /already up to date/);
   restored();
 });
