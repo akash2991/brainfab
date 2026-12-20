@@ -16,7 +16,7 @@ const { createHash } = require('node:crypto');
 const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite, assertInitialSettings, atomicJSON, projectSettingsScope,
   checkSettingsDirectorySpelling, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
 const { validateManagedRelPath } = require('./install-paths');
-const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
+const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, sessionLocation, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
 const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
 const { hasContinuationStop, promptSignal } = require('../../runtime/telemetry/read.cjs');
 
@@ -26,6 +26,7 @@ const ANTIGRAVITY_NAME = 'agent-brain-telemetry';
 const HARNESS_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const HOOK_TIMEOUT = 5;
 const MAX_REGISTRY_BYTES = 128 * 1024;
+const PI_SETTINGS_PATH = '.pi/settings.json';
 const PINNED_RUNTIME_FILES = ['collect.cjs', 'core.cjs'];
 // Antigravity runs tool events under a matcher and the rest as a flat list.
 const ANTIGRAVITY_TOOL_EVENTS = ['PreToolUse', 'PostToolUse'];
@@ -38,7 +39,7 @@ const RESERVED_CONFIG_PATHS = new Set(['agents.md', 'soul.md', 'package.json', '
 // Pull's guard and artifact sync write these files even if the matching telemetry entry is absent.
 const SHARED_SETTINGS_FILES = new Map([
   ['.claude/settings.json', ['claude', 'claude-hooks', 'claude-project']],
-  ['.pi/settings.json', ['pi', 'pi-extension']],
+  [PI_SETTINGS_PATH, ['pi', 'pi-extension']],
   ['.agents/hooks.json', ['antigravity', 'antigravity-hooks', 'config-dir']],
 ]);
 const RESERVED_DIR = /^(?:\.agent-brain|\.git|\.hg|\.svn|node_modules|\.claude-plugin)$/;
@@ -135,6 +136,8 @@ function validateEventMap(name, entry) {
     throw new Error(`Harness ${name}: the pi-extension format and the built-in pi registry role must be used together`);
   }
   if (name === 'pi') {
+    // Pi discovers project extensions here; the direct Node writer probe does not test discovery.
+    if (entry.config !== PI_SETTINGS_PATH) throw new Error(`The built-in Pi adapter must use ${PI_SETTINGS_PATH}`);
     if (!isObject(mapping) || !validPiEventMap(mapping)) {
       throw new Error(`Harness ${name} has an invalid Pi event map; only supported native/canonical pairs with session_shutdown are accepted`);
     }
@@ -159,11 +162,15 @@ function validateEventMap(name, entry) {
 function validateSessionStart(name, entry) {
   if (!Object.hasOwn(entry, 'sessionStart')) return;
   const start = entry.sessionStart;
-  const strings = key => Object.hasOwn(start, key) && Array.isArray(start[key]) && [...start[key]].every(value => typeof value === 'string');
+  const strings = key => Object.hasOwn(start, key) && isStringArray(start[key]);
   if (!isObject(start) || !Object.hasOwn(start, 'field') || typeof start.field !== 'string' ||
       !/^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(start.field) || !strings('fresh') || !strings('reopen')) {
     throw new Error(`Harness ${name} sessionStart must define a native field name and fresh and reopen arrays of strings`);
   }
+}
+
+function validateNotes(name, entry) {
+  if (Object.hasOwn(entry, 'notes') && !isStringArray(entry.notes)) throw new Error(`Harness ${name} notes must be an array of strings`);
 }
 
 function validateCodexSessionEndTimeout(name, entry) {
@@ -196,6 +203,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
     configs.add(entry.config);
     validateEventMap(name, entry);
     validateSessionStart(name, entry);
+    validateNotes(name, entry);
     validateCodexSessionEndTimeout(name, entry);
   }
   return { file, registry, fingerprint: createHash('sha256').update(bytes).digest('hex') };
@@ -398,6 +406,7 @@ function ownsHook(hook, name, entry, target) {
 }
 
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value) && !JSON.isRawJSON(value);
+const isStringArray = value => Array.isArray(value) && [...value].every(item => typeof item === 'string');
 const optionalString = value => value == null || typeof value === 'string';
 const numberSource = value => JSON.isRawJSON(value) ? value.rawJSON : typeof value === 'number' ? JSON.stringify(value) : undefined;
 const unsigned = source => typeof source === 'string' && /^[0-9]+$/.test(source);
@@ -610,6 +619,7 @@ function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registr
     const merge = mergeFor(name, entry.format);
     validateEventMap(name, entry);
     validateSessionStart(name, entry);
+    validateNotes(name, entry);
     validateCodexSessionEndTimeout(name, entry);
     const file = path.join(installRoot, entry.config);
     const current = readProjectedSettings(scope, projected, file, {}, usesCodexSchema(name, entry) ? parseCodexHookSettings : undefined);
@@ -667,16 +677,18 @@ function applyTelemetry(plan) {
   return `Factory telemetry: registered for ${plan.map(item => item.harness).join(', ')}${written.length ? `; updated ${written.join(', ')}` : '; already registered'}.`;
 }
 
+const PROBE_TEST_COMMAND = 'npm test';
+
 // Choose a known native payload before normalization. A registry cannot make a Stop
 // or other lifecycle event carry shell arguments simply by mapping it to `tool`.
 function samplePayload(name, entry, native, cwd) {
   if (entry.format === 'pi-extension') return native === 'tool_execution_end' ? { event: native, sessionId: 'onboard-probe-0001', cwd,
-    toolName: 'bash', toolCallId: 'probe-1', input: { command: 'npm test' }, isError: false } : null;
+    toolName: 'bash', toolCallId: 'probe-1', input: { command: PROBE_TEST_COMMAND }, isError: false } : null;
   if (entry.format === 'antigravity-hooks') return native === 'PostToolUse' ? {
-    hookEventName: native, conversationId: 'onboard-probe-0001', cwd, toolCall: { id: 'probe-1', name: 'run_command', args: { CommandLine: 'npm test' } }, error: '',
+    hookEventName: native, conversationId: 'onboard-probe-0001', cwd, toolCall: { id: 'probe-1', name: 'run_command', args: { CommandLine: PROBE_TEST_COMMAND } }, error: '',
   } : null;
   if (native !== 'PostToolUse' && (usesCodexSchema(name, entry) || native !== 'PostToolUseFailure')) return null;
-  return { hook_event_name: native, session_id: 'onboard-probe-0001', cwd, tool_name: 'Bash', tool_use_id: 'probe-1', tool_input: { command: 'npm test' } };
+  return { hook_event_name: native, session_id: 'onboard-probe-0001', cwd, tool_name: 'Bash', tool_use_id: 'probe-1', tool_input: { command: PROBE_TEST_COMMAND } };
 }
 
 const isTestToolEvent = event => event?.event === 'tool' && Array.isArray(event.acts) && event.acts.includes('test');
@@ -693,6 +705,19 @@ function selectProbeFixture(name, entry, target) {
     }
   }
   return null;
+}
+
+function probeRetainedCommand(event, entry, cwd, runCwd) {
+  if (!JSON.stringify(event).includes(PROBE_TEST_COMMAND)) return false;
+  // Only exempt exact location metadata established independently from the local fixture.
+  // A string in any other field, including a nested path-like field, remains evidence.
+  const sessionCwd = physicalDirectory(runCwd);
+  const location = sessionLocation({ harness: event.harness, cwd, sessionCwd }, entry);
+  const physicalCwd = physicalDirectory(location?.cwd);
+  const { root, project } = checkout(physicalCwd);
+  const paths = { cwd, sessionCwd, physicalCwd, root, project };
+  const content = Object.fromEntries(Object.entries(event).filter(([key, value]) => !Object.hasOwn(paths, key) || value !== paths[key]));
+  return JSON.stringify(content).includes(PROBE_TEST_COMMAND);
 }
 
 // Default command probes have an earlier boundary than the approved launcher: the CLI must
@@ -777,17 +802,17 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
   const store = fs.mkdtempSync(path.join(tools ? '/tmp' : os.tmpdir(), 'agent-brain-telemetry-probe-'));
   const baseEnv = tools ? { PATH: tools.path, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } : process.env;
   const env = { ...baseEnv, AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', CLAUDE_PROJECT_DIR: target, HERDR_ENV: '0' };
+  const cwd = agy ? path.dirname(configFile) : target;
   try {
     let result;
     if (piProbe) {
       result = run(piNode, ['-e', PI_PROBE, path.join(target, dir, 'pi.cjs'), JSON.stringify(payload)],
-        { cwd: target, env, encoding: 'utf8', timeout: 10_000 });
+        { cwd, env, encoding: 'utf8', timeout: 10_000 });
     } else {
       const groups = hooks?.[native] || [];
       const expectedCommand = hookCommand(name, entry, dir, target);
       const launcher = groups.flatMap(group => group.hooks || [group]).find(hook => hook?.command === expectedCommand);
       if (!launcher) return { ok: false, reason: `no registered tool hook in ${entry.config}` };
-      const cwd = agy ? path.dirname(configFile) : target;
       let command = launcher.command;
       if (tools) {
         // Bind the local probe only; the exact registered command and its native approval are unchanged.
@@ -808,7 +833,7 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
     const expected = entry.stdout || '';
     if (stdout !== expected) return { ok: false, reason: `the hook printed ${JSON.stringify(stdout.slice(0, 80))} where the harness expects ${JSON.stringify(expected)}` };
     if (!isTestToolEvent(event) || event.harness !== name) return { ok: false, reason: 'the event did not come out normalized' };
-    if (/npm test/.test(lines[0])) return { ok: false, reason: 'the event kept the command text' };
+    if (probeRetainedCommand(event, entry, target, cwd)) return { ok: false, reason: 'the event kept the command text' };
     return { ok: true, event, stdout };
   } finally {
     fs.rmSync(store, { recursive: true, force: true });

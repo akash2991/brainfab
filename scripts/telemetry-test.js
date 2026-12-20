@@ -2375,6 +2375,53 @@ test('pull and onboard reject incomplete sessionStart contracts before any targe
   assert.equal(core.normalize('claude', payload, omission.harnesses.claude).sessionOrigin, 'fresh');
 });
 
+test('pull and onboard require the native Pi path and validate optional notes before writing', () => {
+  const brain = brainFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const original = readJson(sourceRegistry);
+  const initialized = cli(brain, ['pull', '--target', target]);
+  assert.equal(initialized.status, 0, initialized.stderr);
+  for (const [name, field, value, error] of [
+    ['pi', 'config', '.custom-pi/settings.json', /built-in Pi adapter must use \.pi\/settings\.json/],
+    ['pi', 'config', '.pi/alternative.json', /built-in Pi adapter must use \.pi\/settings\.json/],
+    ['claude', 'notes', { text: 'fixture' }, /notes must be an array of strings/],
+    ['claude', 'notes', 'fixture', /notes must be an array of strings/],
+    ['claude', 'notes', null, /notes must be an array of strings/],
+    ['pi', 'notes', ['first', { text: 'second' }], /notes must be an array of strings/],
+  ]) {
+    const registry = structuredClone(original);
+    registry.harnesses[name][field] = value;
+    writeJson(sourceRegistry, registry);
+    writeJson(installedRegistry, registry);
+    const before = treeSnapshot(target);
+    assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
+    for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
+      const out = cli(brain, [...args, '--target', target]);
+      assert.equal(out.status, 2, out.stderr);
+      assert.match(out.stderr, error);
+      assert.equal(out.stdout, '');
+      assert.deepEqual(treeSnapshot(target), before, 'leave runtime, native settings and install state untouched');
+    }
+  }
+  for (const notes of [undefined, [], ['first fixture note', 'second fixture note']]) {
+    const registry = structuredClone(original);
+    const config = '.other/command-hooks.json';
+    registry.harnesses['claude-like'] = { ...registry.harnesses.claude, config };
+    if (notes === undefined) delete registry.harnesses['claude-like'].notes;
+    else registry.harnesses['claude-like'].notes = notes;
+    writeJson(sourceRegistry, registry);
+    const installed = cli(brain, ['pull', '--target', target]);
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.ok(readJson(path.join(target, config)).hooks.PostToolUse.length);
+    assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.agent-brain/telemetry/pi.cjs'));
+    const onboard = cli(brain, ['onboard', 'claude-like', '--target', target]);
+    assert.equal(onboard.status, 0, onboard.stderr);
+    assert.match(onboard.stdout, /hooks: \.other\/command-hooks\.json already registered/);
+    assert.deepEqual(onboard.stdout.split('\n').filter(line => line.startsWith('  note: ')), (notes || []).map(note => `  note: ${note}`));
+  }
+});
+
 test('registration adds only its own entries, keeps everything else, and is stable when repeated', () => {
   const target = projectFixture();
   const theirs = { type: 'command', command: 'node their-hook.js', timeout: 3 };
@@ -2595,6 +2642,30 @@ test('a probe runs each registered hook and proves an event arrives with nothing
     if (name === 'codex') assert.equal(Object.hasOwn(result.event, 'ok'), false);
     else assert.equal(result.event.ok, true, name);
   }
+});
+
+test('probe privacy accepts the real checkout path but rejects retained command text', () => {
+  const target = path.join(tmpDir('probe-path-fixture'), 'directory with npm test in its name');
+  fs.mkdirSync(target);
+  gitAt(target, 'init', '-q', '-b', 'main');
+  fs.cpSync(path.join(ROOT, 'runtime/telemetry'), path.join(target, install.TELEMETRY_PATH), { recursive: true });
+  const entry = harnesses.codex;
+  install.applyTelemetry(install.planTelemetry(target, { sourceRoot: ROOT, only: 'codex' }));
+  const probe = extras => install.probe(target, 'codex', { run(_program, _args, opts) {
+    const input = JSON.parse(opts.input);
+    assert.equal(input.tool_input.command, 'npm test');
+    const event = { ...core.normalize('codex', input, entry), sessionCwd: opts.cwd, physicalCwd: opts.cwd };
+    Object.assign(event, core.derive(event, { entry, env: opts.env }), extras);
+    fs.writeFileSync(path.join(opts.env.AGENT_BRAIN_TELEMETRY_DIR, 'fixture.jsonl'), JSON.stringify(event) + '\n');
+    return { status: 0, stdout: '{}', stderr: '' };
+  } });
+  const valid = probe({});
+  assert.equal(valid.ok, true, valid.reason);
+  for (const key of ['root', 'project', 'cwd', 'physicalCwd', 'sessionCwd']) assert.equal(valid.event[key], target, key);
+  for (const retained of [
+    { command: 'npm test' }, { tool_input: { command: 'npm test' } },
+    { cwd: `${target}/invented npm test` }, { nested: { cwd: target } },
+  ]) assert.deepEqual(probe(retained), { ok: false, reason: 'the event kept the command text' });
 });
 
 test('default pinned probes bind the interpreter and helpers before spawning, without inheriting startup environment', t => {

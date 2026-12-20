@@ -1360,7 +1360,7 @@
       "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
       "steps": [
         [
-          "Before planning a write, require an implemented hook format, valid event and optional session-start mappings, and a merged settings object; use the Pi adapter's event contract, including required shutdown",
+          "Before planning a write, validate the hook format, event map, optional session-start and notes fields, and merged settings; require the native Pi settings path and shutdown mapping",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
@@ -1547,6 +1547,12 @@
         ],
         [
           "Use a known adapter/native-event payload before checking whether a tool or tool-failure map normalizes to a test act; skip incompatible maps without claiming delivery",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Check probe records for retained command text while allowing only exact fixture location metadata to contain the same words",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
