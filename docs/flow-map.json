@@ -920,7 +920,7 @@
           "M2"
         ],
         [
-          "Check worker conversation consistently across placement checks, status probes and agent-list adoption: require an exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing identity is compatible in the recorded pane but does not authorize adoption",
+          "Reject an explicitly different harness across placement and delivery checks, Pi startup, status probes and agent-list adoption. Match conversations by exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing native identity is compatible in the recorded pane but does not authorize adoption",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -968,13 +968,13 @@
           ""
         ],
         [
-          "Before sending any Pi launch prompt, compare Herdr's observation to the current staged conversation, including an exact hook-recorded path; on a known mismatch keep the placement and exact queue and report the hold without submitting even persona setup",
+          "Before sending any Pi launch prompt, compare Herdr's observation to the staged harness and current conversation, including an exact hook-recorded path; on a known mismatch keep the placement and exact queue and report the hold without submitting even persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim, then claim again for any remaining prompt",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. If a successful work wait for that pane reports a different harness or conversation, pause for verification without replaying the submitted entry or claiming the unsent tail",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -1034,7 +1034,7 @@
           ""
         ],
         [
-          "Report pane existence separately from worker liveness: status distinguishes a present pane without a verified worker from an exact pane_not_found; find treats agent-list omission as unverified and points to status before routing",
+          "Report pane existence separately from worker liveness. Plain status returns the durable record, summary and probe recovery guidance when pane lookup fails, with unknown liveness, unverified pane and the lookup error; --ask refuses without sending. Only exact pane_not_found confirms absence; find treats agent-list omission as unverified",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

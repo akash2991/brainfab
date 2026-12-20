@@ -231,21 +231,21 @@ function piTranscriptNamesSession(session, id) {
 }
 
 // Missing identity need not contradict a recorded pane or its wait reply,
-// but only a positive match can identify the worker elsewhere.
-function workerConversationMatch(row, session) {
+// but only a positive conversation match can identify the worker elsewhere.
+function workerIdentity(row, agent) {
+  if (typeof agent?.agent === 'string' && agent.agent && agent.agent !== row.harness) return { mismatch: 'harness' };
+  const session = agent?.agent_session;
   const reported = session?.value;
   const id = row.native_session_id;
   const piPath = row.harness === 'pi' ? row.transcript_path : null;
-  if (reported == null || reported === '' || (!id && !piPath)) return 'unavailable';
+  if (reported == null || reported === '' || (!id && !piPath)) return {};
   if (reported === id || (row.harness === 'pi' &&
-      ((session.kind === 'path' && reported === piPath) || piTranscriptNamesSession(session, id)))) return 'match';
-  return 'mismatch';
+      ((session.kind === 'path' && reported === piPath) || piTranscriptNamesSession(session, id)))) return { matches: true };
+  return { mismatch: 'conversation' };
 }
 
-const agentKindMismatch = (row, agent) => typeof agent?.agent === 'string' && !!agent.agent && agent.agent !== row.harness;
-
 function isLive(row, pane) {
-  return !!pane?.agent && workerConversationMatch(row, pane.agent_session) !== 'mismatch';
+  return !!pane?.agent && !workerIdentity(row, pane).mismatch;
 }
 
 // ─── Ownership: one orchestrator per project ─────────────────────────────────
@@ -534,7 +534,7 @@ function priorContext(db, row, heading, { related = false } = {}) {
 const NO_PLACEMENT = { pane_id: null, tab_id: null, agent_name: null };
 const adoptedPlacement = agent => ({ ...NO_PLACEMENT, pane_id: agent.pane_id, tab_id: agent.tab_id || null });
 const matchingAgent = (agents, row, excludedPane) => agents.find(a =>
-  a.pane_id && a.pane_id !== excludedPane && workerConversationMatch(row, a.agent_session) === 'match');
+  a.pane_id && a.pane_id !== excludedPane && workerIdentity(row, a).matches);
 
 const placementChanged = row => `S${row.id} changed while checking its worker placement; check status S${row.id} and retry if appropriate`;
 const ownerChanged = 'the orchestrator owner claim changed; only the current owner can route work';
@@ -573,22 +573,27 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
   let error;
   let state;
   let observed;
+  let verificationHold;
   try {
     const reply = herdr(['agent', 'prompt', pane, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])],
       statusProbe ? { replyId: 'cli:agent:prompt' } : undefined);
-    if (statusProbe) {
-      // Herdr 0.9.5's default wait settles at idle, done, or blocked.
-      const agent = reply?.agent;
-      const status = agent?.agent_status;
-      // A pane can switch workers after preflight. Missing identity is not
-      // contradictory, unlike another harness or conversation.
-      const mismatch = agentKindMismatch(claim.queue, agent) ? 'harness'
-        : workerConversationMatch(claim.queue, agent?.agent_session) === 'mismatch' ? 'conversation' : null;
-      if (reply?.type === 'agent_prompted' && agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status) && !mismatch) {
-        observed = status;
-      } else {
-        state = 'unknown';
-        error = `no valid Herdr wait reply for pane ${pane}${mismatch ? `: reply names a different ${mismatch}` : ''}`;
+    if (wait) {
+      const agent = reply?.type === 'agent_prompted' && reply.agent?.pane_id === pane ? reply.agent : null;
+      const { mismatch } = workerIdentity(claim.queue, agent);
+      const contradiction = mismatch ? `reply names a different ${mismatch}` : null;
+      if (statusProbe) {
+        // Herdr 0.9.5's default wait settles at idle, done, or blocked.
+        const status = agent?.agent_status;
+        if (['idle', 'done', 'blocked'].includes(status) && !mismatch) {
+          observed = status;
+        } else {
+          state = 'unknown';
+          error = `no valid Herdr wait reply for pane ${pane}${contradiction ? `: ${contradiction}` : ''}`;
+        }
+      } else if (contradiction) {
+        // The successful work submission still settles its own claim. Do not
+        // claim another prompt on the route this observation contradicted.
+        verificationHold = `Herdr wait ${contradiction} in pane ${pane}`;
       }
     }
   } catch (err) {
@@ -607,7 +612,7 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
     throw Object.assign(new CliError(`could not record the result of the prompt submission (${err.message}); check status S${claim.queue.id} before routing again`),
       { outcome: 'unknown' });
   }
-  return { ...settlement, state, error, observed };
+  return { ...settlement, state, error, observed, verificationHold };
 }
 
 // Keep the original route and advance only the expected queue, one claim at
@@ -625,6 +630,7 @@ function deliverPending(db, seen, owner, { text, startup } = {}) {
     }
     const sent = submitClaim(db, claim, { wait: claim.more ? PROMPT_WAIT_MS : null });
     if (!sent.settled || (claim.more && !sent.next)) return { blocked: true, submitted: true, error: 'the held queue changed during submission' };
+    if (sent.verificationHold) return { verificationHold: sent.verificationHold };
     if (sent.state || (sent.error && claim.more)) return { unknown: sent.state === 'unknown', error: sent.error };
     if (!claim.more) return { ok: true };
     seen = { ...seen, ...sent.next };
@@ -823,32 +829,39 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
     logEvent(db, row.id, resume ? 'resumed' : 'launched', `${row.harness} pane ${pane}`);
     let seen = staged;
     if (row.harness === 'pi') {
-      let session = null;
+      let worker = null;
       try {
-        session = paneInfo(pane)?.agent_session;
+        worker = paneInfo(pane);
       } catch (err) {
         logEvent(db, row.id, 'transcript-unknown', err.message);
       }
+      const session = worker?.agent_session;
       if (session?.value) {
         // The hook may already have filled an exact path with a non-ID name.
         // Check against that snapshot and carry it into the prompt claim.
         seen = store.withRoutingSnapshot(db, staged, 'launch-transcript', current => {
-          if (current.transcript_path || !piTranscriptNamesSession(session, current.native_session_id)) return current;
+          if (current.transcript_path || !workerIdentity(current, worker).matches ||
+              !piTranscriptNamesSession(session, current.native_session_id)) return current;
           store.updateSession(db, row.id, { transcript_path: session.value });
           return store.getSession(db, row.id);
         }, { owner, pending: true, startup: true });
         if (!seen) return { ...placed, waiting: 'route-changed', error: routingConflict(db, row, owner) };
-        if (workerConversationMatch(seen, session) === 'mismatch') return { ...placed, waiting: 'foreign-conversation' };
       }
+      const { mismatch } = workerIdentity(seen, worker);
+      if (mismatch) return { ...placed, waiting: `foreign-${mismatch}` };
     }
     const sent = deliverPending(db, seen, owner, { startup: true });
     if (sent.ok) return placed;
+    if (sent.verificationHold) return { ...placed, waiting: 'verification', error: sent.verificationHold };
     return { ...placed, waiting: sent.blocked ? 'route-changed' : sent.unknown ? 'unknown' : 'busy', error: sent.error };
   } catch (err) {
     throw Object.assign(new CliError(`S${row.id}'s worker started in pane ${pane}, but recording or delivering to it failed: ${err.message}. ` +
       `Check status S${row.id}; run deliver S${row.id} for any prompt still held, or settle one of unknown delivery`), { workerStarted: true });
   }
 }
+
+const verificationNote = (id, error) => `delivery stopped for verification (${error}). ` +
+  `Check status S${id} and verify the worker in Herdr before routing again; do not replay the submitted prompt. Remaining prompts stay held`;
 
 function waitingNote(id, launched) {
   if (launched.waiting === 'user') {
@@ -857,10 +870,12 @@ function waitingNote(id, launched) {
   if (launched.waiting === 'route-changed') {
     return `prompt routing stopped (${launched.error}). Check status S${id} before routing again; do not replay held prompts`;
   }
-  if (launched.waiting === 'foreign-conversation') {
-    return `Pi reported a different conversation in pane ${launched.pane_id}; no prompts were sent and the queue is still held. ` +
+  if (launched.waiting === 'foreign-conversation' || launched.waiting === 'foreign-harness') {
+    const mismatch = launched.waiting === 'foreign-harness' ? 'harness' : 'conversation';
+    return `Pi startup reported a different ${mismatch} in pane ${launched.pane_id}; no prompts were sent and the queue is still held. ` +
       `Check status S${id} and verify the worker in Herdr before routing again; do not replay held prompts`;
   }
+  if (launched.waiting === 'verification') return verificationNote(id, launched.error);
   if (launched.waiting === 'unknown') {
     return `a prompt may or may not have reached the worker (${launched.error}). Check its tab, then run settle S${id} --resend or --drop`;
   }
@@ -1333,6 +1348,7 @@ const commands = {
         throw new CliError(`S${id} is ${pane.agent_status}; the user has not finished answering its tab, or it is still working`);
       }
       const sent = deliverPending(db, row, owner);
+      if (sent.verificationHold) throw new CliError(`S${id}: ${verificationNote(id, sent.verificationHold)}`);
       if (sent.blocked) throw new CliError(`S${id}: ${sent.error}; check status before routing again, and do not replay held prompts`);
       if (!sent.ok) {
         throw new CliError(`S${id}: ${sent.error}; ${sent.unknown
@@ -1399,12 +1415,16 @@ const commands = {
         requireNoProbe(file, row);
       }
       let pane = null;
+      let paneLookupError;
       let paneState = row.pane_id ? 'unverified' : null;
       if (row.pane_id && process.env.HERDR_ENV === '1') {
         try {
           pane = paneInfo(row.pane_id);
           paneState = pane ? 'present' : 'gone';
-        } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
+        } catch (err) {
+          if (opts.ask) throw err;
+          paneLookupError = err.message;
+        }
       }
       const live = isLive(row, pane);
       let liveState = live ? (pane.agent_status || 'live')
@@ -1413,9 +1433,11 @@ const commands = {
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
       if (opts.ask) {
-        const wrongKind = agentKindMismatch(row, pane);
-        if (!live || wrongKind) throw new CliError(`S${id} has no live worker${wrongKind ? ': the pane reports a different harness' : ''}; ` +
-          'read status without --ask or check whether it can be resumed');
+        if (!live) {
+          const { mismatch } = workerIdentity(row, pane);
+          throw new CliError(`S${id} has no live worker${mismatch ? `: the pane reports a different ${mismatch}` : ''}; ` +
+            'read status without --ask or check whether it can be resumed');
+        }
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
         if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
           asked = `no: the worker is ${pane.agent_status}`;
@@ -1463,9 +1485,11 @@ const commands = {
       const probe = store.probeOf(row);
       const c = { row, prompts, paneState, live: liveState, score: null, promptCount: store.promptCount(db, id) };
       if (opts.json) return print({ ...row, ...placementResult(c), asked,
+        ...(paneLookupError ? { pane_lookup_error: paneLookupError } : {}),
         ...(probe ? { status_probe: probeNote(file, row, probe) } : {}), prompts, events, decisions }, opts);
       print([
         ...(asked ? [`asked: ${asked}`] : []),
+        ...(paneLookupError ? [`pane lookup: ${paneLookupError}`] : []),
         `summary last reported: ${row.summary_at ? ago(row.summary_at) : 'never'}`,
         describe(c, file),
         prompts.length ? `  recent prompts:\n${prompts.map(p => `    ${ago(p.at)} (${p.source}): ${oneLine(p.text)}`).join('\n')}` : '',
