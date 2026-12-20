@@ -147,8 +147,9 @@ if (group === 'pane' && verb === 'get') {
   // As real Herdr does: Claude's session is its id, Pi's is its session file path.
   pane.agent_session = pane.agent === 'pi'
     ? { kind: 'path', value: s.piReportedPath || (rest.includes('--session') ? rest[rest.indexOf('--session') + 1]
-      : (s.piSessionDir || '/home/.pi/sessions') + '/2026-11-23T10-00-00Z_' + native + '.jsonl') }
+      : (s.piSessionDir || '/home/.pi/sessions') + '/' + (s.piBareBasename ? '' : '2026-11-23T10-00-00Z_') + native + '.jsonl') }
     : { kind: 'id', value: native };
+  if (s.omitPiSession && pane.agent === 'pi') delete pane.agent_session;
   if (s.blockStart) { pane.agent_status = 'blocked'; fail('agent_not_ready', 'agent is blocked during startup and is not ready for prompts'); }
   ok({ started: true });
 } else if (group === 'agent' && verb === 'prompt') {
@@ -156,7 +157,8 @@ if (group === 'pane' && verb === 'get') {
   const wait = args.includes('--wait');
   if (s.holdPrompt) hold();
   if (step === 'unknown') fail('failed', 'transport broke after possible acceptance');
-  if (step === 'reject') fail('agent_blocked', 'agent is blocked');
+  if (step === 'reject') fail('agent_blocked', 'agent ' + paneId + ' is blocked and requires interactive input');
+  if (s.promptRefusal) fail(s.promptRefusal.code, s.promptRefusal.message);
   // Hangs before the worker accepts the prompt, so it never arrives.
   if (step.startsWith('lost')) { save(); const end = Date.now() + Number(step.split(':')[1]); while (Date.now() < end) {} process.exit(0); }
   s.prompts.push({ pane: args[2], text: args[3], wait });
@@ -1023,7 +1025,7 @@ test('a resume --request whose record cannot be restored names resume without --
 });
 
 // The fake start invokes the real recorder with the staged launch environment.
-function startupHook(t, id, fields) {
+function startupHook(t, id, fields, queueFile) {
   const script = path.join(t.dir, 'startup.js');
   fs.writeFileSync(script, `
     const assert = require('node:assert');
@@ -1032,6 +1034,8 @@ function startupHook(t, id, fields) {
     const db = store.open(process.env.ORCHESTRATOR_DB);
     const row = store.getSession(db, ${id});
     db.close();
+    const queueFile = ${JSON.stringify(queueFile)};
+    if (queueFile) require('node:fs').writeFileSync(queueFile, row.pending);
     const fields = ${JSON.stringify(fields)};
     const native = fields.nativeSessionId ?? row.native_session_id;
     const input = row.harness === 'claude' ? {
@@ -1143,30 +1147,52 @@ test('a failed start cannot roll back an intervening conversation switch or reso
   }
 });
 
-test('Pi fallback fills only a missing path for the staged conversation after its hook', () => {
-  for (const kind of ['pathless', 'hook path', 'changed conversation', 'foreign observation']) {
+for (const kind of ['bare basename', 'prefixed basename', 'hook exact path', 'hook path with named observation',
+  'missing identity', 'changed conversation', 'foreign observation', 'foreign observation with hook path']) {
+  test(`Pi launch preserves the hook's record and routes only a compatible worker: ${kind}`, () => {
     const t = setup();
     try {
       ok(t.run(['start']));
       const fromHook = path.join(t.dir, 'newer-hook.jsonl');
+      const queueFile = path.join(t.dir, 'staged-queue.json');
+      const hookPath = kind.includes('hook') ? fromHook : null;
+      const foreign = kind.startsWith('foreign observation');
       t.patchHerdr(s => {
         s.piSessionDir = t.dir;
-        if (kind === 'foreign observation') s.piReportedPath = path.join(t.dir, 'other-worker.jsonl');
-        s.onStart = startupHook(t, 1, kind === 'hook path' ? { transcriptPath: fromHook }
-          : kind === 'changed conversation' ? { nativeSessionId: 'different-native' } : {});
+        s.piBareBasename = kind === 'bare basename';
+        s.omitPiSession = kind === 'missing identity';
+        if (foreign) s.piReportedPath = path.join(t.dir, 'other-worker.jsonl');
+        if (kind === 'hook exact path') s.piReportedPath = fromHook;
+        s.onStart = startupHook(t, 1, hookPath ? { transcriptPath: hookPath }
+          : kind === 'changed conversation' ? { nativeSessionId: 'different-native' } : {}, queueFile);
       });
-      const launched = json(t.run(['new', '--json', '--harness', 'pi', '--title', 'Pi', '--request', 'inspect', '--reason', 'r']));
+      const request = 'inspect\nUse only the API section';
+      const launched = json(t.run(['new', '--json', '--harness', 'pi', '--persona', 'builder', '--title', 'Pi', '--request', request, '--reason', 'r']));
       const row = t.row(1);
+      const pane = t.herdrState().panes[launched.pane_id];
       assert.strictEqual(row.identity_seq, 1);
-      assert.strictEqual(row.transcript_path, kind === 'pathless' ? t.herdrState().panes[launched.pane_id].agent_session.value
-        : kind === 'hook path' ? fromHook : null);
-      if (kind === 'changed conversation') {
-        assert.strictEqual(launched.waiting, 'route-changed');
-        assert.strictEqual(t.herdrState().prompts.length, 0);
+      assert.strictEqual(row.pane_id, launched.pane_id);
+      assert.strictEqual(row.tab_id, launched.tab_id);
+      assert.strictEqual(row.transcript_path, kind.endsWith('basename') ? pane.agent_session.value : hookPath);
+      const pending = fs.readFileSync(queueFile, 'utf8');
+      const [persona, brief] = JSON.parse(pending);
+      assert.match(persona.text, /^\/brain builder /);
+      assert.strictEqual(brief.request, request);
+      if (foreign || kind === 'changed conversation') {
+        assert.strictEqual(launched.action, 'waiting');
+        assert.strictEqual(launched.waiting, foreign ? 'foreign-conversation' : 'route-changed');
+        if (foreign) assert.match(launched.note, /different conversation.*no prompts were sent.*queue is still held.*do not replay held prompts/);
+        assert.deepStrictEqual(promptCalls(t), [], 'not even persona setup was submitted');
+        assert.strictEqual(row.pending, pending, 'preserve the staged queue byte for byte');
+      } else {
+        assert.strictEqual(launched.action, 'new');
+        assert.deepStrictEqual(promptCalls(t).map(call => call.slice(2, 4)), [[row.pane_id, persona.text], [row.pane_id, brief.text]]);
+        assert.strictEqual(row.pending, null);
       }
+      assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
     } finally { t.cleanup(); }
-  }
-});
+  });
+}
 
 test('a pane left open after its record failed is named for manual cleanup', () => {
   const t = setup();
@@ -3142,15 +3168,24 @@ test('a recorder migrates a version-1 record it opens, and stays silent on a new
 
 // ─── Status, stop, report ────────────────────────────────────────────────────
 
+function unsupportedNode(t) {
+  // Use an isolated real 22.14.0 when supplied; exercise the same guard in CI.
+  const old = process.env.ORCHESTRATOR_TEST_NODE_22_14;
+  if (old) return path.resolve(old);
+  const preload = path.join(t.dir, 'node-version.cjs');
+  fs.writeFileSync(preload, `Object.defineProperty(process.versions, 'node', { value: '22.14.0' });\n` +
+    `Object.defineProperty(process, 'version', { value: 'v22.14.0' });`);
+  const shim = path.join(t.dir, 'node-22.14');
+  const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+  fs.writeFileSync(shim, `#!/bin/sh\nexec ${quote(process.execPath)} --require ${quote(preload)} "$@"\n`, { mode: 0o755 });
+  return shim;
+}
+
 test('an unsupported Node refuses before record or Herdr effects', () => {
   const t = setup();
   try {
-    // Use an isolated real 22.14.0 when supplied; exercise the same guard in CI.
-    const old = process.env.ORCHESTRATOR_TEST_NODE_22_14;
-    const preload = path.join(t.dir, 'node-version.cjs');
-    if (!old) fs.writeFileSync(preload, `Object.defineProperty(process.versions, 'node', { value: '22.14.0' });`);
-    const run = (args, extra, input) => spawnSync(old || process.execPath,
-      [...(old ? [] : ['--require', preload]), CLI, ...args], { env: { ...t.env, ...extra }, encoding: 'utf8', cwd: t.dir, input });
+    const node = unsupportedNode(t);
+    const run = (args, extra, input) => spawnSync(node, [CLI, ...args], { env: { ...t.env, ...extra }, encoding: 'utf8', cwd: t.dir, input });
     const refused = run(['start']);
     assert.strictEqual(refused.status, 1);
     assert.match(refused.stderr, /unsupported; the orchestrator needs Node 22\.15\+/);
@@ -3171,6 +3206,51 @@ test('an unsupported Node refuses before record or Herdr effects', () => {
     assert.deepStrictEqual(t.trace(), trace);
     assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'no marker or hook log was made');
     assert.deepStrictEqual(json(t.run(['status', 'S1', '--json'])).prompts, []);
+  } finally { t.cleanup(); }
+});
+
+test('both generated worker report commands use the launch pin, not unsupported PATH Node', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    ok(t.run(['status', 'S1', '--ask']));
+    const [brief, ask] = promptCalls(t).map(call => call[3]);
+    const { env: tabEnv } = t.herdrState().panes[pane_id];
+    const workerEnv = Object.fromEntries(tabEnv.map(entry => {
+      const equals = entry.indexOf('=');
+      return [entry.slice(0, equals), entry.slice(equals + 1)];
+    }));
+    assert.strictEqual(workerEnv.ORCHESTRATOR_NODE, process.execPath);
+    const pathBin = path.join(t.dir, 'path bin');
+    fs.mkdirSync(pathBin);
+    fs.symlinkSync(unsupportedNode(t), path.join(pathBin, 'node'));
+    const shell = command => spawnSync('/bin/sh', ['-c', command], {
+      cwd: t.dir, encoding: 'utf8', env: { ...t.env, ...workerEnv, HERDR_PANE_ID: pane_id, PATH: `${pathBin}:${t.env.PATH}` },
+    });
+    const before = t.row(1);
+    const bare = shell('node "$ORCHESTRATOR_CLI" report --summary "must not record" --resolved');
+    assert.strictEqual(bare.status, 1);
+    assert.match(bare.stderr, /v22\.14\.0 is unsupported/);
+    assert.deepStrictEqual(t.row(1), before);
+
+    const report = (prompt, summary, extra = '') => {
+      const command = prompt.match(/`([^`]+ report --summary "<[^">]+>")`/)?.[1];
+      assert.ok(command, 'extract the shell command from the actual generated instruction');
+      ok(shell(command.replace(/<[^">]+>/, summary) + extra));
+      const row = t.row(1);
+      assert.strictEqual(row.summary, summary);
+      assert.ok(row.summary_at);
+      return row;
+    };
+    const trace = t.trace();
+    assert.strictEqual(report(brief, 'brief summary').status, 'open');
+    assert.strictEqual(report(ask, 'status check summary').status, 'open');
+    const resolved = report(brief, 'assignment complete', ' --resolved');
+    assert.strictEqual(resolved.status, 'resolved');
+    assert.ok(resolved.resolved_at);
+    assert.strictEqual(resolved.pane_id, pane_id, 'resolution leaves the recorded pane in place');
+    assert.deepStrictEqual(t.trace(), trace, 'reporting never contacted Herdr');
   } finally { t.cleanup(); }
 });
 
@@ -3199,7 +3279,7 @@ test('status --ask is a best-effort request that never claims the summary is fre
 
     t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject']; });
     const refused = ok(t.run(['status', 'S1', '--ask'])).stdout;
-    assert.match(refused, /^asked: no: .*agent is blocked/);
+    assert.match(refused, /^asked: no: .*agent w1:p1 is blocked/);
     assert.strictEqual(t.row(1).pending, null, 'an explicit refusal did not leave a probe');
 
     t.patchHerdr(s => { s.promptPlan = ['unknown']; });
@@ -3294,6 +3374,61 @@ for (const [step, code, message] of [
   }
 }
 
+for (const exact of [false, true]) {
+  test(`a matched pane_not_found for ${exact ? 'the claimed' : 'another'} pane ${exact ? 'clears only' : 'retains'} the probe`, async () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      const target = exact ? pane_id : 'w1:p999';
+      t.patchHerdr(s => {
+        s.holdPrompt = true;
+        s.promptRefusal = { code: 'pane_not_found', message: `pane ${target} not found` };
+      });
+      const { probe, work, status } = await askWithHeldWork(t);
+      const trace = t.trace();
+      assert.deepStrictEqual(trace.at(-2), ['pane', 'get', pane_id]);
+      assert.deepStrictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).map(call => call[2]), [pane_id]);
+      assert.strictEqual(status.asked, `${exact ? 'no' : 'unconfirmed'}: herdr agent prompt failed: pane ${target} not found`);
+      assert.strictEqual(status.live, 'unknown');
+      if (exact) {
+        assert.strictEqual(status.status_probe, undefined);
+        assert.deepStrictEqual(JSON.parse(t.row(1).pending), [work]);
+      } else {
+        assert.match(status.status_probe, /do not repeat --ask/);
+        const pending = JSON.stringify([{ ...probe, state: 'unknown' }, work]);
+        assert.strictEqual(t.row(1).pending, pending);
+        const repeat = t.run(['status', 'S1', '--ask']);
+        assert.strictEqual(repeat.status, 1);
+        assert.match(repeat.stderr, /do not repeat --ask/);
+        assert.deepStrictEqual(t.trace(), trace);
+        assert.strictEqual(t.row(1).pending, pending);
+      }
+    } finally { t.cleanup(); }
+  });
+}
+
+test('status --ask rejects a known foreign harness at preflight without a session ID', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    t.patchHerdr(s => {
+      s.panes[pane_id].agent = 'codex';
+      delete s.panes[pane_id].agent_session;
+    });
+    const from = t.trace().length;
+    const before = t.row(1);
+    const files = fs.readdirSync(path.dirname(t.db));
+    const refused = t.run(['status', 'S1', '--ask']);
+    assert.strictEqual(refused.status, 1);
+    assert.match(refused.stderr, /the pane reports a different harness/);
+    assert.deepStrictEqual(t.trace().slice(from), [['pane', 'get', pane_id]]);
+    assert.deepStrictEqual(t.row(1), before, 'no probe claim or queue revision changed');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'no probe marker was made');
+  } finally { t.cleanup(); }
+});
+
 const promptReply = result => JSON.stringify({ id: 'cli:agent:prompt', result });
 const doneReply = (pane_id, agent_session) => promptReply({ type: 'agent_prompted',
   agent: { pane_id, agent_status: 'done', agent_session } });
@@ -3305,12 +3440,15 @@ const wrongPiPaths = [
 function startPiWithNamedTranscript(t) {
   const transcriptPath = path.join(t.dir, 'worker-transcript.jsonl');
   ok(t.run(['start']));
-  t.patchHerdr(s => { s.piReportedPath = transcriptPath; });
-  json(t.run(['new', '--json', '--harness', 'pi', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
-  const { native_session_id: id, launch_token: launch } = t.row(1);
-  fs.writeFileSync(transcriptPath, JSON.stringify({ type: 'session', version: 3, id, timestamp: new Date().toISOString(), cwd: t.dir }) + '\n');
-  ok(t.run(['hook', 'pi'], t.worker(1), JSON.stringify({ kind: 'start', launch, seq: 1, nativeSessionId: id, transcriptPath })));
+  t.patchHerdr(s => {
+    s.piReportedPath = transcriptPath;
+    s.onStart = startupHook(t, 1, { transcriptPath });
+  });
+  const launched = json(t.run(['new', '--json', '--harness', 'pi', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+  assert.strictEqual(launched.action, 'new');
   const row = t.row(1);
+  fs.writeFileSync(transcriptPath, JSON.stringify({ type: 'session', version: 3, id: row.native_session_id,
+    timestamp: new Date().toISOString(), cwd: t.dir }) + '\n');
   assert.strictEqual(row.transcript_path, transcriptPath);
   return row;
 }
@@ -3433,6 +3571,8 @@ for (const [name, reply, harness = 'claude', text = false] of [
   ['the fake’s old shorthand', () => promptReply({ status: 'idle' })],
   ['an unrelated result type', pane_id => promptReply({ type: 'agent_started', agent: { pane_id, agent_status: 'idle' } })],
   ['a different pane', () => promptReply({ type: 'agent_prompted', agent: { pane_id: 'w1:p0', agent_status: 'idle' } })],
+  ['a different harness without a session ID', pane_id => promptReply({ type: 'agent_prompted',
+    agent: { pane_id, agent: 'codex', agent_status: 'done' } })],
   ['a different ID containing the expected ID', (pane_id, s) => promptReply({ type: 'agent_prompted',
     agent: { pane_id, agent_status: 'done', agent_session: { kind: 'id', value: s.panes[pane_id].agent_session.value + '-other' } } })],
   ...[false, true].map(text => [`a replacement conversation in the same pane (${text ? 'text' : 'JSON'})`, (pane_id, s) => {
@@ -3482,7 +3622,7 @@ for (const [name, reply, harness = 'claude', text = false] of [
 }
 
 for (const [observed, harness, identity] of [
-  ['done', 'claude'], ['blocked', 'claude'], ['done', 'codex', 'omitted'],
+  ['done', 'claude'], ['blocked', 'claude'], ['done', 'claude', 'omitted'], ['done', 'codex', 'omitted'],
   ['done', 'pi', 'omitted'], ['done', 'pi', 'native ID'], ['done', 'pi', 'bare basename'],
   ['done', 'pi', 'prefixed basename'], ['done', 'pi', 'recorded path'],
 ]) {

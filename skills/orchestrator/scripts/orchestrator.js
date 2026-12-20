@@ -28,6 +28,7 @@ const { execFileSync } = require('node:child_process');
 const store = require('./store.js');
 
 const CLI = __filename;
+const WORKER_REPORT = '"$ORCHESTRATOR_NODE" "$ORCHESTRATOR_CLI" report';
 const PI_EXTENSION = path.join(__dirname, 'pi-extension.js');
 const DEFAULT_HARNESS = 'claude';
 const DEFAULTS = {
@@ -198,6 +199,8 @@ function requireHerdr() {
   }
 }
 
+const missingPane = (err, pane) => err.herdrCode === 'pane_not_found' && err.herdrMessage === `pane ${pane} not found`;
+
 function paneInfo(paneId) {
   if (!paneId) return null;
   try {
@@ -206,7 +209,7 @@ function paneInfo(paneId) {
     return reply.pane;
   } catch (err) {
     // Herdr v0.9.5 identifies the missing target in the matched error message.
-    if (err.herdrCode === 'pane_not_found' && err.herdrMessage === `pane ${paneId} not found`) return null;
+    if (missingPane(err, paneId)) return null;
     throw err;
   }
 }
@@ -238,6 +241,8 @@ function workerConversationMatch(row, session) {
       ((session.kind === 'path' && reported === piPath) || piTranscriptNamesSession(session, id)))) return 'match';
   return 'mismatch';
 }
+
+const agentKindMismatch = (row, agent) => typeof agent?.agent === 'string' && !!agent.agent && agent.agent !== row.harness;
 
 function isLive(row, pane) {
   return !!pane?.agent && workerConversationMatch(row, pane.agent_session) !== 'mismatch';
@@ -486,7 +491,7 @@ function brief(row, request, { context } = {}) {
     `[orchestrator S${row.id}] ${request}`,
     '',
     `The orchestrator started you as the worker for session S${row.id}: "${row.title}".`,
-    'Keep its record current: run `node "$ORCHESTRATOR_CLI" report --summary "<what this session is for, what is done, what remains>"` ' +
+    `Keep its record current: run \`${WORKER_REPORT} --summary "<what this session is for, what is done, what remains>"\` ` +
       'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
       '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
       'its ticket is Done, its PR is merged, or a ticketless assignment is fully answered with no follow-up pending. ' +
@@ -547,28 +552,43 @@ function applyPlacement(db, row, fields, events, site, options) {
   return updated;
 }
 
+// The prompt RPC ID identifies the operation, not its target. Match Herdr
+// 0.9.5's target-specific refusal before discarding a durable probe.
+function probeRefused(err, pane) {
+  const message = err.herdrMessage;
+  switch (err.herdrCode) {
+    case 'pane_not_found': return missingPane(err, pane);
+    case 'agent_not_found': return message === `agent target ${pane} not found`;
+    case 'agent_blocked': return message === `agent ${pane} is blocked and requires interactive input`;
+    case 'agent_not_ready': return message === `agent ${pane} is not an active named agent` ||
+      message === `agent ${pane} is no longer the pane foreground process`;
+    default: return false;
+  }
+}
+
 // The claim has committed before this call. Even if completion or release now
 // wins, only this submission is authorized; never hold a lock around Herdr.
 function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
+  const pane = claim.queue.pane_id;
   let error;
   let state;
   let observed;
   try {
-    const pane = claim.queue.pane_id;
     const reply = herdr(['agent', 'prompt', pane, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])],
       statusProbe ? { replyId: 'cli:agent:prompt' } : undefined);
     if (statusProbe) {
       // Herdr 0.9.5's default wait settles at idle, done, or blocked.
       const agent = reply?.agent;
       const status = agent?.agent_status;
-      // A pane can switch conversations after preflight. Don't apply a status
-      // that Herdr explicitly attributes to another tracked conversation.
-      const mismatch = workerConversationMatch(claim.queue, agent?.agent_session) === 'mismatch';
+      // A pane can switch workers after preflight. Missing identity is not
+      // contradictory, unlike another harness or conversation.
+      const mismatch = agentKindMismatch(claim.queue, agent) ? 'harness'
+        : workerConversationMatch(claim.queue, agent?.agent_session) === 'mismatch' ? 'conversation' : null;
       if (reply?.type === 'agent_prompted' && agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status) && !mismatch) {
         observed = status;
       } else {
         state = 'unknown';
-        error = `no valid Herdr wait reply for pane ${pane}${mismatch ? ': reply names a different conversation' : ''}`;
+        error = `no valid Herdr wait reply for pane ${pane}${mismatch ? `: reply names a different ${mismatch}` : ''}`;
       }
     }
   } catch (err) {
@@ -576,7 +596,8 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
     // A matched timeout/stall avoids replaying accepted work, but still leaves
     // the status check unconfirmed and blocks another ask until owner recovery.
     if (statusProbe || !ACCEPTED.has(err.herdrCode)) {
-      state = NOT_SENT.has(err.herdrCode) ? 'pending' : 'unknown';
+      const refused = statusProbe ? probeRefused(err, pane) : NOT_SENT.has(err.herdrCode);
+      state = refused ? 'pending' : 'unknown';
     }
   }
   let settlement;
@@ -800,20 +821,27 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
   // that failed, and the prompts it did not take stay held.
   try {
     logEvent(db, row.id, resume ? 'resumed' : 'launched', `${row.harness} pane ${pane}`);
+    let seen = staged;
     if (row.harness === 'pi') {
       let session = null;
       try {
-        session = (paneInfo(pane) || {}).agent_session;
+        session = paneInfo(pane)?.agent_session;
       } catch (err) {
         logEvent(db, row.id, 'transcript-unknown', err.message);
       }
-      if (piTranscriptNamesSession(session, row.native_session_id)) {
-        store.withRoutingSnapshot(db, staged, 'launch-transcript', current => {
-          if (!current.transcript_path) store.updateSession(db, row.id, { transcript_path: session.value });
-        }, { startup: true });
+      if (session?.value) {
+        // The hook may already have filled an exact path with a non-ID name.
+        // Check against that snapshot and carry it into the prompt claim.
+        seen = store.withRoutingSnapshot(db, staged, 'launch-transcript', current => {
+          if (current.transcript_path || !piTranscriptNamesSession(session, current.native_session_id)) return current;
+          store.updateSession(db, row.id, { transcript_path: session.value });
+          return store.getSession(db, row.id);
+        }, { owner, pending: true, startup: true });
+        if (!seen) return { ...placed, waiting: 'route-changed', error: routingConflict(db, row, owner) };
+        if (workerConversationMatch(seen, session) === 'mismatch') return { ...placed, waiting: 'foreign-conversation' };
       }
     }
-    const sent = deliverPending(db, staged, owner, { startup: true });
+    const sent = deliverPending(db, seen, owner, { startup: true });
     if (sent.ok) return placed;
     return { ...placed, waiting: sent.blocked ? 'route-changed' : sent.unknown ? 'unknown' : 'busy', error: sent.error };
   } catch (err) {
@@ -828,6 +856,10 @@ function waitingNote(id, launched) {
   }
   if (launched.waiting === 'route-changed') {
     return `prompt routing stopped (${launched.error}). Check status S${id} before routing again; do not replay held prompts`;
+  }
+  if (launched.waiting === 'foreign-conversation') {
+    return `Pi reported a different conversation in pane ${launched.pane_id}; no prompts were sent and the queue is still held. ` +
+      `Check status S${id} and verify the worker in Herdr before routing again; do not replay held prompts`;
   }
   if (launched.waiting === 'unknown') {
     return `a prompt may or may not have reached the worker (${launched.error}). Check its tab, then run settle S${id} --resend or --drop`;
@@ -1381,7 +1413,9 @@ const commands = {
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
       if (opts.ask) {
-        if (!live) throw new CliError(`S${id} has no live worker; read status without --ask or check whether it can be resumed`);
+        const wrongKind = agentKindMismatch(row, pane);
+        if (!live || wrongKind) throw new CliError(`S${id} has no live worker${wrongKind ? ': the pane reports a different harness' : ''}; ` +
+          'read status without --ask or check whether it can be resumed');
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
         if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
           asked = `no: the worker is ${pane.agent_status}`;
@@ -1391,7 +1425,7 @@ const commands = {
           try {
             const claim = store.claimPrompt(db, row, owner, { probe: { caller: caller.id, pid: process.pid, pane: row.pane_id },
               text: `[orchestrator S${id}] Status check from the user: update the record with ` +
-                '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
+                `\`${WORKER_REPORT} --summary "<what is done, what remains, anything blocking>"\`, then answer in two or three lines.` });
             if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
             else {
               const sent = submitClaim(db, claim, { wait, statusProbe: true });

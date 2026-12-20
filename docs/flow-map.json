@@ -968,13 +968,19 @@
           ""
         ],
         [
+          "Before sending any Pi launch prompt, compare Herdr's observation to the current staged conversation, including an exact hook-recorded path; on a known mismatch keep the placement and exact queue and report the hold without submitting even persona setup",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
           "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim, then claim again for any remaining prompt",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject known identity mismatches in both preflight and the wait reply using the shared worker conversation comparison. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane; retain unconfirmed probes, including on matched Herdr timeout or stall, without changing work-prompt replay rules. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject an explicitly different harness or a known conversation mismatch in both preflight and the wait reply. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane. Clear only the probe on an exact-target refusal; retain unconfirmed probes on wrong-target refusals, timeout or stall, without changing work-prompt replay rules. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -992,7 +998,13 @@
           ""
         ],
         [
-          "Worker verifies its assigned ticket and keeps the record current",
+          "Generate the worker brief and status request with the pinned Node report command",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Worker verifies its assigned ticket and keeps the record current with the pinned report command",
           "judgment",
           null,
           ""
