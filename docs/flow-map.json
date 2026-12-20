@@ -994,6 +994,20 @@
       ]
     },
     {
+      "id": "orchestrate-updates",
+      "name": "Post scheduled orchestrator chat updates",
+      "area": "Brain upkeep",
+      "summary": "An approved Sheprd heartbeat gates the project's configurable interval (default 10m). It posts one bounded entry to the bound Pi conversation without starting a turn.",
+      "steps": [
+        ["Bind the exact Pi owner session and prepare its local Sheprd plan", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Review the checked plan, approve it on the intended host, and ask to resume", "human", null, ""],
+        ["Gate each pulse on pause, interval and one pending digest", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["When idle and still the same owner, post one chat entry; queue one passive check-in per eligible worker", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Surface a request only on a worker's natural turn via the Pi recorder or Claude hook", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["Report progress and already received delegated updates; mark missing replies without polling", "judgment", null, ""]
+      ]
+    },
+    {
       "id": "brain-checks",
       "name": "Check the brain",
       "area": "Brain upkeep",

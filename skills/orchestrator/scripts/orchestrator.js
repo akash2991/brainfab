@@ -28,6 +28,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const store = require('./store.js');
+const updates = require('./updates');
 
 const CLI = __filename;
 const PI_EXTENSION = path.join(__dirname, 'pi-extension.js');
@@ -836,6 +837,30 @@ const commands = {
     });
   },
 
+  updates(argv) {
+    const opts = parseArgs(argv, ['json']);
+    const [action = 'status', minutes, extra] = opts._;
+    if (extra || (minutes && action !== 'interval')) throw usageError('use updates plan|status|pause|resume|interval MINUTES');
+    const file = dbPath(opts);
+    if (action === 'tick') {
+      if (!opts.db) throw usageError('the automation tick requires an explicit --db');
+      return print(updates.tick(file), opts);
+    }
+    if (action === 'status') return print(updates.configure(file, action), opts);
+    if (!['plan', 'interval', 'pause', 'resume'].includes(action)) throw usageError('use updates plan|status|pause|resume|interval MINUTES');
+    return withDb(opts, db => {
+      requireOwner(db);
+      const owner = store.getOwner(db);
+      if (!owner.agent_session || paneInfo(owner.pane_id)?.agent_session?.value !== owner.agent_session) {
+        throw new CliError('orchestrator conversation changed; start and bind it again');
+      }
+      if (action === 'plan') return print({ plan: updates.plan(store.getProjectRoot(db), file, CLI) }, opts);
+      const result = updates.configure(file, action, Number(minutes), owner);
+      if (result.receiver === 'not bound' && action === 'resume') throw new CliError(result.outcome);
+      print(result, opts);
+    });
+  },
+
   find(argv) {
     const opts = parseArgs(argv, ['all', 'json']);
     return withDb(opts, db => {
@@ -1186,10 +1211,19 @@ const commands = {
     const opts = parseArgs(argv, ['resolved', 'open', 'json']);
     const id = sessionArg(opts, { fromEnv: true });
     if (opts.resolved && opts.open) throw usageError('--resolved and --open are exclusive');
-    return withDb(opts, db => {
+    return withDb(opts, (db, file) => {
       const row = getRow(db, id);
       const fields = {};
       if (opts.summary) Object.assign(fields, { summary: opts.summary.trim(), summary_at: store.now() });
+      if (opts['check-in'] && (!fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket)) {
+        throw usageError('--check-in requires --summary alone');
+      }
+      if (opts['check-in'] && !updates.worker(file, {
+        id: process.env.ORCHESTRATOR_SESSION === String(id) ? id : null,
+        launch: process.env.ORCHESTRATOR_LAUNCH, native: process.env.PI_SESSION_ID || row.native_session_id,
+      }, { token: opts['check-in'], summary: fields.summary })) {
+        throw new CliError('scheduled check-in is no longer active; use report --summary to update the ordinary record');
+      }
       if (opts.title) fields.title = opts.title.trim();
       if (opts.ticket) fields.ticket = opts.ticket.trim();
       if (opts.worktree !== undefined) {
@@ -1260,6 +1294,10 @@ const commands = {
       const db = store.open(file, { create: false, busyTimeout: HOOK_BUSY_MS[harness] });
       if (!db) return;
       try { store.recordHookEvent(db, sessionId, event); } finally { db.close(); }
+      if (harness === 'claude' && event.kind === 'prompt') {
+        const additionalContext = updates.worker(file, { id: sessionId, launch: event.launch, native: event.nativeSessionId });
+        if (additionalContext) print({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }, { json: true });
+      }
     } catch (err) {
       try {
         if (fs.statSync(path.dirname(file)).isDirectory()) {
@@ -1286,6 +1324,8 @@ Orchestrator (needs ownership; run inside Herdr):
   resolve S<id> | reopen S<id>
   status S<id> [--ask]       the record, its prompts, events, and recent decisions with outcomes; --ask asks an idle worker to update it first (best effort)
   reconcile                  match the record to live Herdr tabs
+  updates plan|pause|resume|interval MINUTES   prepare/control scheduled Pi chat updates
+  updates status             show schedule configuration and local delivery state
 
 Anyone:
   find [--query TEXT] [--all] [--limit N]   rank sessions against a request
@@ -1321,4 +1361,4 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { main, parseArgs, score, tokens, tabLabel, harnessArgs, brief, claudeSettings, projectRoot, EXIT };
+module.exports = { main, parseArgs, score, tokens, tabLabel, harnessArgs, brief, claudeSettings, projectRoot, dbPath, EXIT };

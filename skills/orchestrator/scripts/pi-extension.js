@@ -12,6 +12,7 @@
 
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const updates = require('./updates');
 
 module.exports = function orchestratorRecorder(pi) {
   const env = process.env;
@@ -49,6 +50,15 @@ module.exports = function orchestratorRecorder(pi) {
     if (event && event.source !== 'extension' && typeof event.text === 'string' && event.text.trim()) {
       record({ kind: 'prompt', text: event.text });
     }
+  });
+  pi.on('before_agent_start', (event, ctx) => {
+    if (event.messageType !== 'user') return;
+    try {
+      const content = updates.worker(env.ORCHESTRATOR_DB, {
+        id: env.ORCHESTRATOR_SESSION, launch, native: ctx.sessionManager.getSessionId(),
+      });
+      if (content) return { message: { customType: 'orchestrator-check-in', content, display: false } };
+    } catch { /* an optional check-in must not block a worker turn */ }
   });
   pi.on('session_compact', (event) => record({ kind: 'compact', detail: event && event.reason }));
   pi.on('agent_settled', () => record({ kind: 'stop' }));
