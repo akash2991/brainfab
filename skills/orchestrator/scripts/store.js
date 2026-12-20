@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const PROMPT_LIMIT = 4000;
 const ORCHESTRATOR_MARK = /\[orchestrator S\d+\]/;
 
@@ -112,13 +112,24 @@ ALTER TABLE sessions ADD COLUMN worktree TEXT;
 -- The project's own checkout, recorded by the orchestrator where it starts:
 -- where the record is stored says nothing about it.
 CREATE TABLE project (id INTEGER PRIMARY KEY CHECK (id = 1), root TEXT NOT NULL);
+`, `
+ALTER TABLE sessions ADD COLUMN launch_pane_id TEXT;
+ALTER TABLE sessions ADD COLUMN routing_rev INTEGER NOT NULL DEFAULT 0;
+-- Only a still-owned placement proves the original pane in older records.
+-- Adoption never set agent_name; do not give an adopted pane this authority.
+UPDATE sessions SET launch_pane_id = pane_id WHERE launch_token IS NOT NULL AND agent_name IS NOT NULL;
 `];
 
 const UPDATABLE = new Set([
   'title', 'intent', 'summary', 'status', 'model', 'effort', 'persona', 'ticket', 'native_session_id',
   'transcript_path', 'cwd', 'tab_id', 'pane_id', 'agent_name', 'last_active_at', 'resolved_at',
-  'last_compacted_at', 'launches', 'identity_seq', 'launch_token', 'summary_at', 'pending', 'parent_generation', 'worktree',
+  'last_compacted_at', 'launches', 'identity_seq', 'launch_token', 'launch_pane_id', 'summary_at', 'pending', 'parent_generation', 'worktree',
 ]);
+
+const ROUTING_FIELDS = [
+  'status', 'resolved_at', 'launches', 'launch_token', 'launch_pane_id', 'native_session_id', 'transcript_path',
+  'identity_seq', 'pane_id', 'tab_id', 'agent_name',
+];
 
 const now = () => new Date().toISOString();
 
@@ -218,8 +229,22 @@ function updateSession(db, id, fields) {
   if (!keys.length) return;
   const sets = keys.map(k => `${k} = ?`);
   if (fields.status === 'open') sets.push('succession = succession + 1');
+  if (keys.some(k => ROUTING_FIELDS.includes(k))) sets.push('routing_rev = routing_rev + 1');
   db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`)
     .run(...keys.map(k => fields[k] ?? null), Number(id));
+}
+
+// Decide from a Herdr observation made outside SQLite. Only apply it if the
+// same routing state still holds under the write lock. The revision also
+// catches a detach/adopt or resolve/reopen that returned to the same values.
+// Callbacks must be DB-only. A launch also checks the prompts it will replace.
+function withRoutingSnapshot(db, seen, site, apply, { pending = false } = {}) {
+  return transaction(db, () => {
+    const current = getSession(db, seen.id);
+    if (!current || current.routing_rev !== seen.routing_rev || current.succession !== seen.succession ||
+        !ROUTING_FIELDS.every(k => current[k] === seen[k]) || (pending && current.pending !== seen.pending)) return null;
+    return apply(current);
+  }, site);
 }
 
 function addEvent(db, sessionId, kind, detail) {
@@ -397,7 +422,7 @@ function recordHookEvent(db, sessionId, event) {
 }
 
 module.exports = {
-  open, transaction, now, createSession, getSession, listSessions, updateSession,
+  open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot,
   addEvent, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor, recentPrompts, promptCount, recentEvents, recordHookEvent,
   pendingOf, setPending, getOwner, claimOwner, releaseOwner, setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
 };

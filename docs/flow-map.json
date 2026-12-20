@@ -920,7 +920,19 @@
           "M2"
         ],
         [
-          "Launch, resume, or restart the worker under its session id with hooks and held prompts; message a live one",
+          "Resume or relaunch checks earlier placements without closing them; compare the snapshot before updating routing state or starting a worker",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Launch the worker under its session id and original pane binding with hooks and held prompts; message a live one",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "After a failed start, restore the prior launch state only if the pane is confirmed missing and the staged record is unchanged; otherwise report recovery guidance without closing anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -974,19 +986,19 @@
           ""
         ],
         [
-          "Fence resolution to the current worker launch or orchestrator; record completion and defer cleanup without closing",
+          "Fence status reports to the current launch in its original recorded pane; record completion and defer cleanup without closing",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Read the answer and verify the conversation before optionally closing only its pane in Herdr",
+          "Read the answer and verify the conversation before optionally closing only its pane in Herdr; do not use stop or --force to close it",
           "human",
           null,
           ""
         ],
         [
-          "Reconcile a resolved placement only after Herdr confirms its pane is gone",
+          "Apply stop and reconcile placement changes only if status, launch, conversation and placement still match; clear a resolved placement only on pane_not_found",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

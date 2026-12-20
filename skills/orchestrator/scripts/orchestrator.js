@@ -2,16 +2,15 @@
 'use strict';
 
 // The orchestrator's mechanics: the session record, the one-orchestrator
-// ownership, and launching, resuming, messaging, and closing worker agents in
+// ownership, and launching, resuming, messaging, and reconciling workers in
 // Herdr tabs. The orchestrator agent makes the judgment (which session a
 // request belongs to); this script does everything that can be exact. See
 // ../SKILL.md.
 //
 // Invariants:
-// - A session's native conversation id never changes on its own; only
-//   `relaunch` replaces it. A launch that is known not to have started a worker
-//   restores the session exactly as it was; one whose outcome is uncertain stays
-//   recorded and blocks another launch until it is reconciled.
+// - Only `relaunch` deliberately replaces the recorded conversation. After a
+//   failed start, roll back only if Herdr confirms the pane is gone and the
+//   staged record is unchanged. Leave uncertain placements recorded.
 // - Resume opens the conversation by what is certain: Pi's recorded file, or
 //   Claude's id. It starts the same id fresh only when the recorded transcript
 //   is known to be gone.
@@ -191,7 +190,9 @@ function requireHerdr() {
 function paneInfo(paneId) {
   if (!paneId) return null;
   try {
-    return herdr(['pane', 'get', paneId]).pane || null;
+    const pane = herdr(['pane', 'get', paneId])?.pane;
+    if (pane?.pane_id !== paneId) throw new CliError(`herdr did not verify pane ${paneId}`);
+    return pane;
   } catch (err) {
     if (err.herdrCode === 'pane_not_found') return null;
     throw err;
@@ -201,7 +202,7 @@ function paneInfo(paneId) {
 function liveAgents() {
   try {
     const result = herdr(['agent', 'list']);
-    return Array.isArray(result.agents) ? result.agents : [];
+    return Array.isArray(result?.agents) ? result.agents : null;
   } catch {
     return null;
   }
@@ -248,7 +249,7 @@ function claimOwnership(db) {
 function requireReportingLaunch(row) {
   const token = process.env.ORCHESTRATOR_LAUNCH;
   if (!token || Number(process.env.ORCHESTRATOR_SESSION) !== row.id || token !== row.launch_token ||
-      !row.agent_name || !row.pane_id || process.env.HERDR_PANE_ID !== row.pane_id) {
+      !row.pane_id || row.pane_id !== row.launch_pane_id || process.env.HERDR_PANE_ID !== row.launch_pane_id) {
     throw new CliError(`only S${row.id}'s current worker launch can report a status change; the orchestrator can use resolve or reopen`, EXIT.lock);
   }
 }
@@ -258,7 +259,7 @@ function requireOwner(db) {
   const owner = store.getOwner(db);
   if (!owner || owner.pane_id !== process.env.HERDR_PANE_ID) {
     throw new CliError(owner
-      ? `this pane is not the orchestrator; pane ${owner.pane_id} is. Only the orchestrator launches, resumes, messages, or closes workers.`
+      ? `this pane is not the orchestrator; pane ${owner.pane_id} is. Only the orchestrator launches, resumes, messages, or reconciles workers.`
       : 'no orchestrator is running in this project; start one with /orchestrator', EXIT.lock);
   }
 }
@@ -312,8 +313,10 @@ const STATUS_ORDER = { open: 0, superseded: 1, resolved: 2 };
 // A durable resolved row with a recorded placement is the entire cleanup state.
 // Herdr 0.9.5 cannot check conversation and settlement atomically with close.
 const cleanupDeferred = row => row.status === 'resolved' && !!(row.pane_id || row.tab_id);
-const cleanupNote = row => `recorded ${row.pane_id ? `pane ${row.pane_id}` : `tab ${row.tab_id}`} left as is; ` +
-  'after reading the answer, verify the conversation and close only its pane in Herdr if wanted';
+const cleanupNote = (row, gone = false) => gone
+  ? `Herdr confirms pane ${row.pane_id} is gone; run reconcile to clear its record`
+  : `recorded ${row.pane_id ? `pane ${row.pane_id}` : `tab ${row.tab_id}`} left as is; ` +
+    'after reading the answer, verify the conversation and close only its pane in Herdr if wanted; if already gone, run reconcile';
 const cleanupStatus = row => cleanupDeferred(row) ? { cleanup: 'deferred' } : {};
 const cleanupResult = row => cleanupDeferred(row) ? { ...cleanupStatus(row), note: cleanupNote(row) } : {};
 
@@ -353,7 +356,7 @@ function describe(c) {
   if (r.summary) lines.push(`  summary: ${oneLine(r.summary, 400)}`);
   if (last) lines.push(`  last prompt (${last.source}, ${ago(last.at)}): ${oneLine(last.text)}`);
   if (r.status === 'resolved') lines.push(`  resolved ${ago(r.resolved_at)}: do not resume; start new with --from S${r.id} if related`);
-  if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r)}`);
+  if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r, c.gone)}`);
   if (r.status === 'superseded') lines.push('  superseded by a newer session');
   const held = store.pendingOf(r);
   const unknown = held.filter(e => e.state === 'unknown').length;
@@ -455,8 +458,24 @@ function priorContext(db, row, heading, { related = false } = {}) {
   ].join('\n');
 }
 
-function clearPlacement(db, id) {
-  store.updateSession(db, id, { pane_id: null, tab_id: null, agent_name: null });
+const NO_PLACEMENT = { pane_id: null, tab_id: null, agent_name: null };
+const adoptedPlacement = agent => ({ ...NO_PLACEMENT, pane_id: agent.pane_id, tab_id: agent.tab_id || null });
+const matchingAgent = (agents, row, excludedPane) => agents.find(a =>
+  a.pane_id && a.pane_id !== excludedPane && sameId(a.agent_session?.value, row.native_session_id));
+
+const placementChanged = row => `S${row.id} changed while checking its worker placement; check status S${row.id} and retry if appropriate`;
+const manualClose = 'verify the conversation in Herdr and, if wanted, close only its pane manually; then run reconcile';
+
+// A detach and adoption based on the same observation are one routing change.
+// The original launch's binding survives a detach; adoption cannot set it.
+function applyPlacement(db, row, fields, events, site, options) {
+  const updated = store.withRoutingSnapshot(db, row, site, current => {
+    if (!fields) return current;
+    store.updateSession(db, row.id, fields);
+    return store.getSession(db, row.id);
+  }, options);
+  if (updated) for (const [kind, detail] of events) logEvent(db, row.id, kind, detail);
+  return updated;
 }
 
 // Send the held prompts in order, removing each once the agent accepted it.
@@ -492,13 +511,12 @@ function deliverPending(db, id, paneId) {
 // What an unconfirmed launch failure left behind, for the orchestrator to check.
 function uncertainNote(err, what = 'the agent') {
   if (err.tabClosed) return err.recovery;
-  if (err.tabRecorded) return `Its tab is kept, because ${what} may have started; check it before anything else`;
-  return `Nothing changed in the record, but ${emptyTabCause(err)}: an empty tab may be open, with no agent in it`;
+  if (err.tabRecorded) return `Its pane stays recorded, because ${what} may have started; check it before anything else. ${err.recovery}`;
+  return `Nothing changed in the launch record, but ${emptyTabCause(err)}. ${unrecordedPaneNote(err)}`;
 }
 
-// Why an unrecorded tab may be left open: herdr timed out creating it, or the
-// orchestrator could not close the tab it made after recording it failed.
-const emptyTabCause = err => (err.emptyTab ? 'its tab could not be closed after recording it failed' : 'herdr timed out creating the tab');
+const emptyTabCause = err => (err.emptyTab ? 'its new pane was left open after recording it failed' : 'Herdr did not confirm creating the tab');
+const unrecordedPaneNote = err => `No agent was started by this command. Verify ${err.emptyTab ? `pane ${err.emptyTab}` : 'any pane left by the attempt'} in Herdr and close only that pane manually if wanted`;
 
 const unknownHeld = row => store.pendingOf(row).filter(e => e.state === 'unknown');
 
@@ -511,14 +529,12 @@ function requireSettled(row) {
   }
 }
 
-const IDENTITY = ['native_session_id', 'transcript_path', 'launches', 'identity_seq', 'launch_token', 'pending'];
+const IDENTITY = ['native_session_id', 'transcript_path', 'launches', 'identity_seq', 'launch_token', 'launch_pane_id', 'pending'];
 
-// Open a tab and start the agent. `row` may carry a new identity (relaunch);
-// it is committed with the tab. When the agent is known not to have started
-// (no tab, or its tab confirmed closed), the session is restored exactly as it
-// was; when that is uncertain, the tab and the new state stay recorded.
-function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
-  const before = store.getSession(db, row.id);
+// `before` is the checked snapshot. `row` can propose a replacement conversation
+// for relaunch, but only the snapshot authorizes recording the new placement.
+function launch(db, dbFile, row, { before = row, resume, prompts, commitEvent }) {
+  requireOpen(before, 'launching');
   const restore = Object.fromEntries(IDENTITY.map(k => [k, before[k]]));
   const generation = before.launches + 1;
   const token = crypto.randomUUID();
@@ -530,14 +546,14 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
       '--env', `ORCHESTRATOR_CLI=${CLI}`, '--env', `ORCHESTRATOR_NODE=${process.execPath}`]);
   } catch (err) {
     // Nothing was recorded. A local timeout may still have left an empty tab.
-    Object.assign(err, { startFailed: true, confirmed: err.herdrCode !== 'local_timeout', tabRecorded: false });
+    Object.assign(err, { startFailed: true, confirmed: !['local_timeout', 'timeout'].includes(err.herdrCode), tabRecorded: false });
     throw err;
   }
-  const pane = tab.root_pane && tab.root_pane.pane_id;
-  const tabId = (tab.tab && tab.tab.tab_id) || (tab.root_pane && tab.root_pane.tab_id);
+  const pane = tab?.root_pane?.pane_id;
+  const tabId = tab?.tab?.tab_id || tab?.root_pane?.tab_id;
   if (!pane || !tabId) {
     const failure = new CliError(`herdr tab create returned no pane or tab id: ${JSON.stringify(tab)}`);
-    Object.assign(failure, { startFailed: true, confirmed: true });
+    Object.assign(failure, { startFailed: true, confirmed: false, tabRecorded: false, emptyTab: pane });
     throw failure;
   }
   const agentName = `orch-s${row.id}-${crypto.randomBytes(2).toString('hex')}`;
@@ -545,15 +561,16 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
   // session's first worker, its parent's supersession (new --from). A launch
   // rolled back below restores both.
   let superseded = null;
+  let staged;
   try {
-    store.transaction(db, () => {
+    staged = store.withRoutingSnapshot(db, before, 'launch', () => {
       store.updateSession(db, row.id, {
         native_session_id: row.native_session_id, transcript_path: row.transcript_path,
-        tab_id: tabId, pane_id: pane, agent_name: agentName, launches: generation, identity_seq: 0, launch_token: token,
+        tab_id: tabId, pane_id: pane, agent_name: agentName, launches: generation, identity_seq: 0,
+        launch_token: token, launch_pane_id: pane,
         pending: JSON.stringify(prompts.map(text => ({ text, state: 'pending' }))), last_active_at: store.now(),
       });
       store.addEvent(db, row.id, 'tab-created', `${pane} launch ${generation}`);
-      store.addEvent(db, row.id, 'owned-placement', JSON.stringify([token, tabId, pane, row.native_session_id]));
       if (commitEvent) store.addEvent(db, row.id, commitEvent.kind, commitEvent.detail);
       // A parent another new session already superseded records this one
       // too, so a rollback of either leaves the parent with the other.
@@ -564,14 +581,15 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
         store.addEvent(db, parent.id, 'superseded', `by S${row.id}`);
         superseded = parent.id;
       }
-    }, 'launch');
+      return store.getSession(db, row.id);
+    }, { pending: true });
   } catch (err) {
-    // Nothing was recorded and no agent was started; close the tab it made.
-    let closed = false;
-    try { herdr(['tab', 'close', tabId]); closed = true; } catch { /* reported below */ }
-    throw Object.assign(new CliError(`recording S${row.id}'s new tab failed: ${err.message}` +
-      `${closed ? '' : `; its empty tab ${tabId} could not be closed`}`), { startFailed: true, confirmed: closed, tabRecorded: false, emptyTab: !closed });
+    throw Object.assign(new CliError(`recording S${row.id}'s new tab failed: ${err.message}`),
+      { startFailed: true, confirmed: false, tabRecorded: false, emptyTab: pane });
   }
+  // The empty pane may already be in use. Do not start anything in it or try
+  // to close it after a conflict in the placement write.
+  if (!staged) throw new CliError(`${placementChanged(row)}. ${unrecordedPaneNote({ emptyTab: pane })}`);
   const placed = { tab_id: tabId, pane_id: pane, label: tabLabel(row) };
   try {
     const args = harnessArgs(row, resume, { settingsFile: row.harness === 'claude' ? claudeSettingsFile(dbFile) : undefined });
@@ -583,14 +601,14 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
       logEvent(db, row.id, 'waiting-for-user', err.message);
       return { ...placed, waiting: 'user' };
     }
-    let closed = false;
-    try { herdr(['tab', 'close', tabId]); closed = true; } catch { /* reported below */ }
+    let gone = false;
+    try { gone = !paneInfo(pane); } catch { /* not proof that the pane is gone */ }
     let restored = false;
     let reopened = false;
-    if (closed) {
+    if (gone) {
       try {
-        store.transaction(db, () => {
-          store.updateSession(db, row.id, { ...restore, tab_id: null, pane_id: null, agent_name: null });
+        restored = store.withRoutingSnapshot(db, staged, 'launch-restore', () => {
+          store.updateSession(db, row.id, { ...restore, ...NO_PLACEMENT });
           // Undo only a supersession that still stands: not for a parent its
           // own worker resolved meanwhile,
           // nor one another session that superseded it in the same succession
@@ -600,35 +618,36 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
             store.updateSession(db, parent.id, { status: 'open' });
             reopened = true;
           }
-        });
-        restored = true;
+          return true;
+        }, { pending: true });
       } catch (restoreErr) {
-        err.message += `; its tab was closed, but restoring the record failed (${restoreErr.message})`;
+        err.message += `; its pane is gone, but restoring the record failed (${restoreErr.message})`;
       }
+      if (restored === null) throw new CliError(`${err.message}. ${placementChanged(row)}`);
     }
-    if (reopened) logEvent(db, superseded, 'supersession-undone', `S${row.id} got no worker`);
-    logEvent(db, row.id, closed ? 'start-failed' : 'start-uncertain',
-      `${err.message}${closed ? (restored ? '' : '; the record was not restored') : `; tab ${tabId} could not be closed`}`);
-    const failure = new CliError(`${err.message}${closed ? '' : `; its tab ${tabId} could not be closed and stays recorded`}`);
+    if (restored && reopened) logEvent(db, superseded, 'supersession-undone', `S${row.id} got no worker`);
+    logEvent(db, row.id, gone ? 'start-failed' : 'start-uncertain', err.message);
+    const failure = new CliError(`${err.message}${gone ? '' : `; pane ${pane} was not confirmed gone`}`);
     // A record that could not be restored is treated as uncertain: it stays
     // recorded and blocks another launch until it is checked. It also still
     // holds this launch's prompts, so its retry must not send them again.
-    Object.assign(failure, { startFailed: true, confirmed: restored, tabRecorded: !restored, tabClosed: closed && !restored });
+    Object.assign(failure, { startFailed: true, confirmed: restored, tabRecorded: !restored, tabClosed: gone && !restored });
+    const retryHeld = resume
+      ? `resume S${row.id} without --request: it delivers the held prompts`
+      : `relaunch S${row.id} with a --request asking it to continue: its held prompts go into the brief`;
     if (failure.tabClosed) {
-      // No conversation was written for a first launch or a relaunch's new id,
-      // so only relaunch can start it; otherwise resume reopens the old one.
-      // Only a resume reopens a conversation that was written before; every
-      // other launch recorded one that never was, which only relaunch replaces.
+      // Only a true resume can safely retry using the previous conversation.
+      // A failed fresh start staged an identity that may not have a transcript.
       let parentNote = '';
       try {
         const parent = superseded ? store.getSession(db, superseded) : null;
         if (parent && parent.status === 'superseded') parentNote = `, and S${parent.id} stays superseded`;
       } catch { /* the note is only a hint */ }
-      failure.recovery = 'No agent is running: its tab was closed, but restoring the record failed, so it still holds that launch ' +
-        `and its prompts, including this request${parentNote}. Do not send the request again; ` +
-        (resume
-          ? `resume S${row.id} without --request: it delivers the held prompts`
-          : `relaunch S${row.id} with a --request asking it to continue: its held prompts go into the brief`);
+      failure.recovery = 'No agent is running in that pane: it is gone, but restoring the record failed, so the record still holds that launch ' +
+        `and its prompts, including this request${parentNote}. Do not send the request again; ${retryHeld}`;
+    } else if (!restored) {
+      failure.recovery = `If the worker is confirmed running and can take prompts, use deliver S${row.id}. ` +
+        `Otherwise, ${manualClose}. Once the pane is confirmed gone, do not send the request again; ${retryHeld}`;
     }
     throw failure;
   }
@@ -643,7 +662,8 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
       } catch (err) {
         logEvent(db, row.id, 'transcript-unknown', err.message);
       }
-      if (session && session.kind === 'path') store.updateSession(db, row.id, { transcript_path: session.value });
+      if (session?.kind === 'path') store.withRoutingSnapshot(db, staged, 'launch-transcript', () =>
+        store.updateSession(db, row.id, { transcript_path: session.value }));
     }
     const sent = deliverPending(db, row.id, pane);
     if (sent.ok) return placed;
@@ -664,33 +684,33 @@ function waitingNote(id, launched) {
   return `a prompt is still held (${launched.error}). Run deliver S${id} once the worker settles`;
 }
 
-// Before launching a session again: refuse if it already runs anywhere or if
-// that cannot be checked, close an agentless leftover tab of ours, leave a tab
-// that now runs another conversation alone, and adopt a tab the user resumed
-// by hand.
+// Before launching again, check the old pane and whether the conversation is
+// running elsewhere. Do not close any pane, including an agentless leftover.
 function clearForLaunch(db, row) {
-  if (row.pane_id) {
-    const pane = paneInfo(row.pane_id);
-    if (isLive(row, pane)) throw new CliError(`S${row.id} is already running in pane ${row.pane_id}; use send`);
-    if (pane && pane.agent) {
-      store.addEvent(db, row.id, 'tab-detached', `${row.pane_id} now runs another conversation`);
-    } else if (pane) {
-      try { herdr(['tab', 'close', row.tab_id || pane.tab_id]); } catch (err) {
-        throw new CliError(`S${row.id}'s earlier tab ${row.tab_id || pane.tab_id} is still open and could not be closed: ${err.message}`);
-      }
-      store.addEvent(db, row.id, 'tab-closed', row.pane_id);
-    }
-    clearPlacement(db, row.id);
+  const apply = (fields, events = []) => {
+    const updated = applyPlacement(db, row, fields, events, 'clear-for-launch', { pending: true });
+    if (!updated) throw new CliError(placementChanged(row));
+    return updated;
+  };
+  const pane = paneInfo(row.pane_id);
+  if (isLive(row, pane)) {
+    apply(null);
+    throw new CliError(`S${row.id} is already running in pane ${row.pane_id}; use send`);
+  }
+  if ((pane && !pane.agent) || (!row.pane_id && row.tab_id)) {
+    apply(null);
+    throw new CliError(`S${row.id}'s earlier placement (${row.pane_id || row.tab_id}) is still recorded without a verified worker; ${manualClose} before trying again`);
   }
   const agents = liveAgents();
   if (agents === null) throw new CliError(`cannot check whether S${row.id} is already running elsewhere (herdr agent list failed); try again`);
-  const match = row.native_session_id && agents.find(a => a.agent_session && sameId(a.agent_session.value, row.native_session_id));
+  const match = matchingAgent(agents, row);
+  const events = row.pane_id && match?.pane_id !== row.pane_id ?
+    [[pane ? 'tab-detached' : 'pane-gone', row.pane_id]] : [];
   if (match) {
-    store.updateSession(db, row.id, { pane_id: match.pane_id, tab_id: match.tab_id || null });
-    store.addEvent(db, row.id, 'tab-adopted', match.pane_id);
-    throw new CliError(`S${row.id} is already running in pane ${match.pane_id}, opened outside the orchestrator; it is adopted now, so use send`);
+    apply(adoptedPlacement(match), [...events, ['tab-adopted', match.pane_id]]);
+    throw new CliError(`S${row.id} is already running in pane ${match.pane_id}; it is adopted now, so use send`);
   }
-  return store.getSession(db, row.id);
+  return apply(row.pane_id ? NO_PLACEMENT : null, events);
 }
 
 const transcriptExists = row => !!row.transcript_path && fs.existsSync(row.transcript_path);
@@ -766,53 +786,45 @@ function reconcileResolved(db, row) {
   } catch (err) {
     if (err.herdrCode !== 'pane_not_found') throw err;
   }
-  const cleared = store.transaction(db, () => {
-    const current = store.getSession(db, row.id);
-    const keys = ['status', 'resolved_at', 'pane_id', 'tab_id', 'launch_token', 'native_session_id'];
-    if (!current || !keys.every(key => current[key] === row[key])) return false;
-    clearPlacement(db, row.id);
-    return true;
-  }, 'reconcile-resolved');
-  if (cleared) logEvent(db, row.id, 'pane-gone', row.pane_id);
-  return cleared;
+  return applyPlacement(db, row, NO_PLACEMENT, [['pane-gone', row.pane_id]], 'reconcile-resolved');
 }
 
 // The record is the truth about intent; Herdr is the truth about what is
 // present. Reconcile placements; never close a resolved pane or replace its
 // recorded placement with one the user opened by hand.
 function reconcile(db) {
+  const rows = store.listSessions(db);
   const agents = liveAgents();
   if (agents === null) return { skipped: 'herdr agent list failed', closed: [], adopted: [] };
   const byPane = new Map(agents.map(a => [a.pane_id, a]));
   const closed = [];
   const adopted = [];
   const unchecked = [];
-  for (let row of store.listSessions(db)) {
+  for (const row of rows) {
     if (row.status === 'resolved') {
       if (!row.pane_id || byPane.has(row.pane_id)) continue;
       try {
-        if (reconcileResolved(db, row)) closed.push(`S${row.id}`);
+        const cleared = reconcileResolved(db, row);
+        if (cleared) closed.push(`S${row.id}`);
+        else if (cleared === null) unchecked.push(placementChanged(row));
       } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); }
       continue;
     }
-    if (row.pane_id && !isLive(row, byPane.get(row.pane_id))) {
-      let pane;
-      try { pane = paneInfo(row.pane_id); } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); continue; }
-      if (!pane || pane.agent) {
-        // Gone, or now running another conversation: no longer this session's tab.
-        clearPlacement(db, row.id);
-        store.addEvent(db, row.id, pane ? 'tab-detached' : 'tab-closed', row.pane_id);
-        closed.push(`S${row.id}`);
-        row = store.getSession(db, row.id);
-      }
+    if ((!row.pane_id && row.tab_id) || isLive(row, byPane.get(row.pane_id))) continue;
+    let pane;
+    try { pane = paneInfo(row.pane_id); } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); continue; }
+    if (pane && (!pane.agent || isLive(row, pane))) continue;
+    const match = matchingAgent(agents, row, row.pane_id);
+    if (!row.pane_id && !match) continue;
+    const events = row.pane_id ? [[pane ? 'tab-detached' : 'pane-gone', row.pane_id]] : [];
+    if (match) events.push(['tab-adopted', match.pane_id]);
+    const updated = applyPlacement(db, row, match ? adoptedPlacement(match) : NO_PLACEMENT, events, 'reconcile-placement');
+    if (!updated) {
+      unchecked.push(placementChanged(row));
+      continue;
     }
-    if (row.pane_id || !row.native_session_id) continue;
-    const match = agents.find(a => a.agent_session && sameId(a.agent_session.value, row.native_session_id));
-    if (match) {
-      store.updateSession(db, row.id, { pane_id: match.pane_id, tab_id: match.tab_id || null });
-      store.addEvent(db, row.id, 'tab-adopted', match.pane_id);
-      adopted.push(`S${row.id}`);
-    }
+    if (row.pane_id) closed.push(`S${row.id}`);
+    if (match) adopted.push(`S${row.id}`);
   }
   return { closed, adopted, ...(unchecked.length ? { unchecked } : {}) };
 }
@@ -917,8 +929,8 @@ const commands = {
           throw fromLaunch(err, `S${id} is recorded with its brief held, but ${noWorker(err) ? 'no agent started' : 'whether its agent started is uncertain'}: ` +
             `${err.message}. ${err.confirmed ? `Retry with ${retry}`
               : err.tabClosed ? uncertainNote(err)
-              : err.tabRecorded ? `${uncertainNote(err)}; then ${retry}`
-                : `${emptyTabCause(err)}, so an empty tab may be open: close it if so, then ${retry}`}`);
+              : err.tabRecorded ? uncertainNote(err)
+                : `${emptyTabCause(err)}. ${unrecordedPaneNote(err)}. Retry with ${retry}`}`);
         }
         return launchResult(id, 'new', launched, { tracked: TRACKED.has(harness) });
       });
@@ -982,7 +994,8 @@ const commands = {
         try {
           launched = launch(db, file, row, { resume: true, prompts: asks });
         } catch (err) {
-          const unknownPlace = err.startFailed && !err.tabClosed && !row.transcript_path ? ' Its transcript location was never recorded; if its conversation was never written (its tab closed while waiting for the user), relaunch it.' : '';
+          const unknownPlace = err.startFailed && !err.tabClosed && !row.transcript_path
+            ? ' Its transcript location was never recorded; if Herdr confirms the pane is gone and the conversation was never written, relaunch it.' : '';
           const out = fail(err, 'resuming');
           out.message += unknownPlace;
           throw out;
@@ -1014,7 +1027,7 @@ const commands = {
         let launched;
         try {
           launched = launch(db, file, replacement, {
-            resume: false,
+            before: row, resume: false,
             prompts: brief(replacement, request, { context: priorContext(db, row, 'This continues the work of the earlier conversation of session') }),
             // Written with the new identity, so the old one is never unrecorded;
             // `relaunched` follows only once the new worker is placed.
@@ -1065,7 +1078,9 @@ const commands = {
       if (!store.pendingOf(row).length) throw new CliError(`S${id} has no held prompt`);
       requireSettled(row);
       const pane = paneInfo(row.pane_id);
-      if (!isLive(row, pane)) throw new CliError(`S${id}'s tab is gone; resume it, and its held prompts go with it`);
+      if (!isLive(row, pane)) throw new CliError(row.status === 'open'
+        ? `S${id} has no live worker; resume it to carry its held prompts. If its earlier pane still exists without a worker, ${manualClose}`
+        : `S${id} has no live worker and is ${row.status}; check status before routing further work`);
       if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
         throw new CliError(`S${id} is ${pane.agent_status}; the user has not finished answering its tab, or it is still working`);
       }
@@ -1116,8 +1131,9 @@ const commands = {
     return withDb(opts, db => {
       let row = getRow(db, id);
       let pane = null;
+      let gone = false;
       if (row.pane_id && process.env.HERDR_ENV === '1') {
-        try { pane = paneInfo(row.pane_id); } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
+        try { pane = paneInfo(row.pane_id); gone = !pane; } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
       }
       const live = isLive(row, pane);
       // --ask is a best-effort request: the summary below is whatever the record
@@ -1125,7 +1141,7 @@ const commands = {
       let asked = null;
       if (opts.ask) {
         requireOwner(db);
-        if (!live) throw new CliError(`S${id} has no live tab; read the record below or resume it`);
+        if (!live) throw new CliError(`S${id} has no live worker; read status without --ask${row.status === 'open' ? ' or check whether it can be resumed' : ''}`);
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
         if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
           asked = `no: the worker is ${pane.agent_status}`;
@@ -1144,9 +1160,10 @@ const commands = {
       const prompts = store.recentPrompts(db, id, 5);
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
-      const liveState = live ? (pane.agent_status || 'live') : cleanupDeferred(row) ? 'unknown' : 'closed';
-      if (opts.json) return print({ ...row, ...cleanupStatus(row), live: liveState, asked, prompts, events, decisions }, opts);
-      const c = { row, prompts, live: liveState, score: null, promptCount: store.promptCount(db, id) };
+      const liveState = live ? (pane.agent_status || 'live') : cleanupDeferred(row) && !gone ? 'unknown' : 'closed';
+      if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(cleanupDeferred(row) && gone ? { note: cleanupNote(row, true) } : {}),
+        live: liveState, asked, prompts, events, decisions }, opts);
+      const c = { row, prompts, gone, live: liveState, score: null, promptCount: store.promptCount(db, id) };
       print([
         ...(asked ? [`asked: ${asked}`] : []),
         `summary last reported: ${row.summary_at ? ago(row.summary_at) : 'never'}`,
@@ -1165,31 +1182,21 @@ const commands = {
       requireOwner(db);
       const row = getRow(db, id);
       if (row.status === 'resolved') {
-        if (cleanupDeferred(row)) throw new CliError(`S${id}: cleanup deferred; ${cleanupNote(row)}, then run reconcile`);
+        if (cleanupDeferred(row)) throw new CliError(`S${id}: cleanup deferred; ${cleanupNote(row)}`);
         return print({ session: `S${id}`, action: 'already closed' }, opts);
       }
       const pane = paneInfo(row.pane_id);
-      if (!pane) {
-        clearPlacement(db, id);
-        return print({ session: `S${id}`, action: 'already closed' }, opts);
+      const detached = !!pane?.agent && !isLive(row, pane);
+      const gone = !!row.pane_id && !pane;
+      const events = detached || gone ? [[detached ? 'tab-detached' : 'pane-gone', row.pane_id]] : [];
+      if (!applyPlacement(db, row, events.length ? NO_PLACEMENT : null, events, 'stop-placement')) {
+        throw new CliError(placementChanged(row));
       }
-      const live = isLive(row, pane);
-      if (!live && pane.agent) {
-        // Not this session's worker any more: leave it to the user.
-        clearPlacement(db, id);
-        store.addEvent(db, id, 'tab-detached', `${row.pane_id} now runs another conversation`);
-        return print({ session: `S${id}`, action: 'detached', note: `its tab now runs another conversation and was left open` }, opts);
-      }
-      // A blocked worker is waiting on the user, at startup or mid-turn on a
-      // permission prompt; closing it is the user's call (--force).
-      const settled = !live || pane.agent_status === 'idle' || pane.agent_status === 'done';
-      if (!settled && !opts.force) {
-        throw new CliError(`S${id} is ${pane.agent_status}; wait for it to settle, or pass --force to close it mid-turn`);
-      }
-      herdr(['tab', 'close', row.tab_id || pane.tab_id]);
-      clearPlacement(db, id);
-      logEvent(db, id, 'stopped', opts.force ? `forced while ${pane.agent_status}` : pane.agent_status || 'no agent');
-      print({ session: `S${id}`, action: 'closed', status: row.status }, opts);
+      if (detached) return print({ session: `S${id}`, action: 'detached', note: 'its pane now runs another conversation and was left open' }, opts);
+      if (!pane && (gone || !row.tab_id)) return print({ session: `S${id}`, action: 'already closed' }, opts);
+      // Herdr 0.9.5 has no identity- and settlement-conditional close. --force
+      // stays accepted for existing callers but cannot bypass that limitation.
+      throw new CliError(`S${id}'s recorded ${row.pane_id ? `pane ${row.pane_id}` : `tab ${row.tab_id}`} was not closed (even with --force); ${manualClose}`);
     });
   },
 
@@ -1321,20 +1328,22 @@ Orchestrator (needs ownership; run inside Herdr):
       [--harness claude|pi|<herdr kind>] [--model M] [--effort E] [--cwd DIR] [--from S<id>] [--considered S1,S2]
   resume S<id> [--request R] --reason W [--considered ...]  reopen an open session's conversation in a new tab
   relaunch S<id> --request R --reason W [--considered ...]  give an open session a new conversation, seeded from the record
+      An earlier pane without a verified worker may need manual cleanup before either command.
   send S<id> --request R --reason W [--considered ...]      message a live session
   deliver S<id>              send prompts held while a tab waited for the user or the worker
   settle S<id> --resend|--drop   resolve prompts whose delivery is unknown, after checking the worker
-  stop S<id> [--force]       close a settled, unresolved worker's tab; not for resolved cleanup
+  stop S<id> [--force]       forget a missing or detached unresolved placement; never close a pane (even with --force)
+      Verify the conversation and close only its pane manually in Herdr if wanted, then run reconcile.
   resolve S<id>              record completion without closing anything
   reopen S<id>               mark a session open again
   status S<id> [--ask]       the record, its prompts, events, and recent decisions with outcomes; --ask asks an idle worker to update it first (best effort)
-  reconcile                  match the record to live Herdr tabs
+  reconcile                  update recorded placements from Herdr without closing anything
 
 Anyone:
   find [--query TEXT] [--all] [--limit N]   rank sessions against a request
   report [S<id>] [--summary S] [--title T] [--ticket T] [--worktree DIR]
 
-Current worker launch only:
+Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
 
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.

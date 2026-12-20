@@ -29,12 +29,13 @@ const fail = (code, message) => { save(); process.stdout.write(JSON.stringify({ 
 const [group, verb, paneId] = args;
 fs.appendFileSync(file + '.trace', JSON.stringify(args) + '\\n');
 const agents = () => Object.values(s.panes).filter(p => p.agent && p.pane_id !== s.hideAgentFromList);
+const hold = () => {
+  fs.writeFileSync(file + '.looking', '');
+  const end = Date.now() + 10000;
+  while (!fs.existsSync(file + '.release') && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+};
 if (group === 'pane' && verb === 'get') {
-  if (s.holdPaneGet === paneId) {
-    fs.writeFileSync(file + '.looking', '');
-    const end = Date.now() + 10000;
-    while (!fs.existsSync(file + '.release') && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-  }
+  if (s.holdPaneGet === paneId) hold();
   if ((s.failPaneGet && paneId !== 'w1:p0') || s.failPaneGetFor === paneId) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
   if (s.emptyPaneGetFor === paneId) { okRead({}); return; }
   const pane = s.panes[paneId];
@@ -49,9 +50,11 @@ if (group === 'pane' && verb === 'get') {
   }
   pane ? okRead({ pane }) : (process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'pane_not_found', message: 'pane ' + paneId + ' not found' } })), process.exit(1));
 } else if (group === 'agent' && verb === 'list') {
+  if (s.holdAgentList) hold();
   if (s.failAgentList) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
   okRead({ agents: agents() });
 } else if (group === 'tab' && verb === 'create') {
+  if (s.holdTabCreate) hold();
   if (s.failTabCreate) fail('failed', 'server unavailable');
   if (s.hangTabCreate && s.hangLeavesTab) { const n = ++s.seq; s.panes['w1:p' + n] = { pane_id: 'w1:p' + n, tab_id: 'w1:t' + n, agent: null, env: [] }; save(); }
   if (s.hangTabCreate) { const end = Date.now() + s.hangTabCreate; while (Date.now() < end) {} process.exit(0); }
@@ -85,7 +88,12 @@ if (group === 'pane' && verb === 'get') {
     s.innerFailStart = null;
     pane = s.panes[args[args.indexOf('--pane') + 1]];
   }
-  if (s.failStart) fail(s.failStart, 'agent start failed (' + s.failStart + ')');
+  if (s.failStart) {
+    // Failure can leave the pane behind or coincide with it disappearing
+    // independently (the user closed it, or the pane exited).
+    if (!s.keepFailedPane) delete s.panes[pane.pane_id];
+    fail(s.failStart, 'agent start failed (' + s.failStart + ')');
+  }
   const at = Math.max(rest.indexOf('--session-id'), rest.indexOf('--resume'));
   const native = at >= 0 ? rest[at + 1] : 'untracked';
   // As Claude does: --resume opens only a conversation that was written.
@@ -112,14 +120,8 @@ if (group === 'pane' && verb === 'get') {
   if (step === 'timeout') fail('timeout', 'timed out');
   if (wait && s.onPromptWait) { save(); execSync(s.onPromptWait, { stdio: 'ignore' }); return process.stdout.write(JSON.stringify({ id: 'fake', result: { status: 'idle' } })); }
   ok({ submitted: true });
-} else if (group === 'pane' && verb === 'close') {
-  if (!s.panes[args[2]]) fail('pane_not_found', 'already closed');
-  delete s.panes[args[2]];
-  ok({ closed: true });
-} else if (group === 'tab' && verb === 'close') {
-  if (s.failClose) fail('failed', 'socket closed');
-  for (const [id, p] of Object.entries(s.panes)) if (p.tab_id === args[2]) delete s.panes[id];
-  ok({ closed: true });
+} else if (verb === 'close') {
+  fail('unexpected', 'no orchestrator command should close a pane or tab');
 } else if (group === 'tab' && verb === 'rename') {
   s.renames.push(args.slice(2));
   ok({ renamed: true });
@@ -146,9 +148,10 @@ function setup() {
     { env: { ...env, ...extra }, encoding: 'utf8', input, cwd: dir, ...options });
   const runAsync = (args, extra = {}) => new Promise(resolve => {
     const child = spawn(process.execPath, [CLI, ...args], { env: { ...env, ...extra }, cwd: dir });
-    let stderr = '';
+    let stdout = '', stderr = '';
+    child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
-    child.on('close', status => resolve({ status, stderr }));
+    child.on('close', status => resolve({ status, stdout, stderr }));
   });
   const herdrState = () => JSON.parse(fs.readFileSync(state, 'utf8'));
   const patchHerdr = fn => { const s = herdrState(); fn(s); fs.writeFileSync(state, JSON.stringify(s)); };
@@ -340,7 +343,7 @@ test('a failed resume changes nothing, so a retry sends the request once; held w
     const after = t.row(1);
     for (const k of ['native_session_id', 'transcript_path', 'launches', 'pending']) assert.strictEqual(after[k], before[k], k);
     assert.strictEqual(after.pane_id, null, 'only the closed tab is cleared');
-    assert.strictEqual(Object.keys(t.herdrState().panes).length, 1, 'the failed tab is closed');
+    assert.strictEqual(Object.keys(t.herdrState().panes).length, 1, 'Herdr confirmed the failed start pane disappeared');
 
     t.patchHerdr(s => { s.failStart = null; });
     const prompts = t.herdrState().prompts.length;
@@ -367,7 +370,9 @@ test('relaunch replaces the conversation only when a worker may have started, an
       t.patchHerdr(patch);
       const r = t.run(['relaunch', 'S1', '--request', 'now the footer', '--reason', 'resume keeps failing']);
       assert.strictEqual(r.status, 1, failure);
-      assert.match(r.stderr, /previous conversation is still the recorded one/, failure);
+      assert.match(r.stderr, failure === 'a malformed tab create'
+        ? /Nothing changed in the launch record[\s\S]*close only that pane manually/
+        : /previous conversation is still the recorded one/, failure);
       assert.strictEqual(t.row(1).native_session_id, id, failure);
       assert.strictEqual(t.row(1).transcript_path, transcript, failure);
       t.patchHerdr(s => { s.failStart = null; s.failTabCreate = false; s.badTabCreate = false; });
@@ -376,7 +381,7 @@ test('relaunch replaces the conversation only when a worker may have started, an
     // herdr times out creating the tab: nothing was recorded, so nothing is claimed as kept.
     t.patchHerdr(s => { s.promptPlan = []; s.hangTabCreate = 2500; });
     const timedOut = t.run(['relaunch', 'S1', '--request', 'now the footer', '--reason', 'r'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1000' });
-    assert.match(timedOut.stderr, /Nothing changed in the record[\s\S]*empty tab may be open/);
+    assert.match(timedOut.stderr, /Nothing changed in the launch record[\s\S]*Verify any pane left by the attempt/);
     assert.doesNotMatch(timedOut.stderr, /Its tab is kept/);
     assert.strictEqual(t.row(1).native_session_id, id);
     sleep(2000);
@@ -456,7 +461,7 @@ test('new --from supersedes its parent only once the new session has a worker', 
 
     // A launch that may have started a worker supersedes too.
     ok(t.run(['reopen', 'S1']));
-    t.patchHerdr(s => { s.failStart = 'failed'; s.failClose = true; });
+    t.patchHerdr(s => { s.failStart = 'failed'; s.keepFailedPane = true; });
     assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 4', '--request', 'the logo', '--reason', 'r']).stderr, /uncertain/);
     assert.strictEqual(t.row(1).status, 'superseded');
   } finally { t.cleanup(); }
@@ -506,9 +511,9 @@ test('an outcome that cannot be written never changes the route\'s result or its
     assert.match(held.stderr, /the request is held: run deliver S1/);
     assert.strictEqual(store.pendingOf(t.row(1)).length, 1);
 
-    t.patchHerdr(s => { s.failStart = 'failed'; s.failClose = true; });
+    t.patchHerdr(s => { s.failStart = 'failed'; s.keepFailedPane = true; });
     const uncertain = t.run(['new', '--title', 'Logo', '--request', 'the logo', '--reason', 'r']);
-    assert.match(uncertain.stderr, /whether its agent started is uncertain[\s\S]*Its tab is kept/);
+    assert.match(uncertain.stderr, /whether its agent started is uncertain[\s\S]*Its pane stays recorded/);
     assert.ok(t.row(3).pane_id, 'the uncertain tab stays recorded');
   } finally { t.cleanup(); }
 });
@@ -608,9 +613,9 @@ test('startup bookkeeping that cannot be written keeps the worker phase, its gui
     // A start that may have left a worker: its uncertainty guidance survives.
     ok(t.run(['reopen', 'S1']));
     failEvent(t, 'start-uncertain');
-    t.patchHerdr(s => { s.failStart = 'failed'; s.failClose = true; });
+    t.patchHerdr(s => { s.failStart = 'failed'; s.keepFailedPane = true; });
     const uncertain = t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']);
-    assert.match(uncertain.stderr, /whether its agent started is uncertain[\s\S]*Its tab is kept/);
+    assert.match(uncertain.stderr, /whether its agent started is uncertain[\s\S]*Its pane stays recorded/);
     assert.match(outcome(3), /^uncertain: /);
     assert.ok(t.row(3).pane_id);
     assert.strictEqual(t.row(1).status, 'superseded');
@@ -618,7 +623,7 @@ test('startup bookkeeping that cannot be written keeps the worker phase, its gui
     // A confirmed failure: the parent's supersession is undone with the launch.
     ok(t.run(['reopen', 'S1']));
     failEvent(t, 'start-failed');
-    t.patchHerdr(s => { s.failClose = false; });
+    t.patchHerdr(s => { s.keepFailedPane = false; });
     const failed = t.run(['new', '--from', 'S1', '--title', 'Site 4', '--request', 'the logo', '--reason', 'r']);
     assert.match(failed.stderr, /no agent started[\s\S]*resume S4, without --request/);
     assert.match(outcome(4), /^failed: /);
@@ -628,7 +633,7 @@ test('startup bookkeeping that cannot be written keeps the worker phase, its gui
 
     // An uncertain relaunch whose relaunch-failed event cannot be written.
     failEvent(t, 'relaunch-failed');
-    t.patchHerdr(s => { s.failClose = true; });
+    t.patchHerdr(s => { s.keepFailedPane = true; });
     const relaunch = t.run(['relaunch', 'S4', '--request', 'the logo', '--reason', 'r']);
     assert.match(relaunch.stderr, /may have started; check it before anything else/);
     assert.match(outcome(4), /^uncertain: /);
@@ -644,11 +649,12 @@ test('a supersession that cannot be written leaves no worker, and the retry comp
     d.exec(`CREATE TRIGGER no_supersede BEFORE UPDATE OF status ON sessions WHEN NEW.status = 'superseded'
       BEGIN SELECT RAISE(ABORT, 'injected'); END`);
     d.close();
-    const workers = () => Object.values(t.herdrState().panes).filter(p => p.pane_id !== 'w1:p0').length;
+    const workers = () => Object.values(t.herdrState().panes).filter(p => p.pane_id !== 'w1:p0' && p.agent).length;
     const before = workers();
     const r = t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'S1 is stale']);
-    assert.match(r.stderr, /no agent started: recording S2's new tab failed: injected\. Retry with resume S2, without --request/);
-    assert.strictEqual(workers(), before, 'its tab was closed and no agent started');
+    assert.match(r.stderr, /no agent started: recording S2's new tab failed: injected[\s\S]*close only that pane manually if wanted\. Retry with resume S2, without --request/);
+    assert.strictEqual(workers(), before, 'no agent started');
+    assert.ok(t.herdrState().panes['w1:p2'], 'the unrecorded pane was left alone');
     assert.strictEqual(t.row(1).status, 'open');
     assert.strictEqual(t.row(2).pane_id, null);
     const d2 = t.open();
@@ -667,11 +673,11 @@ test('a parent reopened after its child started stays open through the child\'s 
     json(t.run(['new', '--json', '--title', 'Site', '--request', 'fix the login', '--reason', 'r']));
     const child = json(t.run(['new', '--json', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']));
     ok(t.run(['reopen', 'S1']));
-    t.patchHerdr(s => { delete s.panes[child.pane_id]; s.failStart = 'failed'; s.failClose = true; });
+    t.patchHerdr(s => { delete s.panes[child.pane_id]; s.failStart = 'failed'; s.keepFailedPane = true; });
     assert.match(t.run(['relaunch', 'S2', '--request', 'again', '--reason', 'r']).stderr, /may have started/);
     assert.strictEqual(t.row(1).status, 'open');
     const placed = t.row(2).pane_id;
-    t.patchHerdr(s => { delete s.panes[placed]; s.failStart = null; s.failClose = false; });
+    t.patchHerdr(s => { delete s.panes[placed]; s.failStart = null; s.keepFailedPane = false; });
     const d = t.open();
     d.exec(`CREATE TRIGGER no_sending BEFORE UPDATE OF pending ON sessions WHEN NEW.pending LIKE '%"sending"%'
       BEGIN SELECT RAISE(ABORT, 'injected'); END`);
@@ -920,7 +926,7 @@ test('a resume --request whose record cannot be restored names resume without --
   } finally { t.cleanup(); }
 });
 
-test('an empty tab that could not be closed after its record failed is named for what happened', () => {
+test('a pane left open after its record failed is named for manual cleanup', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
@@ -929,9 +935,9 @@ test('an empty tab that could not be closed after its record failed is named for
     d.exec(`CREATE TRIGGER no_supersede BEFORE UPDATE OF status ON sessions WHEN NEW.status = 'superseded'
       BEGIN SELECT RAISE(ABORT, 'injected'); END`);
     d.close();
-    t.patchHerdr(s => { s.failClose = true; });
     const r = t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']);
-    assert.match(r.stderr, /no agent started[\s\S]*its tab could not be closed after recording it failed, so an empty tab may be open: close it if so, then resume S2/);
+    assert.match(r.stderr, /no agent started[\s\S]*new pane was left open[\s\S]*Verify pane w1:p2 in Herdr and close only that pane manually if wanted\. Retry with resume S2/);
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
     assert.doesNotMatch(r.stderr, /timed out/);
   } finally { t.cleanup(); }
 });
@@ -1051,7 +1057,7 @@ test('a tab waiting on the user keeps its brief held; a failed start keeps it fo
     // herdr times out creating the tab: no agent start ran, so none is called uncertain.
     t.patchHerdr(s => { s.hangTabCreate = 2500; s.hangLeavesTab = true; });
     const timedOut = t.run(['new', '--title', 'Third', '--request', 'write the docs', '--reason', 'r'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1000' });
-    assert.match(timedOut.stderr, /brief held, but no agent started[\s\S]*empty tab may be open: close it if so, then resume S3, without --request/);
+    assert.match(timedOut.stderr, /brief held, but no agent started[\s\S]*Verify any pane left by the attempt[\s\S]*Retry with resume S3, without --request/);
     assert.doesNotMatch(timedOut.stderr, /uncertain|Nothing changed|Its tab is kept/);
     sleep(2000);
     t.patchHerdr(s => { s.hangTabCreate = 0; s.hangLeavesTab = false; });
@@ -1180,7 +1186,9 @@ test('a send refused before writing keeps nothing; each route SKILL.md names sub
     assert.ok(t.herdrState().panes[worker], 'nor closed the tab the user is told to check');
     assert.strictEqual(count(/and the fonts/), 0);
     assert.match(t.run(['settle', 'S1', '--resend']).stdout, /or resume S1 if its tab is gone \(with --request if a new request is waiting\)/);
-    ok(t.run(['resume', 'S1', '--request', 'and the fonts', '--reason', 'its agent exited']));
+    assert.match(t.run(['resume', 'S1', '--request', 'and the fonts', '--reason', 'its agent exited']).stderr, /close only its pane manually/);
+    t.patchHerdr(s => { delete s.panes[worker]; }); // manual closure
+    ok(t.run(['resume', 'S1', '--request', 'and the fonts', '--reason', 'its pane is gone']));
     assert.strictEqual(count(/then the icons/), 1);
     assert.strictEqual(count(/and the fonts/), 1);
     assert.strictEqual(t.row(1).pending, null);
@@ -1228,23 +1236,26 @@ test('an accepted but stalled persona prompt is not resent; a rejected prompt st
   } finally { t.cleanup(); }
 });
 
-test('a start failure whose cleanup fails keeps the tab recorded and blocks a duplicate until it is closed', () => {
+test('a failed start keeps its earlier pane recorded until the user closes it', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
-    t.patchHerdr(s => { s.failStart = 'failed'; s.failClose = true; });
+    t.patchHerdr(s => { s.failStart = 'failed'; s.keepFailedPane = true; });
     const r = t.run(['new', '--title', 'Flaky', '--request', 'go', '--reason', 'r']);
     assert.strictEqual(r.status, 1);
-    assert.match(r.stderr, /uncertain[\s\S]*could not be closed and stays recorded/);
+    assert.match(r.stderr, /uncertain[\s\S]*pane stays recorded[\s\S]*close only its pane manually/);
     const kept = t.row(1);
     assert.ok(kept.pane_id && t.herdrState().panes[kept.pane_id], 'the orphan is recorded, not forgotten');
     // The uncertain start did write its conversation; this test is about the leftover tab.
     t.patchHerdr(s => { s.failStart = null; s.anyResume = true; });
-    assert.match(t.run(['resume', 'S1', '--reason', 'r']).stderr, /still open and could not be closed/);
+    for (const verb of ['resume', 'relaunch']) {
+      assert.match(t.run([verb, 'S1', '--request', 'retry', '--reason', 'r']).stderr, /close only its pane manually/);
+      assert.deepStrictEqual(t.row(1), kept);
+    }
     assert.strictEqual(Object.keys(t.herdrState().panes).length, 2, 'no second worker');
-    t.patchHerdr(s => { s.failClose = false; });
+    t.patchHerdr(s => { delete s.panes[kept.pane_id]; }); // manual closure
     ok(t.run(['resume', 'S1', '--reason', 'r']));
-    assert.strictEqual(t.herdrState().panes[kept.pane_id], undefined, 'the agentless leftover tab is closed first');
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
     assert.strictEqual(t.herdrState().prompts.filter(p => /^\[orchestrator S1\] go/.test(p.text)).length, 1);
   } finally { t.cleanup(); }
 });
@@ -1307,6 +1318,224 @@ test('reconcile adopts a conversation resumed in another tab in the same pass; r
   } finally { t.cleanup(); }
 });
 
+// A fake Herdr lookup is in flight while another CLI process commits. If the
+// observer locks SQLite around the RPC, the concurrent command cannot finish.
+async function duringHerdrCall(t, args, change) {
+  const observing = t.runAsync([...args, '--json']);
+  try {
+    assert.ok(waitFor(t.lookupStarted), 'the fake Herdr call is paused');
+    change();
+  } finally {
+    t.releaseLookup();
+    await observing;
+  }
+  return observing;
+}
+
+const noHerdrMutation = (t, since) => assert.ok(t.trace().slice(since).every(([group, verb]) =>
+  (group === 'pane' && verb === 'get') || (group === 'agent' && verb === 'list')));
+
+test('ordinary and forced stop lose to concurrent completion, even when the pane looks gone or reused', async () => {
+  for (const flags of [[], ['--force']]) for (const observed of ['idle', 'reused', 'gone']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id: pane } = json(t.run(['new', '--json', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+      const worker = t.worker(1);
+      t.patchHerdr(s => {
+        s.holdPaneGet = pane;
+        if (observed === 'reused') s.panes[pane].agent_session.value = 'different-conversation';
+        if (observed === 'gone') delete s.panes[pane];
+      });
+      const since = t.trace().length;
+      const stopped = await duringHerdrCall(t, ['stop', 'S1', ...flags], () =>
+        ok(t.run(['report', '--resolved', '--summary', 'Done while checking'], worker)));
+      assert.strictEqual(stopped.status, 1);
+      assert.strictEqual(stopped.stdout, '');
+      assert.match(stopped.stderr, /changed while checking its worker placement/);
+      const row = t.row(1);
+      assert.strictEqual(row.status, 'resolved');
+      assert.strictEqual(row.pane_id, pane);
+      assert.strictEqual(row.summary, 'Done while checking');
+      assert.ok(!t.events(1).some(k => ['stopped', 'tab-detached', 'pane-gone'].includes(k)));
+      noHerdrMutation(t, since);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('resume and relaunch cannot clear or adopt from a snapshot that loses to completion', async () => {
+  for (const verb of ['resume', 'relaunch']) for (const observed of ['agentless', 'reused']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+      const original = t.row(1);
+      const worker = t.worker(1);
+      t.patchHerdr(s => {
+        s.holdPaneGet = original.pane_id;
+        const pane = s.panes[original.pane_id];
+        if (observed === 'agentless') pane.agent = null;
+        else {
+          s.panes.other = { ...pane, pane_id: 'other', tab_id: 'other-tab' };
+          pane.agent_session = { kind: 'id', value: 'different-conversation' };
+        }
+      });
+      const since = t.trace().length;
+      const result = await duringHerdrCall(t, [verb, 'S1', '--reason', 'r', '--request', 'new request'], () =>
+        ok(t.run(['report', '--resolved', '--summary', 'Done while checking'], worker)));
+      assert.strictEqual(result.status, 1);
+      assert.strictEqual(result.stdout, '');
+      assert.match(result.stderr, /changed while checking its worker placement/);
+      const current = t.row(1);
+      for (const key of ['pane_id', 'tab_id', 'launch_token', 'native_session_id', 'pending']) assert.strictEqual(current[key], original[key]);
+      assert.strictEqual(current.status, 'resolved');
+      assert.deepStrictEqual(t.events(1).slice(-1), ['report']);
+      const d = t.open();
+      try { assert.deepStrictEqual(store.recentDecisions(d, 1).map(x => x.action), ['new']); } finally { d.close(); }
+      noHerdrMutation(t, since);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('when resolution wins during tab creation, the new pane is not recorded, started, or closed', async () => {
+  for (const verb of ['resume', 'relaunch']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+      const original = t.row(1);
+      t.patchHerdr(s => { delete s.panes[original.pane_id]; s.holdTabCreate = true; });
+      const since = t.trace().length;
+      let resolved;
+      const result = await duringHerdrCall(t, [verb, 'S1', '--reason', 'r', '--request', 'more'], () => {
+        ok(t.run(['resolve', 'S1']));
+        resolved = t.row(1);
+      });
+      assert.strictEqual(result.status, 1);
+      assert.strictEqual(result.stdout, '');
+      assert.match(result.stderr, /changed while checking[\s\S]*close only that pane manually/);
+      assert.deepStrictEqual(t.row(1), resolved);
+      assert.ok(!t.events(1).includes('relaunch-staged'));
+      assert.strictEqual(t.events(1).filter(k => k === 'tab-created').length, 1);
+      assert.deepStrictEqual(t.trace().slice(since).map(x => x.slice(0, 2)), [['pane', 'get'], ['agent', 'list'], ['tab', 'create']]);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('a failed relaunch cannot roll back a staged placement that resolved during the missing-pane check', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+    const original = t.row(1);
+    t.patchHerdr(s => {
+      delete s.panes[original.pane_id];
+      s.failStart = 'failed';
+      s.holdPaneGet = 'w1:p2'; // Probe after the attempted agent start, not the first lookup.
+    });
+    let resolved;
+    const result = await duringHerdrCall(t, ['relaunch', 'S1', '--reason', 'r', '--request', 'more'], () => {
+      const staged = t.row(1);
+      assert.notStrictEqual(staged.launch_token, original.launch_token);
+      assert.strictEqual(staged.launch_pane_id, 'w1:p2');
+      ok(t.run(['report', '--resolved', '--summary', 'Finished at startup'], t.worker(1)));
+      resolved = t.row(1);
+    });
+    assert.strictEqual(result.status, 1);
+    assert.strictEqual(result.stdout, '');
+    assert.match(result.stderr, /changed while checking/);
+    assert.deepStrictEqual(t.row(1), resolved);
+    assert.ok(t.events(1).includes('relaunch-staged'));
+    assert.ok(!t.events(1).some(kind => ['relaunched', 'relaunch-failed', 'start-failed'].includes(kind)));
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+  } finally { t.cleanup(); }
+});
+
+test('reconcile does not detach or adopt if completion wins during the mismatched pane lookup', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+    const worker = t.worker(1);
+    const { pane_id: pane, tab_id: tab } = t.row(1);
+    t.patchHerdr(s => {
+      s.holdPaneGet = pane;
+      s.panes.other = { ...s.panes[pane], pane_id: 'other', tab_id: 'other-tab' };
+      s.panes[pane].agent_session = { kind: 'id', value: 'different-conversation' };
+    });
+    const since = t.trace().length;
+    const result = JSON.parse(ok(await duringHerdrCall(t, ['reconcile'], () =>
+      ok(t.run(['report', '--resolved', '--summary', 'Done while reconciling'], worker)))).stdout);
+    assert.deepStrictEqual(result.closed, []);
+    assert.deepStrictEqual(result.adopted, []);
+    assert.match(result.unchecked[0], /changed while checking/);
+    assert.strictEqual(t.row(1).pane_id, pane);
+    assert.strictEqual(t.row(1).tab_id, tab);
+    assert.strictEqual(t.row(1).status, 'resolved');
+    assert.ok(!t.events(1).some(k => k === 'tab-detached' || k === 'tab-adopted'));
+    noHerdrMutation(t, since);
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: [] });
+    assert.strictEqual(t.row(1).pane_id, pane, 'a live, mismatched resolved pane stays recorded on later passes');
+  } finally { t.cleanup(); }
+});
+
+test('reconcile does not adopt an old conversation after the recorded identity changes', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+    const { pane_id: pane } = t.row(1);
+    t.patchRow(1, { pane_id: null, tab_id: null, agent_name: null });
+    t.patchHerdr(s => { s.holdAgentList = true; });
+    let newer;
+    const result = JSON.parse(ok(await duringHerdrCall(t, ['reconcile'], () => {
+      t.patchRow(1, { native_session_id: 'replacement-conversation' });
+      newer = t.row(1);
+    })).stdout);
+    assert.deepStrictEqual(result.closed, []);
+    assert.deepStrictEqual(result.adopted, []);
+    assert.match(result.unchecked[0], /changed while checking/);
+    assert.deepStrictEqual(t.row(1), newer);
+    assert.ok(!t.events(1).includes('tab-adopted'));
+    assert.ok(t.herdrState().panes[pane]);
+  } finally { t.cleanup(); }
+});
+
+test('same-launch re-adoption restores status reporting, unlike a merely adopted conversation', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r']));
+    const worker = t.worker(1);
+    const pane = worker.HERDR_PANE_ID;
+    // /clear changed the native conversation; its SessionStart hook is late.
+    t.patchHerdr(s => { s.panes[pane].agent_session.value = 'changed-by-clear'; });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: [] });
+    assert.strictEqual(t.row(1).pane_id, null);
+    assert.strictEqual(t.row(1).launch_pane_id, pane);
+    ok(t.run(['hook', 'claude'], worker, JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'changed-by-clear' })));
+    t.patchHerdr(s => {
+      s.panes.other = { ...s.panes[pane], pane_id: 'other', tab_id: 'other-tab' };
+      s.hideAgentFromList = pane;
+    });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: ['S1'] });
+    assert.strictEqual(t.row(1).pane_id, 'other');
+    for (const env of [worker, { ...worker, HERDR_PANE_ID: 'other' }]) {
+      assert.strictEqual(t.run(['report', '--resolved', '--summary', 'must not land'], env).status, 3);
+    }
+    assert.strictEqual(t.row(1).summary, null);
+    t.patchHerdr(s => { delete s.panes.other; s.hideAgentFromList = null; });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: ['S1'] });
+    assert.strictEqual(t.row(1).pane_id, pane);
+    assert.strictEqual(t.row(1).agent_name, null, 'reporting is not based on an adopted agent name');
+    assert.strictEqual(t.run(['report', '--resolved', '--summary', 'stale'], { ...worker, ORCHESTRATOR_LAUNCH: 'older-launch' }).status, 3);
+    const result = json(t.run(['report', '--resolved', '--summary', 'The answer survived re-adoption', '--json'], worker));
+    assert.strictEqual(result.cleanup, 'deferred');
+    assert.strictEqual(t.row(1).summary, 'The answer survived re-adoption');
+    assert.strictEqual(t.row(1).status, 'resolved');
+  } finally { t.cleanup(); }
+});
+
 test('ticketless completion preserves the answer, later turns, and sibling panes without any cleanup RPC', () => {
   const t = setup();
   try {
@@ -1314,7 +1543,8 @@ test('ticketless completion preserves the answer, later turns, and sibling panes
     ok(t.run(['new', '--title', 'Compatibility', '--request', 'investigate', '--reason', 'r']));
     const r = t.row(1);
     const { pane_id: pane, tab_id: tab, launch_token: launch } = r;
-    assert.ok(t.events(1).includes('owned-placement'));
+    assert.strictEqual(r.launch_pane_id, pane);
+    assert.ok(!t.events(1).includes('owned-placement'));
     assert.match(t.herdrState().prompts.at(-1).text, /ticketless assignment is fully answered/);
     t.patchHerdr(s => { s.panes.sibling = { pane_id: 'sibling', tab_id: tab }; });
     const stop = () => ok(t.run(['hook', 'claude'], t.worker(1), JSON.stringify({ hook_event_name: 'Stop' })));
@@ -1345,6 +1575,10 @@ test('ticketless completion preserves the answer, later turns, and sibling panes
     assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: [] });
     assert.ok(t.herdrState().panes[pane]);
     t.patchHerdr(s => { delete s.panes[pane]; }); // the user closes just the worker pane
+    const gone = json(t.run(['status', 'S1', '--json']));
+    assert.strictEqual(gone.cleanup, 'deferred');
+    assert.strictEqual(gone.live, 'closed');
+    assert.match(gone.note, /is gone; run reconcile/);
     assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: [] });
     assert.strictEqual(t.row(1).status, 'resolved');
     assert.strictEqual(t.row(1).pane_id, null);
@@ -1360,8 +1594,7 @@ test('resolution leaves adopted, legacy and reused placements alone, even across
     ok(t.run(['start']));
     for (const title of ['Legacy', 'Adopted', 'Reused']) ok(t.run(['new', '--title', title, '--request', 'inspect', '--reason', 'r']));
     const [legacy, original, reused] = [1, 2, 3].map(t.row);
-    const db = t.open();
-    try { db.exec("DELETE FROM events WHERE session_id = 1 AND kind = 'owned-placement'"); } finally { db.close(); }
+    t.patchRow(1, { launch_pane_id: null }); // A legacy row without proof of the original binding.
     t.patchHerdr(s => {
       const old = s.panes[original.pane_id];
       delete s.panes[original.pane_id];
@@ -1643,7 +1876,7 @@ test('an uncertain relaunch keeps its new conversation and records the previous 
     const first = json(t.run(['new', '--json', '--title', 'Fix login', '--request', 'fix', '--reason', 'r']));
     const a = t.row(1).native_session_id;
     t.patchRow(1, { transcript_path: '/s/A.jsonl' });
-    t.patchHerdr(s => { delete s.panes[first.pane_id]; s.failStart = 'failed'; s.failClose = true; });
+    t.patchHerdr(s => { delete s.panes[first.pane_id]; s.failStart = 'failed'; s.keepFailedPane = true; });
     const r = t.run(['relaunch', 'S1', '--request', 'again', '--reason', 'stale context']);
     assert.match(r.stderr, /may have started[\s\S]*previous conversation is in its events/);
     const row = t.row(1);
@@ -1849,6 +2082,41 @@ test('reconcile cannot clear a placement changed since the missing-pane observat
     assert.strictEqual(t.row(1).pane_id, 'w1:replacement');
     assert.strictEqual(t.row(1).status, 'resolved');
     assert.ok(!t.events(1).includes('pane-gone'));
+  } finally { t.cleanup(); }
+});
+
+test('stop does not clear a replacement placement committed just before its write lock', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Old placement', '--request', 'inspect', '--reason', 'r']));
+    t.patchHerdr(s => { delete s.panes[t.row(1).pane_id]; });
+    const status = await inCliEnv(t.env, () => raced(t,
+      "UPDATE sessions SET pane_id = 'w1:replacement' WHERE id = 1", 'stop-placement',
+      () => main(['stop', 'S1', '--force', '--json'])));
+    assert.strictEqual(status, 1);
+    assert.strictEqual(t.row(1).pane_id, 'w1:replacement');
+    assert.ok(!t.events(1).includes('pane-gone'));
+  } finally { t.cleanup(); }
+});
+
+test('a v3 migration binds only placements that were still owned', () => {
+  const t = setup();
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    fs.mkdirSync(path.dirname(t.db), { recursive: true });
+    const old = new DatabaseSync(t.db);
+    old.exec(store.MIGRATIONS.slice(1, 4).join('\n'));
+    old.exec('PRAGMA user_version = 3');
+    const insert = old.prepare(`INSERT INTO sessions (title, intent, harness, cwd, started_at, last_active_at, pane_id, agent_name, launch_token)
+      VALUES ('t', 'i', 'claude', '/x', 'a', 'a', ?, ?, 'old-launch')`);
+    insert.run('w1:owned', 'orch-s1');
+    insert.run('w1:adopted', null);
+    old.close();
+    assert.strictEqual(t.row(1).launch_pane_id, 'w1:owned');
+    assert.strictEqual(t.row(2).launch_pane_id, null);
+    ok(t.run(['report', '--resolved', '--summary', 'still owned'], t.worker(1)));
+    assert.strictEqual(t.run(['report', '--resolved'], t.worker(2)).status, 3);
   } finally { t.cleanup(); }
 });
 
@@ -2199,7 +2467,7 @@ test('a fresh start of a session that never had a worker states its worktree', (
   } finally { t.cleanup(); }
 });
 
-test('stop closes a settled worker, refuses a mid-turn or permission-blocked one, and keeps the record', () => {
+test('stop never closes a worker pane, even with --force; it can record manual closure', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
@@ -2208,32 +2476,26 @@ test('stop closes a settled worker, refuses a mid-turn or permission-blocked one
     assert.deepStrictEqual(t.herdrState().renames.at(-1), [first.tab_id, 'FAC-40 S1 fix-login (web-engineer)']);
     assert.strictEqual(t.run(['report'], { ORCHESTRATOR_SESSION: '1' }).status, 2);
 
-    for (const status of ['working', 'blocked']) {
-      t.patchHerdr(s => { s.panes[first.pane_id].agent_status = status; });
-      assert.match(t.run(['stop', 'S1']).stderr, new RegExp(`is ${status}; wait for it to settle`));
+    const before = t.row(1);
+    for (const status of ['idle', 'working', 'blocked', 'agentless']) {
+      t.patchHerdr(s => {
+        const pane = s.panes[first.pane_id];
+        pane.agent_status = status;
+        if (status === 'agentless') pane.agent = null;
+      });
+      for (const flags of [[], ['--force']]) {
+        const refused = t.run(['stop', 'S1', '--json', ...flags]);
+        assert.strictEqual(refused.status, 1);
+        assert.strictEqual(refused.stdout, '');
+        assert.match(refused.stderr, /verify the conversation.*close only its pane manually/);
+        assert.deepStrictEqual(t.row(1), before);
+      }
     }
-    t.patchHerdr(s => { s.panes[first.pane_id].agent_status = 'idle'; });
-    assert.strictEqual(json(t.run(['stop', 'S1', '--json'])).action, 'closed');
-    assert.strictEqual(t.herdrState().panes[first.pane_id], undefined);
-    assert.strictEqual(t.row(1).status, 'open', 'closing a tab does not resolve the work');
-    assert.match(ok(t.run(['status', 'S1'])).stdout, /tab closed[\s\S]*events: .*stopped/);
-
-    // Blocked mid-turn on a permission prompt: a refused send leaves its request held, and stop still refuses.
-    json(t.run(['resume', 'S1', '--json', '--request', 'continue', '--reason', 'r']));
-    const pane = t.row(1).pane_id;
-    t.patchHerdr(s => { s.panes[pane].agent_status = 'blocked'; s.promptPlan = ['reject']; });
-    assert.match(t.run(['send', 'S1', '--request', 'also tag it', '--reason', 'r']).stderr, /the request is held/);
-    assert.match(t.run(['stop', 'S1']).stderr, /is blocked; wait for it to settle, or pass --force/);
-    assert.ok(t.herdrState().panes[pane], 'the blocked worker keeps running');
-    assert.strictEqual(store.pendingOf(t.row(1)).length, 1, 'and its held request is kept');
-    assert.strictEqual(json(t.run(['stop', 'S1', '--json', '--force'])).action, 'closed');
-
-    // Blocked at startup on a trust prompt: the same rule, the user's call.
-    t.patchHerdr(s => { s.blockStart = true; });
-    const waiting = json(t.run(['resume', 'S1', '--json', '--reason', 'r']));
-    assert.strictEqual(waiting.action, 'waiting');
-    assert.match(t.run(['stop', 'S1']).stderr, /is blocked/);
-    assert.strictEqual(json(t.run(['stop', 'S1', '--json', '--force'])).action, 'closed');
+    t.patchHerdr(s => { delete s.panes[first.pane_id]; }); // manual closure
+    assert.strictEqual(json(t.run(['stop', 'S1', '--json'])).action, 'already closed');
+    assert.strictEqual(t.row(1).status, 'open', 'clearing a gone pane does not resolve the work');
+    assert.match(ok(t.run(['status', 'S1'])).stdout, /tab closed[\s\S]*events: .*pane-gone/);
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
   } finally { t.cleanup(); }
 });
 
