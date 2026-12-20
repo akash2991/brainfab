@@ -667,11 +667,15 @@ function applyTelemetry(plan) {
   return `Factory telemetry: registered for ${plan.map(item => item.harness).join(', ')}${written.length ? `; updated ${written.join(', ')}` : '; already registered'}.`;
 }
 
-// A sample payload in a harness's own spelling, for a probe.
-function samplePayload(entry, native, cwd) {
-  if (entry.format === 'pi-extension') return { event: native, sessionId: 'onboard-probe-0001', cwd,
-    toolName: 'bash', toolCallId: 'probe-1', input: { command: 'npm test' }, isError: false };
-  if (entry.format === 'antigravity-hooks') return { hookEventName: native, conversationId: 'onboard-probe-0001', cwd, toolCall: { id: 'probe-1', name: 'run_command', args: { CommandLine: 'npm test' } }, error: '' };
+// Choose a known native payload before normalization. A registry cannot make a Stop
+// or other lifecycle event carry shell arguments simply by mapping it to `tool`.
+function samplePayload(name, entry, native, cwd) {
+  if (entry.format === 'pi-extension') return native === 'tool_execution_end' ? { event: native, sessionId: 'onboard-probe-0001', cwd,
+    toolName: 'bash', toolCallId: 'probe-1', input: { command: 'npm test' }, isError: false } : null;
+  if (entry.format === 'antigravity-hooks') return native === 'PostToolUse' ? {
+    hookEventName: native, conversationId: 'onboard-probe-0001', cwd, toolCall: { id: 'probe-1', name: 'run_command', args: { CommandLine: 'npm test' } }, error: '',
+  } : null;
+  if (native !== 'PostToolUse' && (usesCodexSchema(name, entry) || native !== 'PostToolUseFailure')) return null;
   return { hook_event_name: native, session_id: 'onboard-probe-0001', cwd, tool_name: 'Bash', tool_use_id: 'probe-1', tool_input: { command: 'npm test' } };
 }
 
@@ -684,8 +688,8 @@ function selectProbeFixture(name, entry, target) {
   for (const kind of ['tool', 'tool.fail']) {
     for (const [native, mapped] of Object.entries(entry.events)) {
       if (mapped !== kind) continue;
-      const payload = samplePayload(entry, native, target);
-      if (isTestToolEvent(normalize(name, payload, entry))) return { native, payload };
+      const payload = samplePayload(name, entry, native, target);
+      if (payload && isTestToolEvent(normalize(name, payload, entry))) return { native, payload };
     }
   }
   return null;

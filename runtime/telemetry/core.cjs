@@ -600,11 +600,12 @@ function verifyDarwinPermissions(scope, uid, paths, fd) {
   return !result.error && result.status === 0 && !result.stderr && result.stdout === 'verified-private\n';
 }
 
-function safeParent(dir, uid, create, verifyACL = true) {
+function safeParent(dir, uid, create, verifyACL = true, allowMissing = false) {
   // Resolve system aliases such as macOS /var, then check the canonical chain top-down. Other users must not be
   // able to swap a component before open; a root/user-owned sticky directory (such as /tmp) protects its children.
   let real;
   try { real = fs.realpathSync(dir); } catch (error) {
+    if (allowMissing && error.code === 'ENOENT') return null;
     if (!create || error.code !== 'ENOENT') throw error;
     real = path.join(safeParent(path.dirname(dir), uid, create).real, path.basename(dir));
     try { fs.mkdirSync(real, { mode: 0o700 }); } catch (err) { if (err.code !== 'EEXIST') throw err; }
@@ -622,23 +623,37 @@ function safeParent(dir, uid, create, verifyACL = true) {
   return { real, dirs };
 }
 
+const ABSENT_SHARD = Symbol('absent telemetry shard');
+
+function readStatIfPresent(file) {
+  try { return fs.lstatSync(file); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
 function withStoreFile(now, env, write, use) {
   const { O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY, O_APPEND, O_CREAT } = fs.constants;
   if (!O_NOFOLLOW || !O_NONBLOCK || !process.geteuid) return null;
   const uid = process.geteuid();
   const file = path.resolve(storeFile(now, env));
   const requestedDir = path.dirname(file);
-  const parent = safeParent(path.dirname(requestedDir), uid, write, false);
+  const parent = safeParent(path.dirname(requestedDir), uid, write, false, !write);
+  if (!parent) return ABSENT_SHARD;
   const dir = path.join(parent.real, path.basename(requestedDir));
   const shard = path.join(dir, path.basename(file));
   if (write && !fs.existsSync(dir)) {
     if (!verifyDarwinPermissions('ancestors', uid, parent.dirs)) return null;
     try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (err) { if (err.code !== 'EEXIST') throw err; }
   }
-  const ds = fs.lstatSync(dir);
+  const ds = write ? fs.lstatSync(dir) : readStatIfPresent(dir);
+  if (!ds) return ABSENT_SHARD;
   if (!ds.isDirectory() || ds.uid !== uid || (ds.mode & 0o7077)) return null;
-  // The reader probes many date shards; an absent or nonregular shard needs no ACL subprocess.
-  if (!write && !fs.lstatSync(shard).isFile()) return null;
+  // Missing shards are normal. Once a shard is observed, even an ENOENT during open
+  // is a failed read, not evidence that there was no history for the day.
+  if (!write) {
+    const observed = readStatIfPresent(shard);
+    if (!observed) return ABSENT_SHARD;
+    if (!observed.isFile()) return null;
+  }
   if (!verifyDarwinPermissions('store', uid, [...parent.dirs, dir])) return null;
   const fd = fs.openSync(shard, O_NOFOLLOW | O_NONBLOCK | (write ? O_WRONLY | O_APPEND | O_CREAT : O_RDONLY), 0o600);
   try {
@@ -659,9 +674,17 @@ function append(event, { env = process.env, now = Date.now() } = {}) {
   } catch { return false; }
 }
 
+function readDayStatus(now, env) {
+  try {
+    const body = withStoreFile(now, env, false, fd => fs.readFileSync(fd, 'utf8'));
+    if (body === ABSENT_SHARD) return { status: 'absent' };
+    if (typeof body === 'string') return { status: 'read', body };
+  } catch { /* Unsafe, changed or otherwise unreadable. */ }
+  return { status: 'unreadable' };
+}
+
 function readDay(now, env) {
-  try { return withStoreFile(now, env, false, fd => fs.readFileSync(fd, 'utf8')); }
-  catch { return null; }
+  return readDayStatus(now, env).body ?? null;
 }
 
 // Minimize metadata before it is persisted or handed off. Never throws into a harness callback.
@@ -686,4 +709,4 @@ function record(harness, payload, options = {}) {
   return event && append(event, options) ? event : null;
 }
 
-module.exports = { SCHEMA, get REGISTRY() { return nativeRegistry(); }, classify, checkout, ticketIn, derive, normalize, storeDir, storeFile, append, readDay, prepareRecord, record, sessionLocation, physicalDirectory, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, usesPinnedLauncher };
+module.exports = { SCHEMA, get REGISTRY() { return nativeRegistry(); }, classify, checkout, ticketIn, derive, normalize, storeDir, storeFile, append, readDay, readDayStatus, prepareRecord, record, sessionLocation, physicalDirectory, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, usesPinnedLauncher };

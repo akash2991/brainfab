@@ -1480,6 +1480,12 @@
           ""
         ],
         [
+          "On an owner process restart, discard open invocation and predecessor attempt evidence without resolving the old invocation or resetting measured activity",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
           "Skip telemetry registration when safe reads or ownership checks are unsupported, while leaving base pull available",
           "det",
           "scripts/agent-brain.js",
@@ -1540,7 +1546,7 @@
           ""
         ],
         [
-          "Select a local fixture that normalizes to a test tool event from a tool or tool-failure mapping; skip incompatible maps without failing registration or claiming delivery",
+          "Use a known adapter/native-event payload before checking whether a tool or tool-failure map normalizes to a test act; skip incompatible maps without claiming delivery",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
@@ -1549,6 +1555,12 @@
           "Bind default probe tools before spawning with a minimal environment",
           "det",
           "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Distinguish absent shards from shards that cannot be safely read; qualify counts and report incomplete historical coverage instead of inferring no delivery",
+          "det",
+          "scripts/agent-brain.js",
           ""
         ],
         [

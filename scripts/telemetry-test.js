@@ -14,7 +14,7 @@ const test = require('node:test');
 
 const ROOT = path.resolve(__dirname, '..');
 const core = require('../runtime/telemetry/core.cjs');
-const { load, summarize } = require('../runtime/telemetry/read.cjs');
+const { load, loadHistory, summarize } = require('../runtime/telemetry/read.cjs');
 const piExtension = require('../runtime/telemetry/pi.cjs');
 const { createPiWriter, piWriterLauncher, writeJob } = require('../runtime/telemetry/pi-writer.cjs');
 const { readSettings, atomicJSON, readProjectedSettings, planSettingsWrite, applySettingsWrite, projectSettingsScope } = require('./lib/native-settings');
@@ -365,6 +365,32 @@ test('Antigravity reconciles continuation stops rather than inventing prompts, t
   for (const key of ['prompts', 'turns', 'promptGapMs']) assert.equal(Object.hasOwn(old, key), false, key);
   assert.deepEqual([old.tools, old.acts.test], [1, 1]);
   assert.ok(install.coverage(harnesses.antigravity).reports.includes('prompt proxy (when turn boundaries are known)'));
+});
+
+test('owner restarts discard pending continuation evidence without turning uncertainty into absence', t => {
+  const entry = { ...harnesses.antigravity, events: { ...harnesses.antigravity.events, SessionStart: 'session.start' },
+    sessionStart: { field: 'source', fresh: ['startup'], reopen: ['resume', 'compact'] } };
+  const direct = { ...entry, events: { ...entry.events, UserPromptSubmit: 'prompt' } };
+  t.mock.getter(core, 'REGISTRY', () => ({ harnesses: { ...harnesses, 'agy-lifecycle': entry, 'agy-direct': direct } }));
+  const select = name => name === 'agy-direct' ? direct : entry;
+  const run = (signals, name = 'agy-lifecycle') => summarize(signals.map(([hookEventName, fields], i) => ({
+    t: new Date(i * 1000).toISOString(), ...core.normalize(name, { hookEventName, conversationId: 'same-id', ...fields }, select(name)),
+  })))[0];
+  const start = source => ['SessionStart', { source }];
+  const stop = executionNum => ['Stop', { executionNum, continuationActive: executionNum > 0, fullyIdle: true }];
+  const invoke = ['PreInvocation'], prompt = ['UserPromptSubmit'];
+  const prior = [start('startup'), invoke, stop(0)];
+  const totals = row => [row.prompts, row.turns, row.promptGapMs];
+  assert.deepEqual(totals(run([...prior, invoke, stop(1)])), [1, 1, 0], 'a same-process continuation is valid');
+  assert.deepEqual(totals(run([...prior, invoke, start('compact'), stop(1)])), [1, 1, 0], 'compaction preserves the same process');
+
+  const unresolved = run([...prior, invoke, start('resume'), stop(0), invoke, stop(0)]);
+  assert.deepEqual(totals(unresolved), [undefined, 3, undefined], 'preserve measured turns, but an unresolved old invocation leaves prompt coverage unknown');
+  assert.deepEqual(totals(run([...prior, start('resume'), invoke, stop(0)])), [2, 2, 0], 'new process measures its own invocation, not the old gap');
+  const borrowedAttempt = run([...prior, start('resume'), invoke, stop(1)]);
+  assert.deepEqual(totals(borrowedAttempt), [undefined, undefined, undefined], 'an attempt in another process is not a predecessor');
+  const directPrompts = run([start('startup'), prompt, invoke, stop(0), start('resume'), prompt, invoke, stop(1)], 'agy-direct');
+  assert.deepEqual(totals(directPrompts), [2, undefined, undefined], 'direct prompts remain counted despite unknown continuation boundaries');
 });
 
 test('continuation prompt proxies require the native Stop mapping; direct prompts stay measurable', t => {
@@ -2155,6 +2181,24 @@ test('load reads the last days in order and skips torn lines', () => {
   assert.deepEqual(load({ env: { AGENT_BRAIN_TELEMETRY_DIR: path.join(store, 'missing') }, now }), []);
 });
 
+test('history distinguishes absent shards from an observed shard that cannot be opened', t => {
+  const store = tmpDir('history-read-status'), env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const now = Date.parse('2026-12-06T10:00:00Z'), file = core.storeFile(now, env);
+  assert.deepEqual(core.readDayStatus(now, env), { status: 'absent' });
+  assert.deepEqual(loadHistory({ env, now }), { events: [], unreadableShards: 0 });
+  assert.equal(core.readDayStatus(now, { AGENT_BRAIN_TELEMETRY_DIR: path.join(store, 'missing/nested') }).status, 'absent');
+  fs.writeFileSync(file, '', { mode: 0o600 });
+  assert.deepEqual(core.readDayStatus(now, env), { status: 'read', body: '' });
+  const open = fs.openSync;
+  t.mock.method(fs, 'openSync', (candidate, ...args) => {
+    if (candidate === file) throw Object.assign(new Error('inert disappearance after stat'), { code: 'ENOENT' });
+    return open(candidate, ...args);
+  });
+  assert.deepEqual(core.readDayStatus(now, env), { status: 'unreadable' });
+  assert.deepEqual(loadHistory({ env, now }), { events: [], unreadableShards: 1 });
+  assert.equal(core.readDay(now, env), null, 'retain the existing content-or-null reader API');
+});
+
 test('mixed history preserves valid rows but never interprets malformed optional act or target lists', () => {
   const store = tmpDir('mixed-history');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
@@ -2619,6 +2663,7 @@ cp.spawnSync = (command, args, options) => {
   });
   for (const [name, entry] of [
     ['claude', { ...original.harnesses.claude, events: { SessionEnd: 'session.end' } }],
+    ['codex', { ...original.harnesses.codex, events: { Stop: 'tool' } }],
     ['pi', { ...original.harnesses.pi, events: { session_shutdown: 'session.end' } }],
     ['claude', { ...original.harnesses.claude, shell: { ...original.harnesses.claude.shell, tools: ['OtherShell'] } }],
   ]) {
@@ -2633,7 +2678,7 @@ cp.spawnSync = (command, args, options) => {
       { ok: false, noCompatibleFixture: true, reason: 'no compatible probe fixture' });
     const settings = readJson(path.join(target, entry.config));
     if (name === 'pi') assert.ok(settings.extensions.includes('../.agent-brain/telemetry/pi.cjs'));
-    else assert.ok(settings.hooks.SessionEnd.length, 'lifecycle hook remains registered');
+    else assert.ok(settings.hooks[name === 'codex' ? 'Stop' : 'SessionEnd'].length, 'lifecycle hook remains registered');
   }
   writeJson(registryFile, original);
   const failed = onboard('claude');
@@ -4050,6 +4095,37 @@ test('historical onboarding reports unattributed activity but requires an in-sco
   assert.equal(complete.status, 0, complete.stderr);
   assert.match(complete.stdout, /claude: 1 events from 1 sessions.*1 unattributed events/);
   assert.doesNotMatch(complete.stdout, /probe|different-checkout/);
+});
+
+test('onboard --check distinguishes unreadable history from absence and qualifies observed counts', () => {
+  const target = checkoutFixture(), store = tmpDir('partial-history');
+  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const check = () => cli(ROOT, ['onboard', 'pi', '--check', '--target', target], env);
+  const now = Date.now() - 2000, older = now - 86_400_000;
+  const event = { v: 1, event: 'session.start', harness: 'pi', cwd: target, physicalCwd: target, root: target };
+  const before = treeSnapshot(target);
+  const empty = check();
+  assert.equal(empty.status, 1);
+  assert.match(empty.stdout, /no event from a real session in the last 7 days/);
+  assert.doesNotMatch(empty.stderr, /Incomplete telemetry history/);
+
+  const withheld = path.join(tmpDir('unreadable-history-referent'), 'inert.jsonl');
+  fs.writeFileSync(withheld, JSON.stringify({ ...event, t: new Date(older).toISOString(), session: 'must-not-read' }) + '\n', { mode: 0o600 });
+  const unsafe = core.storeFile(older, env);
+  fs.symlinkSync(withheld, unsafe);
+  const partial = check();
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /Incomplete telemetry history: 1 day shard/);
+  assert.match(partial.stdout, /delivery unverified; no identified event in readable history/);
+  assert.doesNotMatch(partial.stdout, /no event from a real session|must-not-read/);
+
+  fs.writeFileSync(core.storeFile(now, env), JSON.stringify({ ...event, t: new Date(now).toISOString(), session: 'observed' }) + '\n', { mode: 0o600 });
+  const observed = check();
+  assert.equal(observed.status, 0, 'an in-scope event is still positive evidence');
+  assert.match(observed.stderr, /Incomplete telemetry history: 1 day shard/);
+  assert.match(observed.stdout, /^pi: 1 events from 1 sessions in readable history from the last 7 days/);
+  assert.equal(fs.readlinkSync(unsafe), withheld);
+  assert.deepEqual(treeSnapshot(target), before);
 });
 
 test('onboard --check rejects a stale event even in the oldest selected day shard', () => {

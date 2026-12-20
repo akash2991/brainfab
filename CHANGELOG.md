@@ -22,6 +22,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Preflight refuses differently cased spellings of a shared settings parent before a partial pull. Onboarding skips adapters without a compatible local probe fixture, leaves delivery unverified, and still fails when a supported probe is broken.
 - FAC-57 — Pull refuses a staged telemetry registry or pinned runtime that disagrees with its registration plan. Onboarding probes compatible tool-failure mappings without changing target-code consent or its independent release-pin check.
 - FAC-57 — Pi failed or aborted compaction clears the pending idle gap without counting a completion or recording compaction content. Pull and onboarding reject incomplete `sessionStart` contracts. Continuation-based prompt summaries and coverage require a usable native `Stop` for invocation-derived prompts and keep direct input signals.
+- FAC-57 — Onboarding probes only known native tool payloads, and `onboard --check` distinguishes absent history from unreadable shards and qualifies partial counts. Continuation summaries discard pending invocation and attempt evidence on an owner restart while preserving uncertainty and measured activity.
 
 ## 2.1.1 - 2026-12-21
 

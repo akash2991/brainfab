@@ -4,7 +4,7 @@
 // the lines core.cjs wrote; anything a harness cannot report stays absent instead of becoming a zero.
 
 const core = require('./core.cjs');
-const { readDay, sessionLocation, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, ticketIn } = core;
+const { readDayStatus, sessionLocation, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, ticketIn } = core;
 
 const DAY = 24 * 3600 * 1000;
 const SPAWN_LEAD_MS = 10 * 60 * 1000;
@@ -23,13 +23,15 @@ function historyList(value, accepts) {
   return entries;
 }
 
-function load({ days = 7, env = process.env, now = Date.now() } = {}) {
+function loadHistory({ days = 7, env = process.env, now = Date.now() } = {}) {
   const events = [];
+  let unreadableShards = 0;
   const cutoff = now - days * DAY;
-  if (!Number.isFinite(cutoff) || !Number.isFinite(+now) || cutoff > now) return events;
+  if (!Number.isFinite(cutoff) || !Number.isFinite(+now) || cutoff > now) return { events, unreadableShards };
   for (let shard = Math.floor(cutoff / DAY) * DAY; shard <= now; shard += DAY) {
-    const body = readDay(shard, env);
-    if (!body) continue;
+    const { status, body } = readDayStatus(shard, env);
+    if (status === 'unreadable') unreadableShards++;
+    if (status !== 'read') continue;
     for (const line of body.split('\n')) {
       if (!line) continue;
       try {
@@ -39,8 +41,11 @@ function load({ days = 7, env = process.env, now = Date.now() } = {}) {
       } catch { /* a torn or foreign line is skipped */ }
     }
   }
-  return events.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  events.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  return { events, unreadableShards };
 }
+
+function load(options) { return loadHistory(options).events; }
 
 // Which event kinds a harness reports, so a reader can tell "none happened" from "cannot be seen".
 function reports(harness) {
@@ -301,8 +306,18 @@ function summarize(events) {
     }
     // A resume can arrive without its predecessor's shutdown; don't measure across processes.
     const processStart = startsProcess && !sharedChild;
-    if (processStart) { s.idleSince = null; s.blockedSince = null; }
-    else if (s.blockedSince !== null && event.event !== 'permission' && event.event !== 'notify') {
+    if (processStart) {
+      s.idleSince = null;
+      s.blockedSince = null;
+      if (s.continuations) {
+        const state = s.continuations;
+        // Neither an invocation nor a predecessor attempt can belong to the new process.
+        // Remember uncertainty about an unresolved invocation without borrowing it at the next Stop.
+        if (state.firstInvocation !== null) state.unresolvedInvocation = true;
+        state.firstInvocation = null;
+        state.attempt = null;
+      }
+    } else if (s.blockedSince !== null && event.event !== 'permission' && event.event !== 'notify') {
       s.blockedMs += at - s.blockedSince;
       s.blockedSince = null;
     }
@@ -367,10 +382,10 @@ function summarize(events) {
       s.unconfirmedSpawnFromHarness = candidate.harness;
     }
     if (s.continuations) {
-      const { unknown, firstInvocation } = s.continuations;
+      const { unknown, firstInvocation, unresolvedInvocation } = s.continuations;
       if (unknown) delete s.turns;
-      // Do not guess that an invocation still awaiting its Stop is a new prompt.
-      if (unknown || firstInvocation !== null) {
+      // Do not guess whether an invocation without its own Stop was a new prompt.
+      if (unknown || firstInvocation !== null || unresolvedInvocation) {
         if (s.promptSignal === 'invoke') delete s.prompts;
         delete s.promptGapMs;
       }
@@ -383,4 +398,4 @@ function summarize(events) {
   return list.sort((a, b) => b.end - a.end);
 }
 
-module.exports = { load, summarize, reports, hasContinuationStop, promptSignal };
+module.exports = { load, loadHistory, summarize, reports, hasContinuationStop, promptSignal };

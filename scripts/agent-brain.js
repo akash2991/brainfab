@@ -99,12 +99,15 @@ function onboard(opts) {
   const { registry } = definition || installed || (dir ? telemetry.readRegistry(target, dir) : telemetry.readRegistry(sourceRoot));
   const names = opts.harness ? [opts.harness] : Object.keys(registry.harnesses);
   if (opts.check) {
-    const { load } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
+    const { loadHistory } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
     const { checkout, sessionLocation, physicalDirectory, hasSessionId } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'core.cjs'));
     const { root, gitState } = checkout(target);
     const outsideCheckout = gitState === 'outside-checkout';
     if (!root && !outsideCheckout) console.warn('Checkout inspection was inconclusive; delivery cannot be verified for this target.');
-    const events = (root || outsideCheckout ? load({ days: 7 }) : []).filter(event => {
+    const history = root || outsideCheckout ? loadHistory({ days: 7 }) : { events: [], unreadableShards: 0 };
+    const incomplete = history.unreadableShards > 0;
+    if (incomplete) console.warn(`Incomplete telemetry history: ${history.unreadableShards} day shard(s) could not be safely read. Counts cover readable history only.`);
+    const events = history.events.filter(event => {
       if (!Object.hasOwn(registry.harnesses, event.harness)) return false;
       const location = sessionLocation(event, registry.harnesses[event.harness]);
       if (!location) return false;
@@ -131,8 +134,10 @@ function onboard(opts) {
       const kinds = new Map();
       for (const event of identified) kinds.set(event.event, (kinds.get(event.event) ?? 0) + 1);
       if (!identified.length) silent += 1;
+      const period = incomplete ? 'in readable history from the last 7 days' : 'in the last 7 days';
       const summary = identified.length
-        ? `${name}: ${identified.length} events from ${new Set(identified.map(event => event.session)).size} sessions in the last 7 days (${[...kinds].map(([kind, count]) => `${kind} ${count}`).join(', ')}); last at ${identified.at(-1).t}`
+        ? `${name}: ${identified.length} events from ${new Set(identified.map(event => event.session)).size} sessions ${period} (${[...kinds].map(([kind, count]) => `${kind} ${count}`).join(', ')}); last at ${identified.at(-1).t}`
+        : incomplete ? `${name}: delivery unverified; no identified event in readable history`
         : `${name}: no event from a real session in the last 7 days`;
       console.log(summary + (unassigned ? `; ${unassigned} unattributed events without a valid session ID` : ''));
     }
