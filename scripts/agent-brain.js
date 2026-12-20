@@ -99,8 +99,9 @@ function onboard(opts) {
   const { registry } = definition || installed || (dir ? telemetry.readRegistry(target, dir) : telemetry.readRegistry(sourceRoot));
   const names = opts.harness ? [opts.harness] : Object.keys(registry.harnesses);
   if (opts.check) {
-    const { scanHistory, isRecognizedHistoryRecord } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
-    const { checkout, sessionLocation, physicalDirectory, hasSessionId } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'core.cjs'));
+    const { scanHistory } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
+    const { storeDir, checkout, sessionLocation, physicalDirectory, hasSessionId } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'core.cjs'));
+    storeDir(); // Give a configuration error instead of interpreting a relative path as silence.
     const selected = new Map();
     for (const name of names) {
       if (!Object.hasOwn(registry.harnesses, name)) throw new Error(`Unknown harness: ${name}. Known: ${Object.keys(registry.harnesses).join(', ')}`);
@@ -127,7 +128,7 @@ function onboard(opts) {
     };
     const unreadableShards = root || outsideCheckout ? scanHistory((event, at) => {
       const stats = selected.get(event.harness);
-      if (!stats || !isRecognizedHistoryRecord(event) || !belongsHere(event)) return;
+      if (!stats || !belongsHere(event)) return;
       if (!hasSessionId(event.session)) { stats.unassigned++; return; }
       stats.identified++;
       stats.sessions.add(event.session);

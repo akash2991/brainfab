@@ -249,21 +249,55 @@ function readGitMetadata(file, observed) {
   return line;
 }
 
+// Only infer SHA-1 for an explicit repository format 0 in the common config. Accept a
+// simple, single-line subset of Git config; don't follow includes or guess at extensions,
+// continuations, repeated versions, or an unreadable/unsupported repository format.
+function hasSha1IndexLayout(common) {
+  const bytes = readGitBytes(path.join(common, 'config'));
+  if (!bytes) return false;
+  const config = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (/[\\\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(config)) return false;
+  let section, version;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.replace(/^[ \t]+|[ \t]+$/g, '');
+    if (!line || /^[#;]/.test(line)) continue;
+    const header = /^\[([a-z][a-z0-9-]*)(?:[ \t]+("[^"\r]*"))?\](?:[ \t]*[#;][^\r]*)?$/i.exec(line);
+    if (header) {
+      const name = header[1].toLowerCase();
+      if (['extensions', 'include', 'includeif'].includes(name)) return false;
+      section = header[2] ? '' : name;
+      continue;
+    }
+    const item = /^([a-z][a-z0-9-]*)(?:[ \t]*=[ \t]*("[^"\r]*"|[^"\r#;]*?))?(?:[ \t]*[#;][^\r]*)?$/i.exec(line);
+    if (section === undefined || !item) return false;
+    if (section === 'core' && item[1].toLowerCase() === 'repositoryformatversion') {
+      if (version !== undefined || item[2]?.replace(/[ \t]+$/, '') !== '0') return false;
+      version = 0;
+    }
+  }
+  return version === 0;
+}
+
 // A common storage directory named .git is not enough to identify its parent as a checkout.
 // Look for a tracked regular file whose on-disk identity matches the main Git index's cached
-// stat data. Inspect at most eight entries in the bounded v2/v3 index prefix; read no file contents.
+// stat data. Inspect at most eight entries in the bounded SHA-1 v2/v3 index prefix; read no file contents.
 function linkedProject(common) {
   if (path.basename(common) !== '.git') return undefined;
   const root = path.dirname(common);
   if (root.split(path.sep).some(part => part.toLowerCase() === '.git')) return undefined;
   try {
-    if (physicalDirectory(root) !== root || !fs.lstatSync(common).isDirectory()) return undefined;
+    if (physicalDirectory(root) !== root || !fs.lstatSync(common).isDirectory() || !hasSha1IndexLayout(common)) return undefined;
     const index = readGitBytes(path.join(common, 'index'), undefined, true);
-    if (!index || index.length < 12 || index.toString('ascii', 0, 4) !== 'DIRC' || ![2, 3].includes(index.readUInt32BE(4))) return undefined;
+    if (!index || index.length < 12 || index.toString('ascii', 0, 4) !== 'DIRC') return undefined;
+    const version = index.readUInt32BE(4);
+    if (version !== 2 && version !== 3) return undefined;
     const count = Math.min(index.readUInt32BE(8), 8);
-    for (let i = 0, offset = 12; i < count && offset + 62 < index.length; i += 1) {
-      const flags = index.readUInt16BE(offset + 60);
-      const nameStart = offset + 62 + ((flags & 0x4000) ? 2 : 0);
+    const flagsOffset = 40 + 20; // Stat fields plus the verified SHA-1 object-ID width.
+    for (let i = 0, offset = 12; i < count && offset + flagsOffset + 2 < index.length; i += 1) {
+      const flags = index.readUInt16BE(offset + flagsOffset);
+      const extended = (flags & 0x4000) !== 0;
+      if (extended && version === 2) break;
+      const nameStart = offset + flagsOffset + (extended ? 4 : 2);
       const end = index.indexOf(0, nameStart);
       if (end < 0 || end - nameStart !== (flags & 0xfff)) break;
       const entry = offset;
@@ -515,7 +549,10 @@ function normalize(harness, payload, entry = nativeRegistry().harnesses[harness]
 }
 
 function storeDir(env = process.env) {
-  return env.AGENT_BRAIN_TELEMETRY_DIR || path.join(env.HOME || os.homedir(), '.local', 'state', 'agent-brain', 'telemetry');
+  const override = env.AGENT_BRAIN_TELEMETRY_DIR;
+  if (!override) return path.resolve(env.HOME || os.homedir(), '.local', 'state', 'agent-brain', 'telemetry');
+  if (typeof override !== 'string' || !path.isAbsolute(override)) throw new Error('AGENT_BRAIN_TELEMETRY_DIR must be an absolute path (or unset for the default store)');
+  return path.normalize(override);
 }
 
 function storeFile(now, env = process.env) {
@@ -634,7 +671,7 @@ function withStoreFile(now, env, write, use) {
   const { O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY, O_APPEND, O_CREAT } = fs.constants;
   if (!O_NOFOLLOW || !O_NONBLOCK || !process.geteuid) return null;
   const uid = process.geteuid();
-  const file = path.resolve(storeFile(now, env));
+  const file = storeFile(now, env);
   const requestedDir = path.dirname(file);
   const parent = safeParent(path.dirname(requestedDir), uid, write, false, !write);
   if (!parent) return ABSENT_SHARD;

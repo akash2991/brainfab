@@ -42,7 +42,7 @@ function scanHistory(visit, { days = 7, env = process.env, now = Date.now() } = 
     const status = visitDayLines(shard, env, line => {
       let event;
       try { event = JSON.parse(line); } catch { return; } // A torn or foreign line is skipped.
-      if (typeof event?.event !== 'string' || typeof event.t !== 'string') return;
+      if (!isRecognizedHistoryRecord(event) || typeof event.t !== 'string') return;
       const at = Date.parse(event.t);
       if (at >= cutoff && at <= now) visit(event, at);
     });
@@ -247,12 +247,16 @@ function observeExecution(session, event, at) {
   session.idleSince = event.fullyIdle === true ? at : null;
 }
 
-function summarize(events) {
+// In-memory callers may explicitly supply unversioned v1-shaped events; history readers
+// always check the stored version before returning any event, regardless of this option.
+function summarize(events, { allowUnversioned = false } = {}) {
   const { REGISTRY } = core;
   const sessions = new Map();
   const occupancyByPane = new Map();
   const launchesByPane = new Map();
   for (const event of events) {
+    if (!isRecognizedHistoryRecord(event) && !(allowUnversioned && event && !Object.hasOwn(event, 'v') &&
+        HISTORY_KINDS_BY_VERSION.get(1).has(event.event))) continue;
     if (!hasSessionId(event.session) || typeof event.harness !== 'string' || !event.harness) continue;
     const at = Date.parse(event.t);
     const entry = Object.hasOwn(REGISTRY.harnesses, event.harness) ? REGISTRY.harnesses[event.harness] : undefined;
@@ -411,4 +415,4 @@ function summarize(events) {
   return list.sort((a, b) => b.end - a.end);
 }
 
-module.exports = { load, loadHistory, scanHistory, isRecognizedHistoryRecord, summarize, reports, hasContinuationStop, promptSignal };
+module.exports = { load, loadHistory, scanHistory, summarize, reports, hasContinuationStop, promptSignal };

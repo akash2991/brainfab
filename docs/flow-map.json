@@ -1414,7 +1414,13 @@
           ""
         ],
         [
-          "Derive checkout from session location; require bounded Git index evidence to publish a linked worktree's main checkout, retain the observed root otherwise, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
+          "Derive checkout from session location; establish SHA-1 repository format before reading the bounded Git index for a positive main-checkout witness, retain the observed root otherwise, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Use the home-directory store unless an absolute override is set; native hooks silently skip relative overrides",
           "det",
           "runtime/telemetry/core.cjs",
           ""
@@ -1432,7 +1438,7 @@
           ""
         ],
         [
-          "Preserve validated native Pi session ID spelling and hand off minimized events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
+          "Preserve validated native Pi session ID spelling and hand off the absolute store and minimized events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
           "det",
           "runtime/telemetry/pi-writer.cjs",
           ""
@@ -1441,6 +1447,12 @@
           "Verify ownership, modes and current Darwin ACLs on the directory chain and opened shard; allow verified deny-only ACLs and refuse grants or inconclusive checks",
           "det",
           "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Reject unsupported stored versions and kinds before building summary rows or metrics; supported historical kinds keep their existing semantics",
+          "det",
+          "runtime/telemetry/read.cjs",
           ""
         ],
         [
@@ -1570,7 +1582,13 @@
           ""
         ],
         [
-          "Count only recognized stored versions and kinds, including supported historical kinds absent from today's registry; keep delivery separate from metric semantics",
+          "Diagnose a relative store override instead of reporting no delivery; --target scopes the records, not the store location",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Stream only recognized stored versions and kinds, including supported historical kinds absent from today's registry; keep delivery separate from metric semantics",
           "det",
           "runtime/telemetry/read.cjs",
           ""

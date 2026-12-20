@@ -14,7 +14,8 @@ const test = require('node:test');
 
 const ROOT = path.resolve(__dirname, '..');
 const core = require('../runtime/telemetry/core.cjs');
-const { load, loadHistory, summarize } = require('../runtime/telemetry/read.cjs');
+const { load, loadHistory, summarize: summarizeStored } = require('../runtime/telemetry/read.cjs');
+const summarize = events => summarizeStored(events, { allowUnversioned: true }); // Synthetic in-memory timelines.
 const piExtension = require('../runtime/telemetry/pi.cjs');
 const { createPiWriter, piWriterLauncher, writeJob } = require('../runtime/telemetry/pi-writer.cjs');
 const { readSettings, atomicJSON, readProjectedSettings, planSettingsWrite, applySettingsWrite, projectSettingsScope } = require('./lib/native-settings');
@@ -860,6 +861,74 @@ test('a linked worktree reports its own root and a verified main checkout as its
   assert.deepEqual(core.checkout(tmpDir('bare')), { gitState: 'outside-checkout' });
 });
 
+test('linked attribution checks the common repository format before opening an index', t => {
+  const main = checkoutFixture('fixture-main'), tree = tmpDir('format-linked');
+  const common = path.join(main, '.git'), gitDir = path.join(common, 'worktrees', 'fixture');
+  const config = path.join(common, 'config'), file = path.join(common, 'index');
+  fs.mkdirSync(gitDir, { recursive: true });
+  fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${gitDir}\n`);
+  fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
+  fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/fixture-linked\n');
+  const name = 'tracked.txt', witness = path.join(main, name);
+  fs.writeFileSync(witness, 'Inert file witness\n');
+  const stat = fs.lstatSync(witness, { bigint: true });
+  const legacyConfig = '[CoRe]\r\n\tRepositoryFormatVersion = 0  # ordinary repository\r\n[remote "origin"]\r\n\turl = https://example.invalid/fixture\r\n';
+  const wideConfig = '[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n';
+  const index = (width, version, matches) => {
+    const extended = version === 3;
+    const flagsAt = 12 + 40 + width, nameAt = flagsAt + (extended ? 4 : 2);
+    const bytes = Buffer.alloc(12 + Math.ceil((nameAt + name.length + 1 - 12) / 8) * 8 + width);
+    bytes.write('DIRC');
+    bytes.writeUInt32BE(version, 4);
+    bytes.writeUInt32BE(1, 8);
+    bytes.writeUInt32BE(Number(stat.dev & 0xffffffffn), 12 + 16);
+    bytes.writeUInt32BE(matches ? Number(stat.ino & 0xffffffffn) : 0, 12 + 20);
+    bytes.writeUInt32BE(0o100644, 12 + 24);
+    bytes.fill(0x81, 12 + 40, flagsAt); // Placeholder object ID; Git is not run on this metadata.
+    bytes.writeUInt16BE(name.length | (extended ? 0x4000 : 0), flagsAt);
+    bytes.write(name, nameAt);
+    return bytes;
+  };
+  const open = fs.openSync, seen = [];
+  t.mock.method(fs, 'openSync', (candidate, flags, ...args) => {
+    if (flags !== 'w' && (candidate === file || candidate === config)) {
+      assert.equal(flags, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      seen.push(candidate);
+    }
+    return open(candidate, flags, ...args);
+  });
+  const rootOnly = { root: tree, branch: 'fixture-linked' };
+  for (const version of [2, 3]) {
+    fs.writeFileSync(config, legacyConfig);
+    fs.writeFileSync(file, index(20, version, true));
+    assert.deepEqual(core.checkout(tree), { ...rootOnly, project: main });
+    fs.writeFileSync(file, index(20, version, false));
+    assert.deepEqual(core.checkout(tree), rootOnly, 'a known layout still needs a positive witness');
+    assert.deepEqual(seen.splice(0), [config, file, config, file]);
+    fs.writeFileSync(config, wideConfig);
+    fs.writeFileSync(file, index(32, version, true));
+    assert.deepEqual(core.checkout(tree), rootOnly);
+    assert.deepEqual(seen.splice(0), [config], '32-byte layouts are declined before the index is opened');
+  }
+  const notice = install.codexDeclarationNotice(tree, install.TELEMETRY_PATH, harnesses.codex);
+  assert.equal(notice.warning, true);
+  assert.match(notice.message, /Cannot verify the effective Codex declaration/);
+  seen.length = 0;
+
+  fs.writeFileSync(file, index(20, 2, true));
+  for (const [name, bytes] of [
+    ['missing config', null], ['oversized config', legacyConfig + ' '.repeat(4096)],
+    ['missing format', '[core]\n\tbare = false\n'], ['unknown format', '[core]\n\trepositoryformatversion = 9\n'],
+    ['ambiguous format', legacyConfig + '[core]\n\trepositoryformatversion = 0\n'],
+    ['include', legacyConfig + '[includeIf "gitdir:fixture"]\n\tpath = inert.config\n'],
+    ['unsupported syntax', legacyConfig + 'not a Git config line\n'],
+  ]) {
+    if (bytes === null) fs.unlinkSync(config); else fs.writeFileSync(config, bytes);
+    assert.deepEqual(core.checkout(tree), rootOnly, name);
+    assert.deepEqual(seen.splice(0), bytes === null || bytes.length > 4096 ? [] : [config], name);
+  }
+});
+
 test('external Git metadata without commondir belongs to the checkout, not the metadata directory', () => {
   const outer = checkoutFixture('FAC-1-outer');
   const fixtures = [
@@ -1213,7 +1282,7 @@ test('record and load refuse permissive paths, links, and nonregular day files w
   const store = tmpDir('unsafe-store');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
   const file = core.storeFile(now, env);
-  const existing = '{"t":"2026-12-06T09:00:00Z","event":"notify"}\n';
+  const existing = '{"v":1,"t":"2026-12-06T09:00:00Z","event":"notify"}\n';
   const record = (dir = store) => core.record('claude', { hook_event_name: 'Stop', session_id: 's' }, { env: { AGENT_BRAIN_TELEMETRY_DIR: dir }, now });
   fs.writeFileSync(file, existing, { mode: 0o600 });
   assert.equal(load({ env, now }).length, 1);
@@ -2176,7 +2245,7 @@ test('replaying old foreground dispatch records keeps attempts but never supplie
   const env = { AGENT_BRAIN_TELEMETRY_DIR: tmpDir('dispatch-replay') };
   const now = Date.parse('2026-12-16T10:00:00Z');
   for (const [harness, tool] of [['claude', 'Bash'], ['pi', 'bash']]) {
-    const recipient = { session: `${harness}-recipient`, harness: 'pi', pane: `w1:${harness}` };
+    const recipient = { v: 1, session: `${harness}-recipient`, harness: 'pi', pane: `w1:${harness}` };
     assert.ok(core.append({ ...recipient, event: 'session.start' }, { env, now }));
     assert.ok(core.append({ v: 1, event: 'tool', session: `${harness}-caller`, harness, tool, ok: true,
       acts: ['dispatch'], targets: [recipient.pane], dispatchValidated: true, dispatchForeground: true }, { env, now: now + 1000 }));
@@ -2240,9 +2309,9 @@ test('load reads the last days in order and skips torn lines', () => {
   const store = tmpDir('load');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
-  fs.writeFileSync(path.join(store, 'events-2026-12-05.jsonl'), `${JSON.stringify({ t: '2026-12-05T09:00:00Z', event: 'prompt', session: 'a' })}\n{"t":"2026-12-05T09:0\nnot json\n{"t":"nope","event":"prompt"}\n`, { mode: 0o600 });
-  fs.writeFileSync(path.join(store, 'events-2026-12-06.jsonl'), `${JSON.stringify({ t: '2026-12-06T09:00:00Z', event: 'turn.end', session: 'a' })}\n`, { mode: 0o600 });
-  fs.writeFileSync(path.join(store, 'events-2026-11-01.jsonl'), `${JSON.stringify({ t: '2026-11-01T09:00:00Z', event: 'prompt', session: 'old' })}\n`, { mode: 0o600 });
+  fs.writeFileSync(path.join(store, 'events-2026-12-05.jsonl'), `${JSON.stringify({ v: 1, t: '2026-12-05T09:00:00Z', event: 'prompt', session: 'a' })}\n{"t":"2026-12-05T09:0\nnot json\n{"v":1,"t":"nope","event":"prompt"}\n`, { mode: 0o600 });
+  fs.writeFileSync(path.join(store, 'events-2026-12-06.jsonl'), `${JSON.stringify({ v: 1, t: '2026-12-06T09:00:00Z', event: 'turn.end', session: 'a' })}\n`, { mode: 0o600 });
+  fs.writeFileSync(path.join(store, 'events-2026-11-01.jsonl'), `${JSON.stringify({ v: 1, t: '2026-11-01T09:00:00Z', event: 'prompt', session: 'old' })}\n`, { mode: 0o600 });
   assert.deepEqual(load({ env, now, days: 7 }).map(event => event.event), ['prompt', 'turn.end']);
   assert.deepEqual(load({ env: { AGENT_BRAIN_TELEMETRY_DIR: path.join(store, 'missing') }, now }), []);
 });
@@ -2269,9 +2338,9 @@ test('mixed history preserves valid rows but never interprets malformed optional
   const store = tmpDir('mixed-history');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
-  const caller = { event: 'tool', harness: 'claude', session: 'caller', tool: 'Bash' };
+  const caller = { v: 1, event: 'tool', harness: 'claude', session: 'caller', tool: 'Bash' };
   const spawn = { ...caller, ok: true, acts: ['spawn'], launchHarness: 'pi' };
-  const child = (session, pane) => ({ event: 'session.start', harness: 'pi', session, pane, sessionOrigin: 'fresh' });
+  const child = (session, pane) => ({ v: 1, event: 'session.start', harness: 'pi', session, pane, sessionOrigin: 'fresh' });
   const records = [
     { ...caller, ok: false, acts: ['test'] },
     { ...caller, ok: true }, // Valid older record without either optional field.
@@ -2301,6 +2370,47 @@ test('mixed history preserves valid rows but never interprets malformed optional
   }
 });
 
+test('unsupported persisted records do not create rows, change metrics, or nominate launches', () => {
+  const store = tmpDir('mixed-versions'), env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  const owner = { v: 1, harness: 'claude', session: 'owner' };
+  const child = { v: 1, harness: 'pi', session: 'child', pane: 'w1:p2' };
+  const event = (seconds, anchor, kind, fields = {}) => ({
+    ...anchor, event: kind, t: new Date(now + seconds * 1000).toISOString(), ...fields,
+  });
+  const all = [
+    event(0, owner, 'session.start'),
+    event(1, owner, 'permission'),
+    event(2, owner, '', { session: 'empty-only' }),
+    event(3, owner, 'fixture.unknown', { pane: 'w1:other' }),
+    event(4, owner, 'tool', { v: 2, ok: true, acts: ['spawn'], targets: [child.pane], launchHarness: 'pi' }),
+    event(5, owner, 'compact'), // Historical PreCompact: a boundary, not a completion.
+    event(6, owner, 'tool.fail', { ok: false }), // Only an adapter mapping; stored as tool.
+    event(7, child, 'session.start', { sessionOrigin: 'fresh' }),
+    event(8, child, 'turn.end'), // Legacy Pi attempt end, not a settled turn.
+    event(9, owner, 'tool', { ok: true }),
+    event(10, owner, 'session.end', { v: '1' }),
+    event(11, owner, 'tool', { v: undefined, session: 'unversioned-only' }),
+    event(12, owner, 'session.start', { v: 2, session: 'future-only' }),
+  ];
+  const valid = [0, 1, 5, 7, 8, 9].map(i => all[i]);
+  fs.writeFileSync(core.storeFile(now, env), all.map(row => JSON.stringify(row)).join('\n') + '\n', { mode: 0o600 });
+  const loaded = loadHistory({ env, now: now + 15_000 });
+  assert.deepEqual(loaded, { events: valid, unreadableShards: 0 });
+  assert.equal(JSON.parse(core.readDay(now, env).split('\n')[4]).v, 2, 'raw day reads remain unchanged');
+  const expected = summarizeStored(valid);
+  assert.deepEqual(summarizeStored(loaded.events), expected);
+  assert.deepEqual(summarizeStored(all), expected, 'the summary also validates arrays assembled by callers');
+  const [parent, pi] = ['owner', 'child'].map(id => expected.find(row => row.session === id));
+  assert.deepEqual([parent.compactions, parent.blockedMs, parent.tools, parent.ended], [0, 4000, 1, false]);
+  assert.equal(Object.hasOwn(pi, 'turns'), false);
+  assert.equal(Object.hasOwn(pi, 'unconfirmedSpawnFrom'), false);
+  const { v: _version, ...synthetic } = valid[0];
+  assert.deepEqual(summarizeStored([synthetic]), []);
+  const explicit = [synthetic, ...all.slice(10)];
+  assert.deepEqual(summarize(explicit), summarizeStored([valid[0]]), 'opt-in accepts only absent versions, not explicit unsupported ones');
+});
+
 test('load applies the exact rolling cutoff within the oldest shard and excludes future events', () => {
   const store = tmpDir('load-cutoff');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
@@ -2308,7 +2418,7 @@ test('load applies the exact rolling cutoff within the oldest shard and excludes
   const cutoff = Date.parse('2026-11-29T10:00:00Z');
   assert.equal(core.storeFile(cutoff - 1, env), core.storeFile(cutoff + 1, env));
   for (const [time, session] of [[cutoff + 1, 'inside'], [cutoff - 1, 'old'], [cutoff, 'lower-bound'], [now + 1, 'future'], [now, 'upper-bound']]) {
-    assert.equal(core.append({ event: 'prompt', session }, { env, now: time }), true);
+    assert.equal(core.append({ v: 1, event: 'prompt', session }, { env, now: time }), true);
   }
   assert.deepEqual(load({ env, now }).map(event => event.session), ['lower-bound', 'inside', 'upper-bound']);
   assert.deepEqual(load({ env, now, days: 0 }).map(event => event.session), ['upper-bound']);
@@ -4272,6 +4382,65 @@ test('historical onboarding reports unattributed activity but requires an in-sco
   assert.equal(complete.status, 0, complete.stderr);
   assert.match(complete.stdout, /claude: 1 events from 1 sessions.*1 unattributed events/);
   assert.doesNotMatch(complete.stdout, /probe|different-checkout/);
+});
+
+test('store override is independent of hook and CLI cwd, including Pi writer handoff', () => {
+  const target = checkoutFixture(), cliCwd = tmpDir('store-check-cwd'), writerCwd = tmpDir('store-writer-cwd');
+  const home = tmpDir('store-default-home'), store = tmpDir('store-absolute');
+  const env = { ...process.env, HOME: home, HERDR_ENV: '0', AGENT_BRAIN_TELEMETRY: 'on' };
+  const collector = path.join(ROOT, 'runtime/telemetry/collect.cjs');
+  const cliEntry = path.join(ROOT, 'scripts/agent-brain.js');
+  const pi = path.join(ROOT, 'runtime/telemetry/pi.cjs'), worker = path.join(ROOT, 'runtime/telemetry/pi-writer.cjs');
+  const fixture = `
+    const assert = require('node:assert/strict');
+    const [extension, worker, target, writerCwd, expectedStore] = process.argv.slice(1);
+    const { writeJob } = require(worker);
+    const handlers = {};
+    const jobs = [];
+    let creates = 0;
+    require(extension)({ on: (name, fn) => { handlers[name] = fn; } }, { createWriter: () => {
+      creates++;
+      return { enqueue: job => jobs.push(job) };
+    } });
+    if (!expectedStore) {
+      assert.deepEqual([creates, Object.keys(handlers)], [0, []]);
+      assert.equal(writeJob({store: 'relative-store'}, () => assert.fail('attempted append')), false);
+      assert.equal(writeJob({}, () => assert.fail('attempted default append')), false);
+    } else {
+      handlers.session_start({}, { cwd: target, sessionManager: { getSessionId: () => 'inert-pi' } });
+      assert.deepEqual([creates, jobs.length, jobs[0]?.store], [1, 1, expectedStore]);
+      process.chdir(writerCwd);
+      assert.equal(writeJob(jobs[0]), true);
+    }
+  `;
+  const defaultStore = path.join(home, '.local/state/agent-brain/telemetry');
+  for (const [override, expectedStore] of [['relative-store', ''], [store, store], ['', defaultStore]]) {
+    const runEnv = { ...env, AGENT_BRAIN_TELEMETRY_DIR: override };
+    const hook = spawnSync(process.execPath, [collector, 'claude'], {
+      cwd: target, env: runEnv, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: target, session_id: 'inert-claude' }),
+    });
+    assert.deepEqual([hook.status, hook.stdout, hook.stderr], [0, '', '']);
+    const handoff = spawnSync(process.execPath, ['-e', fixture, pi, worker, target, writerCwd, expectedStore], {
+      cwd: target, env: runEnv, encoding: 'utf8',
+    });
+    assert.deepEqual([handoff.status, handoff.stdout, handoff.stderr], [0, '', '']);
+    for (const harness of ['claude', 'pi']) {
+      const check = spawnSync(process.execPath, [cliEntry, 'onboard', harness, '--check', '--target', target], {
+        cwd: cliCwd, env: runEnv, encoding: 'utf8',
+      });
+      if (expectedStore) {
+        assert.equal(check.status, 0, check.stderr);
+        assert.match(check.stdout, new RegExp(`^${harness}: 1 events from 1 sessions.*session\\.start 1`));
+      } else {
+        assert.equal(check.status, 2);
+        assert.equal(check.stdout, '');
+        assert.match(check.stderr, /AGENT_BRAIN_TELEMETRY_DIR must be an absolute path/);
+      }
+    }
+    if (expectedStore) assert.deepEqual(lines(expectedStore).map(row => row.harness), ['claude', 'pi']);
+    else assert.deepEqual(fs.readdirSync(home), [], 'invalid overrides do not fall back to HOME');
+  }
+  for (const dir of [target, cliCwd, writerCwd]) assert.equal(fs.existsSync(path.join(dir, 'relative-store')), false);
 });
 
 test('onboard --check counts supported stored records, including historical kinds, not arbitrary rows', () => {

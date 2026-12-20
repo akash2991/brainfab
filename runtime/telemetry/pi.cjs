@@ -20,14 +20,15 @@ function validPiEventMap(mapping) {
 }
 
 module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
-  let prepareRecord, storeDir, entry, events, writer;
+  let prepareRecord, store, entry, events, writer;
   try {
     const core = require('./core.cjs');
     entry = ownObject(ownObject(core.REGISTRY, 'harnesses'), 'pi');
     const mapping = ownObject(entry, 'events');
     if (entry?.format !== 'pi-extension' || !validPiEventMap(mapping)) return;
     events = Object.keys(mapping);
-    ({ prepareRecord, storeDir } = core);
+    ({ prepareRecord } = core);
+    store = core.storeDir(); // Validate before attaching handlers or creating the writer.
     writer = (createWriter || require('./pi-writer.cjs').createPiWriter)();
     if (!writer) return; // A standalone or otherwise unsupported host must not launch another Pi.
   } catch { return; }
@@ -67,7 +68,7 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
           reason: event?.reason,
         });
         const metadata = prepareRecord('pi', payload, { entry });
-        if (metadata) writer.enqueue({ event: metadata, now, store: path.resolve(storeDir()) });
+        if (metadata) writer.enqueue({ event: metadata, now, store });
       } catch { /* telemetry never fails a Pi event */ }
       return undefined;
     };
