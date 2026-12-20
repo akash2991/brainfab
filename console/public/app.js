@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['spend', 'Spend'], ['runs', 'Sessions'], ['sources', 'Sources'], ['orchestrator','Orchestrator']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['sources', 'Sources'], ['orchestrator','Orchestrator']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -123,12 +123,13 @@ function breakdown(title, map) {
 }
 
 function spend(fs) {
-  const ok = fs.filter(f => f.spend.ok);
+  const ok = fs.filter(f => f.spend.ok && f.spend.calls > f.spend.unpriced);
+  if (!ok.length) return '<p>No priced Langfuse calls in this scope. Cost is unavailable, not zero.</p>';
   const days = merge(ok, f => f.spend.byDay);
   const span = (ok[0] && ok[0].spend.windowDays) || 14;
   const keys = Array.from({ length: span }, (_, i) => { const d = new Date(Date.now() - (span - 1 - i) * 864e5); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); });
   const max = Math.max(1e-9, ...keys.map(k => (days[k] || {}).cost || 0));
-  const landed = sum(fs, f => f.prs.ok && f.prs.merged7d.length), d7 = sum(ok, f => f.spend.d7);
+  const d7 = sum(ok, f => f.spend.d7);
   const untraced = fs.filter(f => f.spend.ok && !f.spend.calls).map(f => f.name);
   const stale = ok.filter(f => f.spend.calls).map(f => `${f.name} last traced ${ago(f.spend.lastSeen)}`);
   return `
@@ -136,7 +137,7 @@ function spend(fs) {
     <div class="card"><label>Today</label><b>${money(sum(ok, f => f.spend.today))}</b></div>
     <div class="card"><label>Last 7 days</label><b>${money(d7)}</b></div>
     <div class="card"><label>Last ${span} days</label><b>${money(sum(ok, f => f.spend.d14))}</b><span>${sum(ok, f => f.spend.calls)} model calls</span></div>
-    <div class="card"><label>Cost per landed PR</label><b>${landed ? money(d7 / landed) : '–'}</b><span>7 days</span></div>
+
   </div>
   <p class="note">From Langfuse traces, so this is only what was traced. ${untraced.length ? `No traces at all from: ${esc(untraced.join(', '))}. ` : ''}${esc(stale.join(' · '))}${sum(ok, f => f.spend.unpriced) ? ` · ${sum(ok, f => f.spend.unpriced)} calls have no price in Langfuse and count as $0.` : ''}</p>
   <h3>Per day</h3><div class="list"><div class="spark">${keys.map(k => `<i style="height:${((days[k] || {}).cost || 0) / max * 100}%" title="${k}: ${money((days[k] || {}).cost)}"></i>`).join('')}</div><div class="axis"><span>${keys[0]}</span><span>${keys[keys.length - 1]}</span></div></div>
@@ -150,9 +151,9 @@ function runs(fs) {
   if (!have.length) return `<div class="list"><div class="empty">No orchestrator record yet. A factory gets one at <code>.agent-brain/orchestrator.db</code> the first time a session is started with <code>/orchestrator</code>; its sessions and routing decisions then appear here.</div></div>`;
   const activity=s=>Number.isFinite(Date.parse(s.last_active_at))?Date.parse(s.last_active_at):-Infinity;
   const sessions = have.flatMap(f => f.orchestrator.sessions.map(s => ({ ...s, name: f.name, factoryId:f.id }))).sort((a,b)=>activity(b)-activity(a)||a.factoryId.localeCompare(b.factoryId)||a.id-b.id);
-  const filter = location.hash.split('/')[3] || 'all';
+  const filter = location.hash.split('/')[4] || 'all';
   const shown = sessions.filter(s => filter === `S${s.id}` || filter === 'all' || s.tabState === filter || s.status === filter || (filter === 'parked' && s.status === 'open' && s.tabState === 'closed'));
-  return `<h3>Orchestrator-owned sessions</h3><p>This inventory lists worker conversations by latest activity. Work status is recorded by the orchestrator; tab and runtime come from Herdr. Closing a tab does not finish the work.</p><nav aria-label="Filter sessions" class="session-filters">${['all','live','closed','parked','resolved','open'].map(k => `<a href="#/${esc(route().scope)}/runs/${k}" ${filter===k?'aria-current="page"':''}>${k}</a>`).join('')}</nav><p class="note">${shown.length} matching · up to 100 recent records per factory · refreshes every 30 seconds. Parked means open work with a closed tab. <a href="#/${esc(route().scope)}/orchestrator">Browse prompts</a></p><div class="list">${shown.map(s => `<article class="session-entry"><div><small>${esc(s.name)} · S${s.id}</small><strong>${esc(s.title)}</strong>${workerHistory(s)}</div><span>Work: <b>${esc(s.status)}</b></span><span>Tab: <b>${esc(s.tabState || 'unknown')}</b></span><span>Runtime: <b>${esc(s.runtime || 'not observed')}</b></span><small>${esc(s.ticket || '')} · updated ${ago(s.last_active_at)}</small></article>`).join('') || '<div class="empty">No matching sessions.</div>'}</div>`;
+  return `<h3>Orchestrator-owned sessions</h3><p>This inventory lists worker conversations by latest activity. Work status is recorded by the orchestrator; tab and runtime come from Herdr. Closing a tab does not finish the work.</p><nav aria-label="Filter sessions" class="session-filters">${['all','live','closed','parked','resolved','open'].map(k => `<a href="#/${esc(route().scope)}/orchestrator/sessions/${k}" ${filter===k?'aria-current="page"':''}>${k}</a>`).join('')}</nav><p class="note">${shown.length} matching · up to 100 recent records per factory · refreshes every 30 seconds. Parked means open work with a closed tab.</p><div class="list">${shown.map(s => `<article class="session-entry"><div><small>${esc(s.name)} · S${s.id}</small><strong>${esc(s.title)}</strong>${workerHistory(s)}</div><span>Work: <b>${esc(s.status)}</b></span><span>Tab: <b>${esc(s.tabState || 'unknown')}</b></span><span>Runtime: <b>${esc(s.runtime || 'not observed')}</b></span><small>${esc(s.ticket || '')} · updated ${ago(s.last_active_at)}</small></article>`).join('') || '<div class="empty">No matching sessions.</div>'}</div>`;
 }
 
 function work(fs) {
@@ -165,14 +166,16 @@ function work(fs) {
   for (const f of ok) for (const [h, v] of Object.entries(f.work.byHarness)) { const e = harness[h] || (harness[h] = { sessions: 0, prompts: 0, last: 0 }); e.sessions += v.sessions; e.prompts += v.prompts; e.last = Math.max(e.last, v.last); }
   const without = fs.filter(f => f.work.ok && !f.work.installed).map(f => f.name);
   const opt = (k, n) => can(k) ? n : '–';
+  const priced = fs.filter(f => f.spend.ok && f.spend.calls > f.spend.unpriced);
   return `
   <div class="cards">
+    <div class="card"><label>Recorded cost · 14 days</label><b>${priced.length ? money(sum(priced,f=>f.spend.d14)) : '–'}</b><span>Langfuse · ${priced.length}/${fs.length} factories with priced calls</span></div>
     <div class="card"><label>Agents waited on a person</label><b>${dur(t('waitMs'))}</b><span>between a turn ending and the next prompt · ${dur(t('blockedMs'))} at permission prompts</span></div>
     <div class="card"><label>Times a person stepped in</label><b>${t('prompts')}</b><span>prompts across ${t('sessions')} sessions</span></div>
     <div class="card"><label>Shipped</label><b>${t('commits')}</b><span>commits · ${t('pushes')} pushes · ${t('prsOpened')} PRs opened · ${t('prsMerged')} merged</span></div>
     <div class="card"><label>Test runs</label><b>${t('tests')}</b><span>${t('testFails')} failed · ${t('toolFails')} of ${t('tools')} tool calls failed</span></div>
   </div>
-  <p class="note">Recorded by each agent's own hooks, last ${(ok[0] && ok[0].work.windowDays) || 7} days. Nothing here is reported by an agent.${without.length ? ` The hooks are not in the main checkout of ${esc(without.join(', '))} yet, so only sessions in a worktree that carries them report from there.` : ''}${t('sessions') ? '' : ' No session has reported yet.'}</p>
+  <p class="note">Work comes from local hooks over ${(ok[0] && ok[0].work.windowDays) || 7} days. Costs are priced Langfuse observations over 14 days; a dash means no matched price.${without.length ? ` The hooks are not in the main checkout of ${esc(without.join(', '))} yet, so only sessions in a worktree that carries them report from there.` : ''}${t('sessions') ? '' : ' No session has reported yet.'}</p>
   <div class="grid2"><div><h3>Trouble</h3><div class="list"><table>
     <tr><td>Permission prompts</td><td class="r">${opt('permissions', t('permissions'))}</td></tr>
     <tr><td>Context compactions</td><td class="r">${opt('compactions', t('compactions'))}</td></tr>
@@ -181,17 +184,34 @@ function work(fs) {
     <p class="note">A dash means no session in view ran on a harness that can report it.</p></div>
   <div><h3>By harness</h3><div class="list"><table><tr><th></th><th class="r">Sessions</th><th class="r">Prompts</th><th class="r">Last event</th></tr>
     ${Object.entries(harness).sort((a, b) => b[1].sessions - a[1].sessions).map(([h, v]) => `<tr><td>${esc(h)}</td><td class="r">${v.sessions}</td><td class="r">${v.prompts}</td><td class="r">${ago(new Date(v.last).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No harness has reported.</td></tr>'}</table></div></div></div>
-  <h3>Sessions <small>${sessions.length}</small></h3>
-  <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Prompts</th><th class="r">Waited</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
-  ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td>
+  <h3>Work by session <small>${sessions.length}</small></h3>
+  <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Cost · 14d</th><th class="r">Prompts</th><th class="r">Waited</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
+  ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td><td class="r">${n.priced == null ? '–' : money(n.priced)}</td>
     <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
 }
 
-const VIEWS = { home, flow, employees, skills, work, spend, runs, sources };
+const VIEWS = { home, flow, employees, skills, work, sources };
+let savedLedger;
+function subnav(scope, page, secondary) {
+  const base = `#/${encodeURIComponent(scope)}/${page}`;
+  const intent = secondary ? esc(savedLedger?.dataset.returnIntent || '') : '';
+  const items = page === 'orchestrator' ? [[intent,'Prompts'],['/sessions','Worker sessions']] : [['','Activity'],['/costs','Cost breakdown']];
+  return `<nav class="session-filters" aria-label="${page} views">${items.map(([suffix,label],i)=>`<a href="${base}${suffix}" ${Boolean(i)===secondary?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
+}
 
 function render() {
   const { scope, page } = route();
-  if (!snap && (page!=='orchestrator' || scope!=='all')) { document.getElementById('view').textContent='Resolving factory scope…'; return; }
+  const [, , , section, filter] = location.hash.split('/');
+  if (page==='runs' || page==='spend') {
+    const dest = page==='runs' ? 'orchestrator/sessions'+(section?'/'+section:'') : 'work/costs';
+    history.replaceState(null,'',`#/${scope}/${dest}`);
+    return render();
+  }
+  const inventory = page==='orchestrator' && section==='sessions';
+  const costs = page==='work' && section==='costs';
+  const prompts = page==='orchestrator' && !inventory;
+  const scopedPath = inventory ? `orchestrator/sessions${filter && !/^S\d+$/.test(filter)?'/'+esc(filter):''}` : costs ? 'work/costs' : page;
+  if (!snap && (!prompts || scope!=='all')) { document.getElementById('view').textContent='Resolving factory scope…'; return; }
   if (snap && scope!=='all' && !snap.factories.some(f=>f.id===scope)) {
     const brain = snap.factories.find(f=>f.brain && f.id==='agent-skills');
     if (brain && /^brainfab$/i.test(scope)) {
@@ -206,8 +226,8 @@ function render() {
   }
   const frame=snap||{totals:{},factories:[]};
   document.getElementById('side').innerHTML = `<h1><a class="brand" href="#/all/home" aria-label="brainfab home"><i aria-hidden="true"></i>brainfab</a></h1>
-    <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${frame.totals.needsYou ? `<span class="badge">${frame.totals.needsYou}</span>` : ''}</a>
-    <h2>Factories</h2>${frame.factories.map(f => `<a href="#/${f.id}/${page}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
+    <a href="#/all/${scopedPath}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${frame.totals.needsYou ? `<span class="badge">${frame.totals.needsYou}</span>` : ''}</a>
+    <h2>Factories</h2>${frame.factories.map(f => `<a href="#/${f.id}/${scopedPath}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
   document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
   const tabs = document.getElementById('tabs');
   const selected = frame.factories.find(f => f.id === scope);
@@ -217,9 +237,25 @@ function render() {
   const title = page === 'home' ? 'Operations overview' : PAGES.find(([id]) => id === page)?.[1] || 'Overview';
   document.title = `${title} · brainfab`;
   const host=document.getElementById('view');
-  if (page==='orchestrator' && host.querySelector('#prompt-stream')?.dataset.scope===scope) { brainfabTimeline(host.lastElementChild,scope); return; }
-  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(selected.name)}</div><h2>${esc(title)}</h2></div>` + (page==='orchestrator' ? '<section id="prompt-stream" aria-label="Private prompt timeline"></section>' : (VIEWS[page] || home)(fs) + sourceNotes(fs));
-  if (page==='orchestrator') brainfabTimeline(host.lastElementChild,scope);
+  const current = host.querySelector('#prompt-stream');
+  const intent = section?.startsWith('ask-') ? '/'+section : '';
+  if (prompts && current?.dataset.scope===scope) {
+    current.dataset.returnIntent = intent;
+    brainfabTimeline(current,scope);
+    return;
+  }
+  // Retain the ledger's in-memory query and filters only within this factory.
+  if (inventory && current?.dataset.scope===scope) savedLedger = current;
+  if (page!=='orchestrator' || savedLedger?.dataset.scope!==scope) savedLedger = null;
+  const nav = page==='orchestrator' || page==='work' ? subnav(scope,page,inventory || costs) : '';
+  const view = inventory ? runs : costs ? spend : VIEWS[page] || home;
+  host.innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(selected.name)}</div><h2>${esc(title)}</h2></div>` + nav + (prompts ? '<section id="prompt-stream" aria-label="Private prompt timeline"></section>' : view(fs) + sourceNotes(fs));
+  if (prompts) {
+    if (savedLedger) host.lastElementChild.replaceWith(savedLedger);
+    savedLedger = null;
+    host.lastElementChild.dataset.returnIntent = intent;
+    brainfabTimeline(host.lastElementChild,scope);
+  }
   if (page==='employees') fs.forEach(refreshReports);
 }
 
