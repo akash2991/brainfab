@@ -200,11 +200,12 @@ function requireHerdr() {
 function paneInfo(paneId) {
   if (!paneId) return null;
   try {
-    const pane = herdr(['pane', 'get', paneId])?.pane;
-    if (pane?.pane_id !== paneId) throw new CliError(`herdr did not verify pane ${paneId}`);
-    return pane;
+    const reply = herdr(['pane', 'get', paneId], { replyId: 'cli:pane:get' });
+    if (reply?.type !== 'pane_info' || reply.pane?.pane_id !== paneId) throw new CliError(`herdr did not verify pane ${paneId}`);
+    return reply.pane;
   } catch (err) {
-    if (err.herdrCode === 'pane_not_found') return null;
+    // Herdr v0.9.5 identifies the missing target in the matched error message.
+    if (err.herdrCode === 'pane_not_found' && err.herdrMessage === `pane ${paneId} not found`) return null;
     throw err;
   }
 }
@@ -732,7 +733,7 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
       return { ...placed, waiting: 'user' };
     }
     let gone = false;
-    try { gone = !paneInfo(pane); } catch { /* not proof that the pane is gone */ }
+    try { gone = paneInfo(pane) === null; } catch { /* not proof that the pane is gone */ }
     let restored = null;
     let reopened = false;
     if (gone) {
@@ -915,16 +916,10 @@ function logEvent(db, id, kind, detail) {
 
 // ─── Reconcile ────────────────────────────────────────────────────────────────
 
-// Forget a resolved placement only on a definitive pane_not_found, not an
-// empty list, a lookup failure, or a different conversation in the same pane.
-// The observation is outside the write lock; don't apply it to a changed row.
+// Forget a resolved placement only when pane get confirms that exact pane
+// is gone. The observation is outside the lock; don't apply it to a changed row.
 function reconcileResolved(db, row, owner) {
-  try {
-    herdr(['pane', 'get', row.pane_id]);
-    return false;
-  } catch (err) {
-    if (err.herdrCode !== 'pane_not_found') throw err;
-  }
+  if (paneInfo(row.pane_id)) return false;
   return applyPlacement(db, row, NO_PLACEMENT, [['pane-gone', row.pane_id]], 'reconcile-resolved', { owner });
 }
 
@@ -1362,11 +1357,11 @@ const commands = {
         try { pane = paneInfo(row.pane_id); gone = !pane; } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
       }
       const live = opts.ask ? !!pane?.agent && matchesProbeConversation(row, pane.agent_session) : isLive(row, pane);
+      let liveState = live ? (pane.agent_status || 'live')
+        : tabOnly(row) || (cleanupDeferred(row) && !gone) ? 'unknown' : 'closed';
       // --ask is a best-effort request: the summary below is whatever the record
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
-      let observed;
-      let routeChanged = false;
       if (opts.ask) {
         if (!live) throw new CliError(`S${id} has no live worker; read status without --ask or check whether it can be resumed`);
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
@@ -1382,7 +1377,9 @@ const commands = {
             if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
             else {
               const sent = submitClaim(db, claim, { wait, statusProbe: true });
-              if (sent.settled) observed = sent.observed;
+              const observed = sent.settled ? sent.observed : undefined;
+              // Once the probe was submitted, preflight isn't a wait observation.
+              liveState = observed ?? 'unknown';
               asked = !sent.settled ? 'check the record: the status probe claim changed'
                 : sent.state === 'pending' ? `no: ${sent.error}`
                   : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
@@ -1401,8 +1398,8 @@ const commands = {
         const current = getRow(db, id);
         // The result may settle its own claim across a route change, but
         // neither the wait nor preflight describes the newly recorded worker.
-        routeChanged = !store.routingMatches(current, row);
-        if (routeChanged) {
+        if (!store.routingMatches(current, row)) {
+          liveState = 'unknown';
           asked = `the recorded route changed while checking the worker; read status S${id} without --ask`;
           gone = false;
         }
@@ -1411,8 +1408,6 @@ const commands = {
       const prompts = store.recentPrompts(db, id, 5);
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
-      const liveState = routeChanged ? 'unknown' : live ? (observed || pane.agent_status || 'live')
-        : tabOnly(row) || (cleanupDeferred(row) && !gone) ? 'unknown' : 'closed';
       const probe = store.probeOf(row);
       const note = tabOnly(row) ? tabOnlyNote(row) : cleanupDeferred(row) && gone ? cleanupNote(row, true) : null;
       if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(note ? { note } : {}),

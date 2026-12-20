@@ -27,6 +27,7 @@ const ok = result => { save(); process.stdout.write(JSON.stringify({ id: 'fake',
 const okRead = result => process.stdout.write(JSON.stringify({ id: 'fake', result }));
 const [group, verb, paneId] = args;
 const promptId = 'cli:agent:prompt';
+const paneGetId = 'cli:pane:get';
 const tabGetId = 'cli:tab:get';
 const fail = (code, message) => {
   save();
@@ -43,8 +44,19 @@ const hold = () => {
 };
 if (group === 'pane' && verb === 'get') {
   if (s.holdPaneGet === paneId) hold();
-  if ((s.failPaneGet && paneId !== 'w1:p0') || s.failPaneGetFor === paneId) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
-  if (s.emptyPaneGetFor === paneId) { okRead({}); return; }
+  if (s.paneGetReply?.target === paneId) {
+    const { status, body } = s.paneGetReply;
+    fs.writeSync(status ? 2 : 1, JSON.stringify(body));
+    process.exit(status);
+  }
+  // Herdr v0.9.5 prints the pane_info result on stdout and errors on stderr.
+  const paneRead = result => process.stdout.write(JSON.stringify({ id: paneGetId, result }));
+  const paneError = (code, message) => {
+    fs.writeSync(2, JSON.stringify({ id: paneGetId, error: { code, message } }));
+    process.exit(1);
+  };
+  if ((s.failPaneGet && paneId !== 'w1:p0') || s.failPaneGetFor === paneId) paneError('failed', 'socket error');
+  if (s.emptyPaneGetFor === paneId) { paneRead({}); return; }
   const pane = s.panes[paneId];
   if (s.switchConversationOnGet === paneId && pane) {
     // Herdr returns the old idle snapshot, but a new conversation is already working.
@@ -52,10 +64,11 @@ if (group === 'pane' && verb === 'get') {
     pane.agent_status = 'working';
     pane.agent_session = { kind: 'id', value: 'new-conversation' };
     save();
-    okRead({ pane: snapshot });
+    paneRead({ type: 'pane_info', pane: snapshot });
     return;
   }
-  pane ? okRead({ pane }) : (process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'pane_not_found', message: 'pane ' + paneId + ' not found' } })), process.exit(1));
+  if (!pane) paneError('pane_not_found', 'pane ' + paneId + ' not found');
+  paneRead({ type: 'pane_info', pane });
 } else if (group === 'agent' && verb === 'list') {
   if (s.holdAgentList) hold();
   if (s.failAgentList) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
@@ -2242,7 +2255,9 @@ test('resolution leaves adopted, legacy and reused placements alone, even across
       s.hideAgentFromList = reused.pane_id;
       s.switchConversationOnGet = reused.pane_id;
     });
-    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: [] });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), {
+      closed: [], adopted: [], unchecked: [`S1: herdr did not verify pane ${legacy.pane_id}`],
+    });
     assert.strictEqual(t.herdrState().panes[reused.pane_id].agent_session.value, 'new-conversation', 'conversation changed after the snapshot');
     t.patchHerdr(s => { Object.assign(s.panes[reused.pane_id], { tab_id: 'different-tab', agent: 'pi' }); });
     ok(t.run(['start']));
@@ -2321,6 +2336,71 @@ test('lookup errors leave resolution durable and reconciliation continues withou
     t.cleanup();
   }
 });
+
+function unverifiedPaneAbsences(target) {
+  const id = 'cli:pane:get';
+  const error = { code: 'pane_not_found', message: `pane ${target} not found` };
+  return [
+    ['wrong reply ID', 1, { id: 'cli:pane:close', error }],
+    ['wrong pane', 1, { id, error: { ...error, message: `pane ${target}9 not found` } }],
+    ['exit zero', 0, { id, error }],
+    ['exit two', 2, { id, error }],
+    ['mixed result and error', 1, { id, result: null, error }],
+    ['wrong code', 1, { id, error: { ...error, code: 'failed' } }],
+  ].map(([name, status, body]) => ({ name, target, status, body }));
+}
+
+test('resolved reconciliation clears placement only for a protocol-matched pane absence', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const { pane_id } = json(t.run(['new', '--title', 'Answer', '--request', 'inspect', '--reason', 'r', '--json']));
+    ok(t.run(['resolve', 'S1']));
+    const before = t.row(1);
+    const since = t.trace().length;
+    t.patchHerdr(s => { delete s.panes[pane_id]; });
+    for (const reply of unverifiedPaneAbsences(pane_id)) {
+      t.patchHerdr(s => { s.paneGetReply = reply; });
+      const out = json(t.run(['reconcile', '--json']));
+      assert.deepStrictEqual(out.closed, [], reply.name);
+      assert.deepStrictEqual(out.adopted, [], reply.name);
+      assert.match(out.unchecked[0], /^S1: herdr/, reply.name);
+      assert.deepStrictEqual(t.row(1), before, reply.name);
+    }
+    assert.ok(!t.events(1).includes('pane-gone'));
+    t.patchHerdr(s => { delete s.paneGetReply; });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: [] });
+    assert.deepStrictEqual({ ...t.row(1) }, {
+      ...before, pane_id: null, tab_id: null, agent_name: null, routing_rev: before.routing_rev + 1,
+    });
+    assert.ok(t.events(1).includes('pane-gone'));
+    noHerdrMutation(t, since);
+  } finally { t.cleanup(); }
+});
+
+for (const reply of unverifiedPaneAbsences('w1:p1')) {
+  test(`failed-start recovery keeps the staged launch on an unverified pane absence (${reply.name})`, () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const request = 'Keep this request';
+      t.patchHerdr(s => { s.failStart = 'failed'; s.paneGetReply = reply; });
+      const result = t.run(['new', '--title', 'Answer', '--request', request, '--reason', 'r']);
+      assert.strictEqual(result.status, 1);
+      assert.match(result.stderr, /whether its agent started is uncertain[\s\S]*not confirmed gone[\s\S]*Its pane stays recorded/);
+      const staged = t.row(1);
+      assert.strictEqual(staged.pane_id, reply.target);
+      assert.strictEqual(staged.launch_pane_id, reply.target);
+      assert.strictEqual(staged.tab_id, 'w1:t1');
+      assert.strictEqual(staged.launches, 1);
+      assert.deepStrictEqual(store.pendingOf(staged).map(p => [p.state, p.request]), [['pending', request]]);
+      assert.match(t.outcome(1), /^uncertain: /);
+      assert.ok(t.events(1).includes('start-uncertain') && !t.events(1).includes('start-failed'));
+      assert.deepStrictEqual(t.trace().at(-1), ['pane', 'get', reply.target]);
+      assert.ok(t.trace().every(([, verb]) => verb !== 'close' && verb !== 'prompt'));
+    } finally { t.cleanup(); }
+  });
+}
 
 test('a resolved session is never resumed; new --from seeds a fresh one from it', () => {
   const t = setup();
@@ -3103,6 +3183,7 @@ test('status --ask is a best-effort request that never claims the summary is fre
 
     const out = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(out, /^asked: yes, Herdr observed the worker idle\nsummary last reported: 3h ago/, 'a turn that did not report leaves the old age');
+    assert.match(out, /tab live \(idle\)/);
     assert.doesNotMatch(out, /refreshed/);
     assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '300000']);
 
@@ -3114,15 +3195,20 @@ test('status --ask is a best-effort request that never claims the summary is fre
     assert.strictEqual(updated.summary, 'footer done');
     assert.notStrictEqual(updated.summary_at, null);
 
-    t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject', 'timeout', 'stall']; });
+    t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject', 'timeout', 'timeout', 'stall']; });
     const refused = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(refused, /^asked: no: .*agent is blocked/);
     assert.strictEqual(t.row(1).pending, null, 'an explicit refusal did not leave a probe');
     const timedOut = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(timedOut, /^asked: Herdr did not confirm a settled worker: .*timed out/);
+    assertUnverifiedLive(timedOut);
+    const timedOutJson = json(t.run(['status', 'S1', '--ask', '--json']));
+    assert.match(timedOutJson.asked, /^Herdr did not confirm a settled worker: .*timed out/);
+    assert.strictEqual(timedOutJson.live, 'unknown');
+    assert.strictEqual(timedOutJson.status_probe, undefined);
     const stalled = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(stalled, /^asked: Herdr did not confirm a settled worker: .*no working state observed/);
-    assert.strictEqual(t.row(1).pending, null, 'Herdr ended both RPCs with a known wait failure');
+    assert.strictEqual(t.row(1).pending, null, 'known wait failures do not leave a probe');
 
     t.patchHerdr(s => { s.promptPlan = ['unknown']; });
     const unclear = json(t.run(['status', 'S1', '--ask', '--json']));
@@ -3137,6 +3223,11 @@ test('status --ask is a best-effort request that never claims the summary is fre
     assert.strictEqual(t.herdrState().prompts.length, prompts);
   } finally { t.cleanup(); }
 });
+
+function assertUnverifiedLive(text) {
+  assert.match(text, /S1 · open · live state unverified/);
+  assert.doesNotMatch(text, /tab live \(/);
+}
 
 // Model work appearing behind the probe while its RPC is outstanding. Compare
 // the raw queue to prove that success or owner recovery touches only that claim.
@@ -3182,7 +3273,7 @@ for (const [name, value] of wrongPiPaths) {
     } finally { t.cleanup(); }
   });
 }
-for (const [name, reply, harness = 'claude'] of [
+for (const [name, reply, harness = 'claude', text = false] of [
   ...wrongPiPaths.map(([name, value]) => [name, (pane_id, _s, row) =>
     doneReply(pane_id, { kind: 'path', value: value(row.native_session_id) }), 'pi']),
   ['empty stdout', () => ''],
@@ -3195,11 +3286,11 @@ for (const [name, reply, harness = 'claude'] of [
   ['a different pane', () => promptReply({ type: 'agent_prompted', agent: { pane_id: 'w1:p0', agent_status: 'idle' } })],
   ['a different ID containing the expected ID', (pane_id, s) => promptReply({ type: 'agent_prompted',
     agent: { pane_id, agent_status: 'done', agent_session: { kind: 'id', value: s.panes[pane_id].agent_session.value + '-other' } } })],
-  ['a replacement conversation in the same pane', (pane_id, s) => {
+  ...[false, true].map(text => [`a replacement conversation in the same pane (${text ? 'text' : 'JSON'})`, (pane_id, s) => {
     s.switchConversationOnGet = pane_id;
     s.waitStatus = 'done';
     // Use the fake's normal reply, which now names the replacement.
-  }],
+  }, 'claude', text]),
   ['no observed status', pane_id => promptReply({ type: 'agent_prompted', agent: { pane_id } })],
   ['an unsettled status', pane_id => promptReply({ type: 'agent_prompted', agent: { pane_id, agent_status: 'working' } })],
   ['the right result without an envelope', pane_id => JSON.stringify({ type: 'agent_prompted', agent: { pane_id, agent_status: 'idle' } })],
@@ -3213,10 +3304,16 @@ for (const [name, reply, harness = 'claude'] of [
       const { pane_id } = json(t.run(['new', '--json', '--harness', harness, '--title', 'Site', '--request', 'initial', '--reason', 'r']));
       const row = t.row(1);
       t.patchHerdr(s => { s.holdPromptWait = true; s.waitReply = reply(pane_id, s, row); });
-      const { probe, work, status } = await askWithHeldWork(t);
-      assert.match(status.asked, /^unconfirmed: no valid Herdr wait reply/);
-      assert.strictEqual(status.live, 'idle', 'report only the preflight state, not the unconfirmed wait state');
-      assert.match(status.status_probe, /settle S1 --drop-probe/);
+      const { probe, work, status } = await askWithHeldWork(t, { text });
+      if (text) {
+        assert.match(status, /^asked: unconfirmed: no valid Herdr wait reply/);
+        assertUnverifiedLive(status);
+        assert.match(status, /settle S1 --drop-probe/);
+      } else {
+        assert.match(status.asked, /^unconfirmed: no valid Herdr wait reply/);
+        assert.strictEqual(status.live, 'unknown', 'preflight is not the result of the wait');
+        assert.match(status.status_probe, /settle S1 --drop-probe/);
+      }
       const pending = t.row(1).pending;
       assert.deepStrictEqual(JSON.parse(pending), [{ ...probe, state: 'unknown' }, work]);
       const trace = t.trace();
@@ -3302,8 +3399,8 @@ for (const change of ['reconciled pane', 'new conversation in the same pane']) {
         } });
         if (text) {
           assert.match(status, /^asked: .*recorded route changed.*status S1 without --ask/m);
-          assert.match(status, /S1 · open · live state unverified/);
-          assert.doesNotMatch(status, /observed the worker done|tab live \(done\)/);
+          assertUnverifiedLive(status);
+          assert.doesNotMatch(status, /observed the worker done/);
         } else {
           assert.strictEqual(status.pane_id, currentPane);
           assert.strictEqual(status.native_session_id, currentId);
@@ -3383,30 +3480,42 @@ test('status --ask reserves transport time inside the effective local Herdr dead
 
     const result = json(t.run(['status', 'S1', '--ask', '--timeout', '250', '--json'], env));
     assert.strictEqual(result.asked, 'yes, Herdr observed the worker idle');
+    assert.strictEqual(result.live, 'idle');
     assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '250']);
     assert.strictEqual(t.row(1).pending, null);
     assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'completed markers are removed');
   } finally { t.cleanup(); }
 });
 
-test('a genuine local transport timeout leaves a status probe unconfirmed even with Herdr output', () => {
-  const t = setup();
-  try {
-    ok(t.run(['start']));
-    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
-    t.patchHerdr(s => { s.promptPlan = ['timeoutThenHang']; });
-    const unclear = json(t.run(['status', 'S1', '--ask', '--timeout', '250', '--json'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1250' }));
-    assert.match(unclear.asked, /^unconfirmed: .*local Herdr transport deadline expired/);
-    assert.match(unclear.status_probe, /settle S1 --drop-probe/);
-    assert.strictEqual(store.probeOf(t.row(1)).state, 'unknown');
-    assert.strictEqual(t.herdrState().prompts.filter(p => p.text.includes('Status check')).length, 1, 'the fake accepted the probe');
-    const trace = t.trace();
-    assert.match(t.run(['status', 'S1', '--ask']).stderr, /settle S1 --drop-probe/);
-    assert.deepStrictEqual(t.trace(), trace, 'the ambiguous request was not retried');
-    ok(t.run(['settle', 'S1', '--drop-probe']));
-    assert.strictEqual(t.row(1).pending, null);
-  } finally { t.cleanup(); }
-});
+for (const text of [false, true]) {
+  test(`a genuine local transport timeout leaves a status probe unconfirmed even with Herdr output (${text ? 'text' : 'JSON'})`, () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.promptPlan = ['timeoutThenHang']; });
+      const result = t.run(['status', 'S1', '--ask', '--timeout', '250', ...(text ? [] : ['--json'])], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1250' });
+      if (text) {
+        const { stdout } = ok(result);
+        assert.match(stdout, /^asked: unconfirmed: .*local Herdr transport deadline expired/);
+        assertUnverifiedLive(stdout);
+        assert.match(stdout, /settle S1 --drop-probe/);
+      } else {
+        const unclear = json(result);
+        assert.match(unclear.asked, /^unconfirmed: .*local Herdr transport deadline expired/);
+        assert.strictEqual(unclear.live, 'unknown');
+        assert.match(unclear.status_probe, /settle S1 --drop-probe/);
+      }
+      assert.strictEqual(store.probeOf(t.row(1)).state, 'unknown');
+      assert.strictEqual(t.herdrState().prompts.filter(p => p.text.includes('Status check')).length, 1, 'the fake accepted the probe');
+      const trace = t.trace();
+      assert.match(t.run(['status', 'S1', '--ask']).stderr, /settle S1 --drop-probe/);
+      assert.deepStrictEqual(t.trace(), trace, 'the ambiguous request was not retried');
+      ok(t.run(['settle', 'S1', '--drop-probe']));
+      assert.strictEqual(t.row(1).pending, null);
+    } finally { t.cleanup(); }
+  });
+}
 
 test('a live status probe does not block reads or invite settlement, resend, or work loss', async () => {
   const t = setup();

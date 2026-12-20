@@ -932,7 +932,7 @@
           ""
         ],
         [
-          "Name the recorded session and any unstarted pane on pre-start failure. On a tab-create error or incomplete reply, direct the current owner to check status and the worker's conversation before resubmitting. After an attempted start restore only on confirmed absence and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
+          "Name the recorded session and any unstarted pane on pre-start failure. On a tab-create error or incomplete reply, direct the current owner to check status and the worker's conversation before resubmitting. After an attempted start restore only on a matching pane get error naming the exact attempted pane as missing, and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -968,7 +968,7 @@
           ""
         ],
         [
-          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject known identity mismatches in both preflight and the wait reply using the same exact native ID or Pi transcript match. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane; retain unconfirmed probes. If the recorded route changed, report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject known identity mismatches in both preflight and the wait reply using the same exact native ID or Pi transcript match. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane; retain unconfirmed probes. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -1016,7 +1016,7 @@
           ""
         ],
         [
-          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved pane placement only on pane_not_found",
+          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved pane placement only on a matching pane get error naming the exact recorded pane as missing",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
