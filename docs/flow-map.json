@@ -968,13 +968,13 @@
           ""
         ],
         [
-          "Before sending any Pi launch prompt, compare Herdr's observation to the staged harness and current conversation, including an exact hook-recorded path; on a known mismatch keep the placement and exact queue and report the hold without submitting even persona setup",
+          "Before claiming the first Pi launch prompt, require pane get to verify the exact pane and a Pi worker without contradicting the current conversation, including an exact hook-recorded path. A missing native ID alone is compatible. On missing or unverified observations or a mismatch, keep the placement and exact queue and report the hold without submitting even persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. If a successful work wait for that pane reports a different harness or conversation, pause for verification without replaying the submitted entry or claiming the unsent tail",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. If a successful work wait names a different pane, harness, or conversation, pause before claiming the unsent tail. Settle only the submitted entry without replaying it or claiming verified delivery",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

@@ -578,7 +578,9 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
     const reply = herdr(['agent', 'prompt', pane, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])],
       statusProbe ? { replyId: 'cli:agent:prompt' } : undefined);
     if (wait) {
-      const agent = reply?.type === 'agent_prompted' && reply.agent?.pane_id === pane ? reply.agent : null;
+      const reported = reply?.type === 'agent_prompted' ? reply.agent : null;
+      const target = reported?.pane_id;
+      const agent = target === pane ? reported : null;
       const { mismatch } = workerIdentity(claim.queue, agent);
       const contradiction = mismatch ? `reply names a different ${mismatch}` : null;
       if (statusProbe) {
@@ -590,10 +592,14 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
           state = 'unknown';
           error = `no valid Herdr wait reply for pane ${pane}${contradiction ? `: ${contradiction}` : ''}`;
         }
-      } else if (contradiction) {
-        // The successful work submission still settles its own claim. Do not
-        // claim another prompt on the route this observation contradicted.
-        verificationHold = `Herdr wait ${contradiction} in pane ${pane}`;
+      } else {
+        // A successful work submission settles its own claim, but an
+        // explicit contradiction stops the batch before its next claim.
+        if (typeof target === 'string' && target && target !== pane) {
+          verificationHold = `Herdr wait reply names a different pane ${target} (expected ${pane})`;
+        } else if (contradiction) {
+          verificationHold = `Herdr wait ${contradiction} in pane ${pane}`;
+        }
       }
     }
   } catch (err) {
@@ -829,13 +835,19 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
     logEvent(db, row.id, resume ? 'resumed' : 'launched', `${row.harness} pane ${pane}`);
     let seen = staged;
     if (row.harness === 'pi') {
-      let worker = null;
+      const unverified = error => ({ ...placed, waiting: 'worker-unverified', error });
+      let worker;
       try {
         worker = paneInfo(pane);
       } catch (err) {
         logEvent(db, row.id, 'transcript-unknown', err.message);
+        return unverified(err.message);
       }
-      const session = worker?.agent_session;
+      if (!worker) return unverified('Herdr confirms the pane is gone');
+      // An exact pane is not enough: it must report a worker. Its native
+      // identity can be absent as long as no reported identity contradicts it.
+      if (typeof worker.agent !== 'string' || !worker.agent) return unverified('the pane does not report a Pi worker');
+      const session = worker.agent_session;
       if (session?.value) {
         // The hook may already have filled an exact path with a non-ID name.
         // Check against that snapshot and carry it into the prompt claim.
@@ -860,7 +872,7 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
   }
 }
 
-const verificationNote = (id, error) => `delivery stopped for verification (${error}). ` +
+const verificationNote = (id, error) => `delivery stopped for verification (${error}); delivery of the submitted prompt is unverified. ` +
   `Check status S${id} and verify the worker in Herdr before routing again; do not replay the submitted prompt. Remaining prompts stay held`;
 
 function waitingNote(id, launched) {
@@ -869,6 +881,11 @@ function waitingNote(id, launched) {
   }
   if (launched.waiting === 'route-changed') {
     return `prompt routing stopped (${launched.error}). Check status S${id} before routing again; do not replay held prompts`;
+  }
+  if (launched.waiting === 'worker-unverified') {
+    return `Pi startup could not verify the worker in pane ${launched.pane_id} (${launched.error}); no prompts were sent by this launch. ` +
+      `Check status S${id} without --ask and verify the Pi worker in Herdr before running deliver S${id}. ` +
+      'If the pane is gone, run reconcile and check the record before resuming held work';
   }
   if (launched.waiting === 'foreign-conversation' || launched.waiting === 'foreign-harness') {
     const mismatch = launched.waiting === 'foreign-harness' ? 'harness' : 'conversation';
