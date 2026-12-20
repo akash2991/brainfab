@@ -115,17 +115,12 @@ function employees(fs) {
     const jump = a => `<a href="${esc(agentHref(f.id,a))}">${esc(name(a))}</a>`;
     const elapsed = Date.parse(n.end) - Date.parse(n.start);
     const fields = [['Harness',n.harness],['Model',n.model],['Thinking effort',n.effort],['Observed turns',n.turns],['Observed span',Number.isFinite(elapsed) && elapsed >= 0 ? dur(elapsed) : null],['Status',n.status],['Ticket',n.ticket]];
-    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p>${nextStep(f,n)}<div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div><h3>Skills & tools</h3>${usageBreakdown(n)}${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Updates every 30 seconds without closing expanded calls.</p>`;
+    return `${back}<h3>${esc(name(n))} · ${esc(n.status)}</h3><p>${esc(assignment(f,n))}</p>${nextStep(f,n)}${n.title?`<details><summary>Terminal title</summary><p>${esc(n.title)}</p></details>`:''}<div class="cards">${fields.map(([k,v]) => `<div class="card"><label>${k}</label><strong>${esc(v ?? 'Not reported')}</strong></div>`).join('')}</div><h3>Lineage</h3><div class="list"><div class="row">Parent: ${parent ? jump(parent) : 'No parent in snapshot'}</div>${n.children.map(c => `<div class="row">Child: ${jump(c)}</div>`).join('')}</div><h3>Skills & tools</h3>${usageBreakdown(n)}${evidence(n)}<h3>Telemetry</h3><div class="list"><div class="row">${n.work ? workLine(n.work) : 'No hook measurements in this snapshot.'}</div></div><p class="note">Not reported means no matching measurement, not zero. Observed span is the interval between recorded endpoints, not active work time. This view does not read prompt text. Updates every 30 seconds without closing expanded calls.</p>`;
   }
-  const all = fs.flatMap(f => f.agents);
-  const st = all.reduce((m, a) => (m[a.status] = (m[a.status] || 0) + 1, m), {});
-  const count = n => 1 + n.children.reduce((s, c) => s + count(c), 0);
-  const untraced = fs.reduce((k, f) => k + f.tree.filter(n => n.live && !n.traced).length, 0);
-  return `
-  <div class="cards">${['working', 'blocked', 'done', 'idle'].map(s => `<div class="card"><label><span class="dot ${s}"></span> ${s}</label><b>${st[s] || 0}</b></div>`).join('')}</div>
-  ${fs.map(f => `<h3>${esc(f.name)} <small>${f.tree.reduce((s, n) => s + count(n), 0)} agents · ${f.agents.length} live</small></h3>
-    <div class="list tree">${f.tree.map(n => treeNode(n, 0, true, f.id)).join('') || '<div class="empty">No agent is running and none was traced in the last 7 days.</div>'}</div>`).join('')}
-  <p class="note">Live agents come from Herdr. Subagents, turns and cost come from Langfuse, and prompts, waits, commits and test runs from the agents' hooks, all joined by session id, so a session that sends no traces shows as one node marked untraced${untraced ? ` (${untraced} of the live ones now)` : ''}. Ended sessions stay for 7 days. A subagent's parent row shows the cost of its whole subtree.</p>`;
+  return `<p>Herdr snapshot · ${localTime(snap.generatedAt)}. An attached tab can be idle. “Turn finished” does not mean the ticket is complete.</p>
+    ${fs.map(f=>`<section class="delivery"><h3>${esc(f.name)}</h3>${roster(f)}
+      <details><summary>Session history &amp; trace details</summary><p class="note">Live trees and recently ended roots (7 days). These are session records, not unique people. Untraced means no matching trace in this snapshot.</p>
+      <div class="list tree">${f.tree.map(n=>treeNode(n,0,true,f.id)).join('') || '<div class="empty">No matching session history.</div>'}</div></details></section>`).join('')}`;
 }
 
 function breakdown(title, map) {
@@ -219,6 +214,7 @@ function render() {
   if (page==='orchestrator' && host.querySelector('#prompt-stream')?.dataset.scope===scope) { brainfabTimeline(host.lastElementChild,scope); return; }
   document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (page==='orchestrator' ? '<section id="prompt-stream" aria-label="Private prompt timeline"></section>' : (VIEWS[page] || home)(fs) + sourceNotes(fs));
   if (page==='orchestrator') brainfabTimeline(host.lastElementChild,scope);
+  if (page==='employees') fs.forEach(refreshReports);
 }
 
 const uiVersion = document.querySelector('meta[name="ui-version"]')?.content;
