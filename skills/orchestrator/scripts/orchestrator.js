@@ -220,10 +220,6 @@ function liveAgents() {
   }
 }
 
-// Herdr reports Claude's session as its id and Pi's as the session file path,
-// whose name ends with the id; either names the same session.
-const sameId = (reported, id) => !!reported && !!id && String(reported).toLowerCase().includes(String(id).toLowerCase());
-
 function piTranscriptNamesSession(session, id) {
   if (!id || session?.kind !== 'path' || typeof session.value !== 'string') return false;
   const base = path.basename(session.value).toLowerCase();
@@ -231,21 +227,20 @@ function piTranscriptNamesSession(session, id) {
   return base === name || base.endsWith(`_${name}`);
 }
 
-// Probe preflight and wait replies use the same identity rule. A missing
-// identity is not a contradiction, but a directory or partial ID isn't a match.
-function matchesProbeConversation(row, session) {
+// Missing identity need not contradict a recorded pane or its wait reply,
+// but only a positive match can identify the worker elsewhere.
+function workerConversationMatch(row, session) {
   const reported = session?.value;
+  const id = row.native_session_id;
   const piPath = row.harness === 'pi' ? row.transcript_path : null;
-  if (reported == null || (!row.native_session_id && !piPath)) return true;
-  return reported === row.native_session_id || (row.harness === 'pi' &&
-    ((session.kind === 'path' && reported === piPath) || piTranscriptNamesSession(session, row.native_session_id)));
+  if (reported == null || reported === '' || (!id && !piPath)) return 'unavailable';
+  if (reported === id || (row.harness === 'pi' &&
+      ((session.kind === 'path' && reported === piPath) || piTranscriptNamesSession(session, id)))) return 'match';
+  return 'mismatch';
 }
 
-// A worker is live when its pane still runs an agent on this session.
 function isLive(row, pane) {
-  if (!pane || !pane.agent) return false;
-  const native = pane.agent_session && pane.agent_session.value;
-  return !row.native_session_id || !native || sameId(native, row.native_session_id);
+  return !!pane?.agent && workerConversationMatch(row, pane.agent_session) !== 'mismatch';
 }
 
 // ─── Ownership: one orchestrator per project ─────────────────────────────────
@@ -254,7 +249,7 @@ function holderAlive(held) {
   const pane = paneInfo(held.pane_id);
   if (!pane || !pane.agent) return false;
   const native = pane.agent_session && pane.agent_session.value;
-  return !held.agent_session || !native || sameId(native, held.agent_session);
+  return !held.agent_session || !native || String(native).toLowerCase().includes(String(held.agent_session).toLowerCase());
 }
 
 function claimOwnership(db) {
@@ -534,7 +529,7 @@ function priorContext(db, row, heading, { related = false } = {}) {
 const NO_PLACEMENT = { pane_id: null, tab_id: null, agent_name: null };
 const adoptedPlacement = agent => ({ ...NO_PLACEMENT, pane_id: agent.pane_id, tab_id: agent.tab_id || null });
 const matchingAgent = (agents, row, excludedPane) => agents.find(a =>
-  a.pane_id && a.pane_id !== excludedPane && sameId(a.agent_session?.value, row.native_session_id));
+  a.pane_id && a.pane_id !== excludedPane && workerConversationMatch(row, a.agent_session) === 'match');
 
 const placementChanged = row => `S${row.id} changed while checking its worker placement; check status S${row.id} and retry if appropriate`;
 const ownerChanged = 'the orchestrator owner claim changed; only the current owner can route work';
@@ -568,7 +563,7 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
       const status = agent?.agent_status;
       // A pane can switch conversations after preflight. Don't apply a status
       // that Herdr explicitly attributes to another tracked conversation.
-      const mismatch = !matchesProbeConversation(claim.queue, agent?.agent_session);
+      const mismatch = workerConversationMatch(claim.queue, agent?.agent_session) === 'mismatch';
       if (reply?.type === 'agent_prompted' && agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status) && !mismatch) {
         observed = status;
       } else {
@@ -1379,7 +1374,7 @@ const commands = {
           paneState = pane ? 'present' : 'gone';
         } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
       }
-      const live = opts.ask ? !!pane?.agent && matchesProbeConversation(row, pane.agent_session) : isLive(row, pane);
+      const live = isLive(row, pane);
       let liveState = live ? (pane.agent_status || 'live')
         : tabOnly(row) || (paneState && paneState !== 'gone') ? 'unknown' : 'closed';
       // --ask is a best-effort request: the summary below is whatever the record
