@@ -20,17 +20,15 @@ const brainfabTimeline=(()=>{
     const focusedButton=focus?.tagName==='BUTTON'?focus.id:null;
     host.replaceChildren();
     const anchor=(p,title,id)=>{const e=add(p,'a',title);e.href=base+(id?'/'+encodeURIComponent(id):'');return e;};
-    const notes=d.gaps||[],rows=[...(d.turns||[])].sort((a,b)=>(Date.parse(a.at)||Infinity)-(Date.parse(b.at)||Infinity));
-    const users=rows.filter(t=>t.role==='user'),updates=rows.filter(t=>t.role==='assistant');
-    const topics=d.topics||{},routes=d.routes||{},sessions=d.sessions||{};
-    const members=t=>[...new Set(t.topics.flatMap(k=>(topics[k]?.[1]||[]).map(i=>routes[i]?.session)).filter(id=>id!=null))];
+    const notes=d.gaps||[],latest=t=>Number.isFinite(Date.parse(t?.at))?Date.parse(t.at):-Infinity;
+    const users=(d.turns||[]).filter(t=>t.role==='user').sort((a,b)=>latest(b)-latest(a));
+    const topics=d.topics||{},sessions=d.sessions||{};
+    const members=t=>(t.sessions||[]).filter(id=>sessions[id]);
     const notice=brainfabBrief.updateNotice(d);
-    const options=disclosure(host,'View options','timeline-options');
-    const nav=add(options,'nav','','session-filters');nav.setAttribute('aria-label','Timeline views');
+    const nav=add(host,'nav','','session-filters');nav.setAttribute('aria-label','Timeline views');
     const section=mode==='brief'?'brief':mode==='asks'||mode.startsWith('ask-')?'asks':mode==='sessions'||mode.startsWith('session-')?'sessions':'';
-    for(const [id,title] of [['','Timeline'],['asks','By ask'],['sessions','By session'],['brief','Outcome brief']]){const a=anchor(nav,title,id);if(section===id)a.setAttribute('aria-current','page');}
-    if(section)options.open=true;
-    if(notice)anchor(options,notice,'brief');
+    for(const [id,title] of [['','Timeline'],['asks','By intent'],['sessions','By session']]){const a=anchor(nav,title,id);if(section===id)a.setAttribute('aria-current','page');}
+    add(host,'p','Intent groups prompts by goal; session groups them by the worker assignment they were actually sent to, even if its tab later closed or reopened.','note');
     function list(p,items,prefix=''){
       let lastDay='',ul;
       for(const t of items){
@@ -43,28 +41,30 @@ const brainfabTimeline=(()=>{
         const preview=compact.length>180?(compact.slice(0,180).replace(/\s+\S*$/,'')||compact.slice(0,180))+'…':compact;
         const body=add(content,'p',long?preview:full,'prompt-body');body.id=li.id+'-body';
         if(long){const b=add(content,'button','','prompt-expand');b.type='button';b.id=li.id+'-expand';b.setAttribute('aria-controls',body.id);
-          const show=on=>{body.textContent=on?full:preview;b.textContent=on?'Show less':t.role==='user'?'Read full prompt':'Read full update';b.setAttribute('aria-expanded',String(on));};
+          const show=on=>{body.textContent=on?full:preview;b.textContent=on?'Show less':'Read full prompt';b.setAttribute('aria-expanded',String(on));};
           b.onclick=()=>show(b.getAttribute('aria-expanded')!=='true');show(expanded.has(b.id));}
-        if(prefix)anchor(content,'Original prompt','turn-'+t.id);
+
       }
     }
     if(section==='brief'){brainfabBrief.drawBrief(d,{view:host,add,line,disclosure,anchor,age,time,draw:()=>paint(host,scope,d)});}
     else if(section){
       const byAsk=section==='asks',prefix=byAsk?'ask-':'session-',selected=mode.startsWith(prefix)?mode.slice(prefix.length):null;
       const groups=new Map();for(const t of users){const keys=byAsk?t.topics:members(t);for(const k of keys.length?keys:['unassigned']){const key=String(k);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);}}
-      for(const [key,items] of groups){if(selected&&selected!==key)continue;const s=!byAsk&&sessions[key],label=key==='unassigned'?'No verified '+(byAsk?'ask':'session'):byAsk?topics[key]?.[0]||key:'S'+key;
-        const group=disclosure(host,`${label} · ${items.length} prompts`,prefix+key);if(selected)group.open=true;
-        if(s)line(group,'Recorded session',[s.status,s.ticket,...s.prs,s.summary].filter(Boolean).join(' · '));
-        if(byAsk&&topics[key])line(group,'Routing evidence',topics[key][1].map(id=>routes[id]?`D${id} → S${routes[id].session}`:`D${id} unavailable`).join(' · ')||'No route recorded');
+      if(!byAsk){add(host,'p','Newest linked prompt first; ties use session number. Sessions with no linked prompts come last. The Sessions tab shows worker activity and tab status instead.','note');for(const id of Object.keys(sessions))if(!groups.has(id))groups.set(id,[]);}
+      const sorted=[...groups].sort(([a,x],[b,y])=>a==='unassigned'?1:b==='unassigned'?-1:latest(y[0])-latest(x[0])||(byAsk?a.localeCompare(b):Number(a)-Number(b)));
+      for(const [key,items] of sorted){if(selected&&selected!==key)continue;const s=!byAsk&&sessions[key],label=key==='unassigned'?(byAsk?'Intent not categorized':'No verified worker assignment'):byAsk?topics[key]?.[0]||key:`S${key}${s?.name?' · '+s.name:''}`;
+        const group=disclosure(host,`${label} · ${items.length} ${items.length===1?'prompt':'prompts'}`,prefix+key);if(selected)group.open=true;
+        if(s&&!items.length)add(group,'p','No reviewed prompt was linked to this session.','note');
         list(group,items,prefix+key+'-');}
       if(selected&&!groups.has(selected))add(host,'p','No reviewed prompts linked to this group.','note');
     }else{
       list(host,users);if(!users.length)add(host,'p','No authorized prompts available.','empty');
-      const assistant=disclosure(host,`Assistant updates (${updates.length})`,'assistant-updates');assistant.className='parent-updates';list(assistant,updates);
+
     }
-    if(notes.length){const missing=users.filter(t=>t.text==null).length,other=updates.filter(t=>t.text==null).length;
-      const gaps=[!rows.length?'The private conversation is unavailable.':null,missing?`${missing} prompt${missing===1?' is':'s are'} awaiting privacy review.`:null,other?`${other} assistant updates are awaiting review.`:null,notes.some(n=>n.includes('routing decisions'))?'Newer session links have not been verified.':null,notes.some(n=>/missing|incomplete|unavailable/i.test(n))&&rows.length?'Some source records are unavailable.':null];
-      add(host,'p',gaps.filter(Boolean).join(' ')||'Some history is unavailable.','note');}
+    if(section!=='brief')anchor(host,notice?'Progress and delays · changes available':'Progress and delays','brief');
+    if(notes.length){const missing=users.filter(t=>t.text==null).length;
+      const gaps=[!users.length?'The private prompt history is unavailable.':null,missing?`${missing} prompt${missing===1?' is':'s are'} awaiting privacy review.`:null,notes.some(n=>n.includes('routing decisions'))?'Newer session links have not been verified.':null,notes.some(n=>/missing|incomplete|unavailable/i.test(n))&&users.length?'Some source records are unavailable.':null].filter(Boolean);
+      if(gaps.length)add(host,'p',gaps.join(' '),'note');}
     for(const n of host.querySelectorAll('details[id]'))if(open.has(n.id))n.open=open.get(n.id);
     if(focusedButton)document.getElementById(focusedButton)?.focus({preventScroll:true});
     else if(bookmark){const n=[...host.querySelectorAll('a')].find(a=>a.getAttribute('href')===bookmark)||document.getElementById(bookmark)?.querySelector('summary');n?.focus({preventScroll:true});}

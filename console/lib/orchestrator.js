@@ -6,6 +6,15 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
+// A shared intent is not evidence that a prompt was sent to a worker. Bind the
+// reviewed association to the exact request, receiver, operation and delivery result.
+function verifiedDispatches(turn, note, observed) {
+  if (turn.role!=='user'||turn.text==null) return [];
+  return [...new Set(Object.entries(note?.dispatches||{}).flatMap(([id,signature])=>{
+    const d=observed[id];if(!d||!['new','sent','resumed'].includes(d.outcome))return [];
+    return digest(JSON.stringify([d.request,d.session_id,d.action,d.outcome]))===signature?[d.session_id]:[];
+  }))];
+}
 function capture(config, scopedRoot) {
   const st=fs.lstatSync(config);
   if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
@@ -38,19 +47,20 @@ function capture(config, scopedRoot) {
     }
     if (!started) gaps.push('First handoff missing');
     for(const id of Object.keys(c.turns)) if(!seen.has(id)) gaps.push(`${id}: expected public turn missing`);
-    const routes={};
+    const routes={},observed={};
     for(const [id,hash] of Object.entries(c.routes)) {
-      const r=db.prepare('select request,session_id,outcome from decisions where id=?').get(Number(id));
+      const r=db.prepare('select request,session_id,action,outcome from decisions where id=?').get(Number(id));
       if(!r || digest(r.request)!==hash){gaps.push(`D${id}: routing evidence unavailable`);continue;}
       routes[id]={session:r.session_id,outcome:r.outcome};
       const s=db.prepare('select id,ticket,status,summary,summary_at,last_active_at from sessions where id=?').get(r.session_id);
-      if(s) reportDigests[s.id]=digest(s.summary||'');
-      if(s) sessions[s.id]={reportedAt:s.summary_at,status:s.status,ticket:s.ticket,at:s.summary_at||s.last_active_at,prs:[...new Set((s.summary||'').match(/(?:PR\s*#)\d+/gi)||[])],summary:c.summaries?.[digest(s.summary||'')]||null};
+      if(s) {observed[id]=r; reportDigests[s.id]=digest(s.summary||'');}
+      if(s) sessions[s.id]={name:c.workerLabels?.[s.id]||null,reportedAt:s.summary_at,status:s.status,ticket:s.ticket,at:s.summary_at||s.last_active_at,prs:[...new Set((s.summary||'').match(/(?:PR\s*#)\d+/gi)||[])],summary:c.summaries?.[digest(s.summary||'')]||null};
     }
+    for(const t of turns) if(t.role==='user') t.sessions=verifiedDispatches(t,c.turns[t.id],observed);
     const latest=db.prepare('select max(id) as id from decisions').get().id;
     if(latest>Math.max(0,...Object.keys(c.routes).map(Number))) gaps.push('New routing decisions await verified turn attribution');
     const brief=require('./outcome-brief').buildBrief(c,{turns,routes,sessions},reportDigests);
     return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps, brief};
   } finally {db.close();}
 }
-module.exports={capture,digest};
+module.exports={capture,digest,verifiedDispatches};

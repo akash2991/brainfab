@@ -14,7 +14,7 @@ function trackBrief(d){
 function saveBrief(value){if(visitKey&&value)try{localStorage.setItem(visitKey,JSON.stringify(value));}catch{ephemeral=true;}}
 let noticed=[],lastRead=null;
 addEventListener('pagehide',()=>saveBrief(lastRead));
-function updateNotice(d){noticed=trackBrief(d);const msg=noticed.length?`${noticed.length} thread${noticed.length===1?'':'s'} changed · open Brief for details.`:'';return msg;}
+function updateNotice(d){noticed=trackBrief(d);const msg=noticed.length?`${noticed.length} thread${noticed.length===1?'':'s'} changed · see Progress and delays.`:'';return msg;}
 function drawBrief(d,{view,add,line,disclosure,anchor,age,time,draw}){const rows=d.brief||[];if(!document.hidden)lastRead=observed;if(!rows.length){add(view,'p','No verified outcome brief available.');return;}
  const done=rows.filter(r=>r.kind==='done'),unknown=rows.filter(r=>r.kind==='unknown'),waiting=rows.filter(r=>/wait|hold/.test(r.kind));
  const panel=add(view,'section','','panel');add(panel,'h2','Where things stand');add(panel,'p',`${done.length} outcomes confirmed done · ${waiting.length} waiting or held · ${rows.filter(r=>r.kind==='moving').length} in progress · ${rows.filter(r=>r.kind==='execution failure').length} failed · ${unknown.length} without a verified outcome.`);
@@ -36,7 +36,7 @@ function drawBrief(d,{view,add,line,disclosure,anchor,age,time,draw}){const rows
   line(n,'Last verified movement',r.movement?`${r.movement} (${r.source} · ${age(r.at)})`:r.changedSource?'Source changed; earlier assessment withheld pending review.':'No verified movement. Inactivity alone does not establish a delay.');
   if(!r.movement&&r.lastContact)line(n,'Last worker contact',`${age(r.lastContact)}; contact is not evidence of progress or failure.`);
   line(n,'Delay',r.cause||'Unknown; no cause established.');line(n,'Next checkpoint',(r.checkpoint||'Not recorded.')+(r.due?` · ${time(r.due)}${r.stale?' · overdue':''}`:' · no deadline recorded'));
-  line(n,'Human decision',r.human||'No decision request evidenced.');const links=add(n,'div','','links');if(r.original)anchor(links,'Original request','turn-'+r.original);for(const id of r.linked)anchor(links,'S'+id,'session-'+id);
+  line(n,'Human decision',r.human||'No decision request evidenced.');const links=add(n,'div','','links');for(const id of r.linked)anchor(links,'S'+id,'session-'+id);
  }
 }
 return {updateNotice,drawBrief};
