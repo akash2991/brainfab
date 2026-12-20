@@ -1,7 +1,7 @@
 'use strict';
 // The console page. It renders one snapshot from /api/snapshot and keeps no state
 // beyond the current route: #/<factory id or "all">/<page>.
-const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['sources', 'Sources'], ['orchestrator','Orchestrator']];
+const PAGES = [['home', 'Home'], ['flow', 'Flow'], ['employees', 'Agents'], ['skills','Skills & tools'], ['work', 'Work'], ['spend', 'Spend'], ['sources', 'Sources'], ['orchestrator','Orchestrator']];
 const COLORS = ['#4d8dff', '#f5b83d', '#a78bfa', '#2fd08c', '#f2674f', '#5ec7d8', '#d98bd0', '#9aa7ab'];
 let snap = null;
 
@@ -116,6 +116,36 @@ function employees(fs) {
       <div class="list tree">${f.tree.map(n=>treeNode(n,0,true,f.id)).join('') || '<div class="empty">No matching session history.</div>'}</div></details></section>`).join('')}`;
 }
 
+const merge = (fs, pick) => { const out = {}; for (const f of fs) for (const [k, v] of Object.entries(pick(f) || {})) { const e = out[k] || (out[k] = { cost: 0, tokens: 0, calls: 0 }); e.cost += v.cost; e.tokens += v.tokens; e.calls += v.calls; } return out; };
+
+function breakdown(title, map) {
+  const rows = Object.entries(map).sort((a, b) => b[1].cost - a[1].cost).slice(0, 12);
+  return `<div><h3>${title}</h3><div class="list"><table><tr><th></th><th class="r">Cost</th><th class="r">Calls</th><th class="r">Tokens</th></tr>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${money(v.cost)}</td><td class="r">${v.calls}</td><td class="r">${(v.tokens / 1e6).toFixed(1)}M</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No traced calls.</td></tr>'}</table></div></div>`;
+}
+
+function spend(fs) {
+  const ok = fs.filter(f => f.spend.ok);
+  const days = merge(ok, f => f.spend.byDay);
+  const span = (ok[0] && ok[0].spend.windowDays) || 14;
+  const keys = Array.from({ length: span }, (_, i) => { const d = new Date(Date.now() - (span - 1 - i) * 864e5); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); });
+  const max = Math.max(1e-9, ...keys.map(k => (days[k] || {}).cost || 0));
+  const landed = sum(fs, f => f.prs.ok && f.prs.merged7d.length), d7 = sum(ok, f => f.spend.d7);
+  const untraced = fs.filter(f => f.spend.ok && !f.spend.calls).map(f => f.name);
+  const stale = ok.filter(f => f.spend.calls).map(f => `${f.name} last traced ${ago(f.spend.lastSeen)}`);
+  return `
+  <div class="cards">
+    <div class="card"><label>Today</label><b>${money(sum(ok, f => f.spend.today))}</b></div>
+    <div class="card"><label>Last 7 days</label><b>${money(d7)}</b></div>
+    <div class="card"><label>Last ${span} days</label><b>${money(sum(ok, f => f.spend.d14))}</b><span>${sum(ok, f => f.spend.calls)} model calls</span></div>
+    <div class="card"><label>Cost per landed PR</label><b>${landed ? money(d7 / landed) : '–'}</b><span>7 days</span></div>
+  </div>
+  <p class="note">From Langfuse traces, so this is only what was traced. ${untraced.length ? `No traces at all from: ${esc(untraced.join(', '))}. ` : ''}${esc(stale.join(' · '))}${sum(ok, f => f.spend.unpriced) ? ` · ${sum(ok, f => f.spend.unpriced)} calls have no price in Langfuse and count as $0.` : ''}</p>
+  <h3>Per day</h3><div class="list"><div class="spark">${keys.map(k => `<i style="height:${((days[k] || {}).cost || 0) / max * 100}%" title="${k}: ${money((days[k] || {}).cost)}"></i>`).join('')}</div><div class="axis"><span>${keys[0]}</span><span>${keys[keys.length - 1]}</span></div></div>
+  <div class="grid2">${breakdown('By model', merge(ok, f => f.spend.byModel))}${breakdown('By persona', merge(ok, f => f.spend.byPersona))}</div>
+  <div class="grid2">${breakdown('By ticket', merge(ok, f => f.spend.byTicket))}<div><h3>By factory</h3><div class="list"><table><tr><th></th><th class="r">7 days</th><th class="r">${span} days</th></tr>${ok.map(f => `<tr><td>${esc(f.name)}</td><td class="r">${money(f.spend.d7)}</td><td class="r">${money(f.spend.d14)}</td></tr>`).join('')}</table></div>
+  ${snap.langfuseUrl ? `<p class="note">${link(snap.langfuseUrl, 'Open Langfuse')} for traces, skills and per-session detail.</p>` : ''}</div></div>`;
+}
+
 function work(fs) {
   const ok = fs.filter(f => f.work.ok);
   const t = k => sum(ok, f => f.work[k]);
@@ -126,12 +156,6 @@ function work(fs) {
   for (const f of ok) for (const [h, v] of Object.entries(f.work.byHarness)) { const e = harness[h] || (harness[h] = { sessions: 0, prompts: 0, last: 0 }); e.sessions += v.sessions; e.prompts += v.prompts; e.last = Math.max(e.last, v.last); }
   const without = fs.filter(f => f.work.ok && !f.work.installed).map(f => f.name);
   const opt = (k, n) => can(k) ? n : '–';
-  const usage = u => {
-    if (!u) return '';
-    const price = u.cost == null ? 'price unknown' : u.cost > 0 && u.cost < .01 ? '&lt;$0.01' : money(u.cost);
-    const tokens = u.tokens == null ? 'tokens unknown' : `${u.tokens.toLocaleString()} tokens`;
-    return `<div class="note work-usage">Langfuse · ${u.calls} model calls · ${tokens} · ${price}${u.unpriced ? ` (${u.unpriced} unpriced)` : ''}${u.partial || u.missingTokens ? ' · partial' : ''}</div>`;
-  };
   return `
   <div class="cards">
     <div class="card"><label>Agents waited on a person</label><b>${dur(t('waitMs'))}</b><span>between a turn ending and the next prompt · ${dur(t('blockedMs'))} at permission prompts</span></div>
@@ -149,19 +173,18 @@ function work(fs) {
   <div><h3>By harness</h3><div class="list"><table><tr><th></th><th class="r">Sessions</th><th class="r">Prompts</th><th class="r">Last event</th></tr>
     ${Object.entries(harness).sort((a, b) => b[1].sessions - a[1].sessions).map(([h, v]) => `<tr><td>${esc(h)}</td><td class="r">${v.sessions}</td><td class="r">${v.prompts}</td><td class="r">${ago(new Date(v.last).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No harness has reported.</td></tr>'}</table></div></div></div>
   <h3>Sessions <small>${sessions.length}</small></h3>
-  <p class="note work-coverage">${sessions.length > 60 ? 'Latest 60 shown. ' : ''}Langfuse matched ${sessions.filter(n=>n.work.usage).length} of ${sessions.length} by project, harness and session over the same 7 days. Missing cost is unknown, not zero.</p>
   <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Prompts</th><th class="r">Waited</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
-  ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}${usage(n.work.usage)}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td>
+  ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td>
     <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
 }
 
-const VIEWS = { home, flow, employees, skills, work, sources };
+const VIEWS = { home, flow, employees, skills, work, spend, sources };
 
 function render() {
   const { scope, page } = route();
   const section = location.hash.split('/')[3];
-  if (page==='runs' || page==='sessions' || page==='spend' || (page==='work' && section==='costs') || (page==='orchestrator' && (section==='sessions' || section?.startsWith('session-')))) {
-    const dest = page==='spend' || page==='work' ? 'work' : 'orchestrator';
+  if (page==='runs' || page==='sessions' || (page==='work' && section==='costs') || (page==='orchestrator' && (section==='sessions' || section?.startsWith('session-')))) {
+    const dest = page==='work' ? 'spend' : 'orchestrator';
     history.replaceState(null,'',`#/${scope}/${dest}`);
     return render();
   }

@@ -121,7 +121,7 @@ function sessions(agentRows, generationRows, factories, tools = null) {
 
 async function collect(factories, now = Date.now()) {
   const [gen, agents, tools] = await Promise.all([observations('GENERATION', now), observations('AGENT', now), observations('TOOL', now).catch(() => null)]);
-  const {projectMap} = require('../work-usage');
+  const {projectMap} = require('../project-map');
   const rows=[...agents.rows,...gen.rows,...(tools?.rows || [])];
   const aliases=projectMap(factories,new Set(rows.map(o=>o.metadata?.projectName)));
   const projects=new Map(factories.map(f=>[f.id,f.langfuseProject]));
@@ -130,10 +130,9 @@ async function collect(factories, now = Date.now()) {
     if (id) o.metadata={...o.metadata,projectName:projects.get(id)};
   }
   const perFactory=summarize(gen.rows,factories,now);
-  const projectIds=projectMap(factories,new Set(factories.map(f=>f.langfuseProject)));
   return {
     windowDays: WINDOW_DAYS, truncated: gen.truncated || agents.truncated, baseUrl: gen.baseUrl,
-    generations: gen.rows, projectIds, perFactory, sessions: sessions(agents.rows, gen.rows, factories, tools?.rows).map(n => ({...n, partial: Boolean(gen.truncated || agents.truncated || tools?.truncated)})),
+    perFactory, sessions: sessions(agents.rows, gen.rows, factories, tools?.rows).map(n => ({...n, partial: Boolean(gen.truncated || agents.truncated || tools?.truncated)})),
   };
 }
 

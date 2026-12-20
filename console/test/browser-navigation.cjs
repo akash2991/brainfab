@@ -12,23 +12,33 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
       p.on('pageerror',e=>errors.push(e.name));
       for(const scope of ['all','agent-skills','freedo']) {
         const base=`${url}/#/${scope}`;
-        for(const old of ['runs/closed','orchestrator/sessions/S1','spend','work/costs']) {
-          const prompts=old.startsWith('runs')||old.startsWith('orchestrator');
+        for(const old of ['runs/closed','orchestrator/sessions/S1']) {
           await p.goto(`${base}/${old}`);
-          await p.waitForURL(`${base}/${prompts?'orchestrator':'work'}`);
-          await p.locator(prompts?'#prompt-stream':'.work-coverage').waitFor();
-          assert.equal(await p.locator('.session-entry,.session-filters,.work-views,.spark').count(),0);
-          assert.equal(await p.locator('a').filter({hasText:/^(Sessions|Worker sessions|Spend|Cost breakdown)$/i}).count(),0);
-          if(!prompts) {
-            assert.equal(await p.locator('#view .card').count(),4);
-            assert.deepEqual(await p.locator('#view h3').evaluateAll(nodes=>nodes.map(n=>n.firstChild.textContent.trim())),['Trouble','By harness','Sessions']);
-            assert.equal(await p.locator('.work-ledger,.work-row').count(),0);
-          }
-          assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+          await p.waitForURL(`${base}/orchestrator`);
+          await p.locator('#prompt-stream').waitFor();
+          assert.equal(await p.locator('.session-entry,.session-filters').count(),0);
         }
+        await p.goto(`${base}/work`);
+        await p.locator('#view .cards').waitFor();
+        assert.equal(p.url(),`${base}/work`);
+        assert.equal(await p.locator('#view .card').count(),4);
+        assert.deepEqual(await p.locator('#view h3').evaluateAll(nodes=>nodes.map(n=>n.firstChild.textContent.trim())),['Trouble','By harness','Sessions']);
+        assert.equal(await p.locator('.work-ledger,.work-usage,.work-coverage,.work-views,.spark').count(),0);
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+        await p.locator('#tabs').getByRole('link',{name:'Spend',exact:true}).click();
+        await p.locator('.spark').waitFor();
+        assert.equal(p.url(),`${base}/spend`);
+        await p.reload();
+        await p.locator('.spark').waitFor();
+        assert.equal(p.url(),`${base}/spend`);
+        assert.deepEqual(await p.locator('#view h3').allTextContents(),['Per day','By model','By persona','By ticket','By factory']);
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+        await p.locator('#tabs').getByRole('link',{name:'Work',exact:true}).click();
+        await p.locator('#view .grid2').first().waitFor();
+        assert.equal(p.url(),`${base}/work`);
       }
       assert.deepEqual(errors,[]);
-      console.log(`${width}px: legacy redirects, single ledger, project-scoped Work layout and responsive layout passed`);
+      console.log(`${width}px: separate original Work and Spend, scope, reload, and prompt-only legacy routes passed`);
       await p.close();
     }
   } finally { await b.close(); }
