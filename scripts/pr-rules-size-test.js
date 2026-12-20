@@ -131,12 +131,14 @@ test('consumer pr-rules: distinct raw Git paths cannot pair after lossy UTF-8 de
   const pr = consumerPr(t);
   pr.base();
   pr.write('docs/CHANGELOG.md', 'update designs\n');
+  // Incorrectly pairing the two paths would pass the default ten-logical-file cap.
+  for (let i = 0; i < 8; i++) pr.write(`src/file-${i}.js`, 'new\n');
   const result = pr.check('', [
     [Buffer.from('service\xff/docs/HLD.md', 'latin1'), 'design'],
     [Buffer.from('service\xfe/docs/HLD.html', 'latin1'), 'rendering'],
   ]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /3 changed lines, 3 physical files, 3 logical files/);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /11 changed lines, 11 physical files, 11 logical files.*\(P11\)/);
 });
 
 test('consumer pr-rules: when both HLD drawing spellings exist, only the same stem pairs', t => {
