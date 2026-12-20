@@ -215,7 +215,7 @@ try {
   const telemetry = require('./lib/telemetry-install');
   const tracingOptions = { worktreeBootstrap: parsed.worktreeBootstrap, captureMode: parsed.captureMode };
   const telemetryUnsupported = telemetry.unsupportedReason();
-  const registry = telemetryUnsupported ? null : telemetry.readRegistry(SOURCE_ROOT).registry;
+  const registryRead = telemetryUnsupported ? null : telemetry.readRegistry(SOURCE_ROOT);
   const result = pullInstall({
     target: parsed.target, dryRun: parsed.dryRun,
     checkSettings: (target, scope) => checkGuardSettings(target, null, scope),
@@ -223,7 +223,7 @@ try {
       const projected = new Map(artifacts.map(write => [write.file, write]));
       const guard = planGuardSettings(target, projected, scope);
       for (const write of guard) projected.set(write.file, write);
-      const telemetryPlan = registry ? telemetry.planTelemetry(target, { registry, projected, scope }) : [];
+      const telemetryPlan = registryRead ? telemetry.planTelemetry(target, { registry: registryRead.registry, projected, scope }) : [];
       const telemetryWrites = telemetryPlan.flatMap(({ write }) => write ? [write] : []);
       for (const write of telemetryWrites) projected.set(write.file, write);
       // A settings role can constrain the Pi profile even when its file needs no write.
@@ -232,6 +232,9 @@ try {
       }, projected, scope) : null;
       if (tracing && !parsed.dryRun) preflightLangfuse(target, undefined, tracingOptions, tracing, scope.settingsInputs());
       return { guard, telemetryPlan, tracing, projected };
+    },
+    checkStagedAssets(desired, { telemetryPlan }) {
+      if (registryRead) telemetry.assertStagedRuntime(desired, registryRead, telemetryPlan);
     },
   });
   const { guard, telemetryPlan, tracing, projected } = result.additionalSettings;

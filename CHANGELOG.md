@@ -20,6 +20,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Telemetry preflight rejects unsupported Codex-schema native events and Antigravity's reserved `enabled` flag as a registry event, without changing unrelated project settings. Tracing setup checks consent and unaffected settings around every Pi package change and stops on drift without restoring stale settings.
 - FAC-57 — Codex telemetry validates the registry's `sessionEndTimeout` and the generated native handler before writing. The Pi bootstrap checks the refreshed personal profile before another removal and stops if removals make no progress or reach the attempt limit.
 - FAC-57 — Preflight refuses differently cased spellings of a shared settings parent before a partial pull. Onboarding skips adapters without a compatible local probe fixture, leaves delivery unverified, and still fails when a supported probe is broken.
+- FAC-57 — Pull refuses a staged telemetry registry or pinned runtime that disagrees with its registration plan. Onboarding probes compatible tool-failure mappings without changing target-code consent or its independent release-pin check.
 
 ## 2.1.0 - 2026-12-16
 

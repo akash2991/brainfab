@@ -25,6 +25,7 @@ const ANTIGRAVITY_NAME = 'agent-brain-telemetry';
 const HARNESS_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const HOOK_TIMEOUT = 5;
 const MAX_REGISTRY_BYTES = 128 * 1024;
+const PINNED_RUNTIME_FILES = ['collect.cjs', 'core.cjs'];
 // Antigravity runs tool events under a matcher and the rest as a flat list.
 const ANTIGRAVITY_TOOL_EVENTS = ['PreToolUse', 'PostToolUse'];
 const OWNED_EXTENSIONS = new Set([`../${SOURCE_PATH}/pi.cjs`, `../${TELEMETRY_PATH}/pi.cjs`]);
@@ -289,7 +290,23 @@ const isolatedLocators = [
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 let builtInPins;
 function releasePins() {
-  return builtInPins ??= ['collect.cjs', 'core.cjs'].map(file => digest(fs.readFileSync(path.join(__dirname, '../../runtime/telemetry', file))));
+  return builtInPins ??= PINNED_RUNTIME_FILES.map(file => digest(fs.readFileSync(path.join(__dirname, '../../runtime/telemetry', file))));
+}
+
+// Verify against the exact managed plan that will be applied, not a second read of a
+// live checkout file or an installed target module. Onboarding still uses releasePins().
+function assertStagedRuntime(desired, registryRead, telemetryPlan) {
+  const { registry, fingerprint } = registryRead;
+  const expected = [['harnesses.json', fingerprint]];
+  if (telemetryPlan.some(({ harness }) => usesPinnedLauncher(harness, registry.harnesses[harness]))) {
+    const pins = releasePins(); // Same memoized digests as the commands in this settings plan.
+    PINNED_RUNTIME_FILES.forEach((file, i) => expected.push([file, pins[i]]));
+  }
+  for (const [file, hash] of expected) {
+    if (desired.get(`${TELEMETRY_PATH}/${file}`)?.sha256 !== hash) {
+      throw Object.assign(new Error(`Staged telemetry runtime does not match planned registration (${file}); retry with a stable brain release. No project files were changed.`), { code: 'PULL_CONFLICT' });
+    }
+  }
 }
 
 // The locator itself follows the quoted placement. Never rewrite a look-alike inside a path.
@@ -648,11 +665,17 @@ function samplePayload(entry, native, cwd) {
 const isTestToolEvent = event => event?.event === 'tool' && Array.isArray(event.acts) && event.acts.includes('test');
 
 function selectProbeFixture(name, entry, target) {
-  const native = Object.keys(entry.events).find(event => entry.events[event] === 'tool');
-  if (!native) return null;
-  const payload = samplePayload(entry, native, target);
   // Use the release normalizer with the declared mapping, not any code from the target.
-  return isTestToolEvent(normalize(name, payload, entry)) ? { native, payload } : null;
+  // Keep the normal successful-call fixture when available; a tool failure can also
+  // provide the same normalized test act, without pretending it was a success.
+  for (const kind of ['tool', 'tool.fail']) {
+    for (const [native, mapped] of Object.entries(entry.events)) {
+      if (mapped !== kind) continue;
+      const payload = samplePayload(entry, native, target);
+      if (isTestToolEvent(normalize(name, payload, entry))) return { native, payload };
+    }
+  }
+  return null;
 }
 
 // Default command probes have an earlier boundary than the approved launcher: the CLI must
@@ -836,4 +859,4 @@ function coverage(entry) {
   return { reports, missing };
 }
 
-module.exports = { TELEMETRY_PATH, SOURCE_PATH, ANTIGRAVITY_NAME, unsupportedReason, readRegistry, resolveTargetDirectory, telemetryDir, hookCommand, planTelemetry, preflightOnboardRuntime, codexDeclarationNotice, applyTelemetry, probe, planHarnessDefinition, applyHarnessDefinition, coverage, verifiedCodexSources };
+module.exports = { TELEMETRY_PATH, SOURCE_PATH, ANTIGRAVITY_NAME, unsupportedReason, readRegistry, resolveTargetDirectory, telemetryDir, hookCommand, planTelemetry, assertStagedRuntime, preflightOnboardRuntime, codexDeclarationNotice, applyTelemetry, probe, planHarnessDefinition, applyHarnessDefinition, coverage, verifiedCodexSources };

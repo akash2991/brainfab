@@ -511,6 +511,7 @@ function pullInstall(options = {}) {
       err.code = 'PULL_CONFLICT';
       throw err;
     }
+    options.checkStagedAssets?.(plan.desired, additionalSettings);
     for (const rel of [...plan.writes, ...plan.prunes, STATE_PATH]) {
       settingsScope.checkManagedParentSpellings(path.join(targetRoot, rel));
     }

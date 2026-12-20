@@ -2526,6 +2526,51 @@ cp.spawnSync = (command, args, options) => {
   assert.equal(fs.readFileSync(ledger, 'utf8'), 'stub probe\n');
 });
 
+test('onboarding probes an authorized failure-only map and fails if that probe records nothing', () => {
+  const target = projectFixture();
+  const registryFile = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const registry = readJson(registryFile);
+  const entry = { ...registry.harnesses.claude, events: { PostToolUseFailure: 'tool.fail' } };
+  registry.harnesses.claude = entry;
+  writeJson(registryFile, registry);
+  const spy = path.join(tmpDir('failure-probe-spy'), 'preload.cjs'), ledger = path.join(path.dirname(spy), 'calls');
+  fs.writeFileSync(spy, `const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const cp = require('node:child_process');
+const { normalize } = require(${JSON.stringify(path.join(ROOT, 'runtime/telemetry/core.cjs'))});
+const spawn = cp.spawnSync;
+cp.spawnSync = (command, args, options) => {
+  const store = options?.env?.AGENT_BRAIN_TELEMETRY_DIR;
+  if (!store?.includes('agent-brain-telemetry-probe-')) return spawn(command, args, options);
+  const input = JSON.parse(options.input);
+  assert.equal(input.hook_event_name, 'PostToolUseFailure');
+  const event = normalize('claude', input, ${JSON.stringify(entry)});
+  assert.deepEqual([event.event, event.acts, event.ok], ['tool', ['test'], false]);
+  fs.appendFileSync(process.env.FIXTURE_LEDGER, JSON.stringify(event) + '\\n');
+  if (!process.env.FIXTURE_QUIET) fs.writeFileSync(path.join(store, 'fixture.jsonl'), JSON.stringify(event) + '\\n');
+  return { status: 0, stdout: '', stderr: '' };
+};\n`);
+  const onboard = (flags, quiet = '') => cli(ROOT, ['onboard', 'claude', '--target', target, ...flags], {
+    NODE_OPTIONS: `--require=${spy}`, FIXTURE_LEDGER: ledger, FIXTURE_QUIET: quiet,
+  });
+  const skipped = onboard([]);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /skipped.*--allow-target-code/);
+  assert.equal(fs.existsSync(ledger), false, 'no probing without consent');
+  const working = onboard(['--allow-target-code']);
+  assert.equal(working.status, 0, working.stderr);
+  assert.match(working.stdout, /probe \(sh-only\): one normalized event recorded/);
+  assert.match(working.stdout, /not the harness's native session shell/);
+  assert.ok(fs.existsSync(ledger));
+  const quiet = onboard(['--allow-target-code'], '1');
+  assert.equal(quiet.status, 1, quiet.stderr);
+  assert.match(quiet.stdout, /FAILED: expected one event, found 0/);
+  assert.doesNotMatch(quiet.stdout, /no compatible probe fixture/);
+  const recorded = fs.readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(recorded.map(e => [e.event, e.acts, e.ok]), [['tool', ['test'], false], ['tool', ['test'], false]]);
+});
+
 test('unverified collector and Pi probes require explicit consent, and unsupported Pi aliases are refused', () => {
   const target = projectFixture();
   install.applyTelemetry(install.planTelemetry(target, { sourceRoot: ROOT }));
@@ -3017,6 +3062,74 @@ fs.fstatSync = (fd, ...args) => process.env.BAD_REGISTRY_DESCRIPTOR && fd === re
   const checked = run(['onboard', 'pi', '--check', '--target', target]);
   assert.equal(checked.status, 0, checked.stderr);
   assert.match(checked.stdout, /^pi: 1 events from 1 sessions/);
+});
+
+test('pull refuses staged telemetry mismatches before writing and accepts a coherent snapshot', async t => {
+  const brain = brainFixture({ pull: true });
+  const sourceDir = path.join(brain, install.SOURCE_PATH);
+  const filenames = ['harnesses.json', 'collect.cjs', 'core.cjs'];
+  const original = new Map(filenames.map(file => [file, fs.readFileSync(path.join(sourceDir, file))]));
+  const spy = path.join(tmpDir('staged-runtime-spy'), 'preload.cjs');
+  fs.writeFileSync(spy, `const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const load = Module._load;
+Module._load = function(request, parent, ...args) {
+  const resolved = Module._resolveFilename(request, parent);
+  if (resolved.startsWith(process.env.FIXTURE_TARGET + path.sep) || resolved.includes('agent-brain-build-')) {
+    throw new Error('unexpected execution of target or staged code: ' + resolved);
+  }
+  return load.call(this, request, parent, ...args);
+};
+const build = require(${JSON.stringify(path.join(brain, 'scripts/lib/build-brain.js'))});
+const buildBrain = build.buildBrain;
+const registry = ${JSON.stringify(path.join(sourceDir, 'harnesses.json'))};
+const changeMap = () => {
+  const data = JSON.parse(fs.readFileSync(registry, 'utf8'));
+  delete data.harnesses.codex.events.SessionEnd;
+  fs.writeFileSync(registry, JSON.stringify(data));
+};
+build.buildBrain = options => {
+  const drift = process.env.FIXTURE_DRIFT;
+  if (drift === 'harnesses.json') changeMap(); // Settings planned from the pre-build declaration.
+  const result = buildBrain(options);
+  if (drift === 'registry-after-build') changeMap(); // Both settings and stage retain the old declaration.
+  if (drift === 'collect.cjs' || drift === 'core.cjs') fs.appendFileSync(path.join(path.dirname(registry), drift), '\\n// inert source edit\\n');
+  return result;
+};\n`);
+  const pull = (target, drift, flags) => {
+    for (const [file, bytes] of original) fs.writeFileSync(path.join(sourceDir, file), bytes);
+    return cli(brain, ['pull', '--target', target, ...flags], {
+      NODE_OPTIONS: `--require=${spy}`, FIXTURE_TARGET: target, FIXTURE_DRIFT: drift,
+    });
+  };
+  for (const file of filenames) await t.test(file, () => {
+    const target = tmpDir('staged-runtime-refused');
+    const before = fs.statSync(target, { bigint: true }).mtimeNs;
+    for (const flags of [['--dry-run'], []]) {
+      const out = pull(target, file, flags);
+      assert.equal(out.status, 1, out.stderr);
+      assert.match(out.stderr, /Staged telemetry runtime does not match planned registration/);
+      assert.ok(out.stderr.includes(`(${file})`), out.stderr);
+      assert.equal(out.stdout, '');
+      assert.deepEqual(fs.readdirSync(target), []);
+      assert.equal(fs.statSync(target, { bigint: true }).mtimeNs, before);
+    }
+  });
+  const target = tmpDir('staged-runtime-coherent');
+  const out = pull(target, 'registry-after-build', []);
+  assert.equal(out.status, 0, out.stderr);
+  const runtime = path.join(target, install.TELEMETRY_PATH);
+  const manifest = readJson(path.join(runtime, 'harnesses.json'));
+  assert.equal(Object.hasOwn(readJson(path.join(sourceDir, 'harnesses.json')).harnesses.codex.events, 'SessionEnd'), false);
+  assert.equal(manifest.harnesses.codex.events.SessionEnd, 'session.end');
+  const command = registered(target, 'codex', 'SessionEnd').command;
+  for (const file of filenames) assert.deepEqual(fs.readFileSync(path.join(runtime, file)), original.get(file));
+  for (const file of ['collect.cjs', 'core.cjs']) {
+    const pin = createHash('sha256').update(original.get(file)).digest('hex');
+    assert.ok(command.includes(`'${pin}'`), file);
+  }
+  assert.ok(command.includes(`'${Buffer.from(JSON.stringify(manifest.harnesses.codex)).toString('base64url')}'`));
 });
 
 test('registry reads verify nonblocking regular descriptors and bound actual byte reads', async t => {

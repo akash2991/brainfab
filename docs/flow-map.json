@@ -1480,6 +1480,12 @@
           ""
         ],
         [
+          "Before target writes, compare the registry bytes and pinned collector and core digests used for registration with the staged managed-file plan; keep onboarding's release pins independent",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
           "Preflight the serialized UTF-8 bytes of each successive settings write, including optional tracing, before mutating the target",
           "det",
           "scripts/agent-brain.js",
@@ -1522,7 +1528,7 @@
           ""
         ],
         [
-          "Skip maps incompatible with the local tool-call fixture without failing registration or claiming delivery; keep failures of supported fixtures distinct",
+          "Select a local fixture that normalizes to a test tool event from a tool or tool-failure mapping; skip incompatible maps without failing registration or claiming delivery",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
