@@ -5,7 +5,7 @@ Every version of the brain a project can install, newest first. The version is `
 ## 2.1.0 - 2026-12-16
 
 ### Added
-- FAC-71 — Ask scout for a bounded, report-only codebase health check using `brownfield-adoption`, manually or through an owner-approved schedule.
+- FAC-71 — Run scout’s bounded, report-only `brownfield-adoption` health check through an owner-provisioned isolated runner, manually or on an approved schedule.
 
 ## 2.0.0 - 2026-12-16
 
