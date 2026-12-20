@@ -998,7 +998,7 @@
           ""
         ],
         [
-          "Generate the worker brief and status request with the pinned Node report command",
+          "Generate worker reporting instructions with the pinned Node command. On fresh resume of a never-started v3 session, refresh only the held first brief's generated instructions, preserving the request and persona order. Embed a claim receipt in the launched worker's routed work messages, without changing the held text or persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -1022,7 +1022,7 @@
           ""
         ],
         [
-          "Fence status reports to the current launch in its original recorded pane; record completion and defer cleanup without closing",
+          "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore a probe or the reporting turn's matching in-flight claim, but keep worker completion deferred while other work is held or uncertain; save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

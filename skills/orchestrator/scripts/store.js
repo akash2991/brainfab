@@ -424,6 +424,13 @@ function pendingOf(row) {
   }));
 }
 
+// Evaluate the current queue under the report write lock. Only a matching
+// in-flight receipt from the reporting turn is evidence of receipt. A probe
+// isn't assigned work; a legacy or interrupted work claim still may be unseen.
+function hasAdditionalWork(row, promptClaim) {
+  return queueOf(row).some(e => !e.probe && !(promptClaim && e.state === 'sending' && e.claim_id === promptClaim));
+}
+
 function setPending(db, id, entries) {
   updateSession(db, id, { pending: entries.length ? JSON.stringify(entries) : null });
 }
@@ -443,7 +450,7 @@ function claimPrompt(db, seen, owner, { text, startup, probe } = {}) {
     if (!entries.length || entries.some(e => e.state !== 'pending')) return null;
     const [head, ...tail] = entries;
     setPending(db, row.id, [{ ...head, state: 'sending', claim_id: claimId }, ...tail]);
-    return { id: claimId, text: head.text, more: tail.length > 0, queue: getSession(db, row.id) };
+    return { id: claimId, text: head.text, request: head.request, more: tail.length > 0, queue: getSession(db, row.id) };
   }, { owner, pending: true, startup });
 }
 
@@ -589,7 +596,7 @@ module.exports = {
   addEvent, recordTabTicket, assignedTabTicket, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor,
   recentPrompts, promptCount, recentEvents, recordHookEvent,
   NODE_REQUIREMENT, assertSupportedNode,
-  pendingOf, probeOf, setPending, claimPrompt, finishPrompt, settleUnknown, dropProbe, startProbeCaller, probeCallerState, removeProbeCaller,
+  pendingOf, probeOf, hasAdditionalWork, setPending, claimPrompt, finishPrompt, settleUnknown, dropProbe, startProbeCaller, probeCallerState, removeProbeCaller,
   getOwner, sameOwner, claimOwner, releaseOwner,
   setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
 };

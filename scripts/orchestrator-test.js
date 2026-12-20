@@ -173,8 +173,15 @@ if (group === 'pane' && verb === 'get') {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
   }
   if (step === 'timeout') fail('timeout', 'timed out');
+  if (wait || s.onPromptAccepted) save();
+  if (s.onPromptAccepted) {
+    const pane = s.panes[paneId];
+    const launchEnv = Object.fromEntries(pane.env.map(entry => entry.match(/^([^=]+)=(.*)$/s).slice(1)));
+    execSync(s.onPromptAccepted, { stdio: 'inherit', env: {
+      ...process.env, ...launchEnv, HERDR_PANE_ID: paneId, FAKE_HERDR_PROMPT: args[3],
+    } });
+  }
   if (wait) {
-    save();
     if (s.holdPromptWait) {
       process.on('exit', () => fs.writeFileSync(file + '.finished', ''));
       hold();
@@ -189,7 +196,7 @@ if (group === 'pane' && verb === 'get') {
     } };
     return process.stdout.write(s.waitReply ?? JSON.stringify({ id: promptId, result }));
   }
-  ok({ submitted: true });
+  (s.onPromptAccepted ? okRead : ok)({ submitted: true });
 } else if (verb === 'close') {
   fail('unexpected', 'no orchestrator command should close a pane or tab');
 } else if (group === 'tab' && verb === 'rename') {
@@ -395,7 +402,7 @@ test('resume reopens the conversation by id or recorded file; a known-gone trans
     const first = json(t.run(['new', '--json', '--title', 'Fix login', '--request', 'fix the login page', '--reason', 'r']));
     assert.match(t.run(['resume', 'S1', '--request', 'again', '--reason', 'r']).stderr, /already running/);
     ok(t.run(['send', 'S1', '--request', 'also the footer', '--reason', 'same bug area']));
-    assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] also the footer');
+    assert.strictEqual(withoutReceipt(t.herdrState().prompts.at(-1).text), '[orchestrator S1] also the footer');
     const id = t.row(1).native_session_id;
 
     t.patchHerdr(s => { delete s.panes[first.pane_id]; });
@@ -403,7 +410,7 @@ test('resume reopens the conversation by id or recorded file; a known-gone trans
     const byId = json(t.run(['resume', 'S1', '--json', '--request', 'signup too', '--reason', 'r']));
     assert.strictEqual(byId.action, 'resumed', 'an unrecorded Claude transcript is resumed by id, never assumed absent');
     assert.deepStrictEqual(t.herdrState().panes[byId.pane_id].args.slice(0, 2), ['--resume', id]);
-    assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] signup too');
+    assert.strictEqual(withoutReceipt(t.herdrState().prompts.at(-1).text), '[orchestrator S1] signup too');
 
     const transcript = path.join(t.dir, `${id}.jsonl`);
     t.patchRow(1, { transcript_path: transcript }); // recorded, then deleted
@@ -446,7 +453,7 @@ test('a failed resume changes nothing, so a retry sends the request once; held w
     t.patchHerdr(s => { s.failStart = null; });
     const prompts = t.herdrState().prompts.length;
     ok(t.run(['resume', 'S1', '--request', 'now the footer', '--reason', 'continuing']));
-    assert.deepStrictEqual(t.herdrState().prompts.slice(prompts).map(p => p.text),
+    assert.deepStrictEqual(t.herdrState().prompts.slice(prompts).map(p => withoutReceipt(p.text)),
       ['[orchestrator S1] earlier held ask', '[orchestrator S1] now the footer']);
   } finally { t.cleanup(); }
 });
@@ -1118,7 +1125,7 @@ test('confirmed rollback distinguishes an exact held brief from a new request sh
         assert.match(failed.stderr, /Retry resume S1 with the same --request/);
         ok(t.run(args));
       }
-      const texts = t.herdrState().prompts.map(p => p.text);
+      const texts = t.herdrState().prompts.map(p => withoutReceipt(p.text));
       assert.strictEqual(texts.filter(text => text.includes(original)).length, 1);
       assert.strictEqual(texts.filter(text => text === '[orchestrator S1] Update the docs').length, request === original ? 0 : 1);
       assert.strictEqual(texts.length, request === original ? 1 : 2);
@@ -1197,7 +1204,7 @@ for (const kind of ['bare basename', 'prefixed basename', 'hook exact path', 'ho
         assert.strictEqual(row.pending, pending, 'preserve the staged queue byte for byte');
       } else {
         assert.strictEqual(launched.action, 'new');
-        assert.deepStrictEqual(promptCalls(t).map(call => call.slice(2, 4)), [[row.pane_id, persona.text], [row.pane_id, brief.text]]);
+        assert.deepStrictEqual(promptCalls(t).map(call => [call[2], withoutReceipt(call[3])]), [[row.pane_id, persona.text], [row.pane_id, brief.text]]);
         assert.strictEqual(row.pending, null);
       }
       assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
@@ -1342,7 +1349,7 @@ test('a Pi resume opens its exact recorded file even when the session directory 
     assert.deepStrictEqual(pane.args.slice(0, 2), ['--session', row.transcript_path], 'the exact file, wherever Pi now keeps new sessions');
     assert.strictEqual(pane.label, first.label);
     assert.strictEqual(pane.args[pane.args.indexOf('--name') + 1], 'FAC-57 S1 queue-work (backend-engineer)');
-    assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] add retries');
+    assert.strictEqual(withoutReceipt(t.herdrState().prompts.at(-1).text), '[orchestrator S1] add retries');
   } finally { t.cleanup(); }
 });
 
@@ -1371,14 +1378,14 @@ for (const source of ['hook', 'Herdr fallback']) {
       const prompts = t.herdrState().prompts.filter(p => p.pane === restarted.pane_id);
       assert.strictEqual(prompts.length, 2, 'persona and brief were delivered without manual deliver');
       assert.match(prompts[0].text, /^\/brain scout/);
-      assert.match(prompts[1].text, /^\[orchestrator S1\] add backoff[\s\S]*report --summary[\s\S]*This continues the work of session S1/);
+      assert.match(withoutReceipt(prompts[1].text), /^\[orchestrator S1\] add backoff[\s\S]*report --summary[\s\S]*This continues the work of session S1/);
 
       fs.writeFileSync(replacement, '{}\n');
       t.patchHerdr(s => { delete s.panes[restarted.pane_id]; delete s.piReportedPath; });
       const resumed = json(t.run(['resume', 'S1', '--json', '--request', 'add a test', '--reason', 'r']));
       assert.strictEqual(resumed.action, 'resumed');
       assert.deepStrictEqual(t.herdrState().panes[resumed.pane_id].args.slice(0, 2), ['--session', replacement]);
-      assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] add a test');
+      assert.strictEqual(withoutReceipt(t.herdrState().prompts.at(-1).text), '[orchestrator S1] add a test');
       assert.strictEqual(t.herdrState().prompts.filter(p => p.text.includes('add backoff')).length, 1);
     } finally { t.cleanup(); }
   });
@@ -1771,6 +1778,37 @@ const noHerdrMutation = (t, since) => assert.ok(t.trace().slice(since).every(([g
 
 const held = text => ({ text, state: 'pending' });
 const promptCalls = t => t.trace().filter(([group, verb]) => group === 'agent' && verb === 'prompt');
+const withoutReceipt = text => text
+  .replace(/\n\nIf this completes the assignment, run `[^`\n]+ report --prompt-claim [a-f0-9-]{36} --summary "<what was done>"` with `--resolved`\.$/, '')
+  .replace(/( report) --prompt-claim [a-f0-9-]{36}( --summary )/, '$1$2');
+const promptBodyOnly = ([group, verb, pane, text, ...flags]) => [group, verb, pane, withoutReceipt(text), ...flags];
+
+function scriptedWorker(t, body, outfile) {
+  const script = path.join(t.dir, 'worker.cjs');
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const prompt = process.env.FAKE_HERDR_PROMPT;
+const shell = command => {
+  const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
+  return { status, stdout, stderr };
+};
+const report = (summary, extra = '') => {
+  const command = (${workerReportCommand})(prompt, summary);
+  return { command, ...shell(command + ' --json ' + extra) };
+};
+const save = data => fs.appendFileSync(${JSON.stringify(outfile)}, JSON.stringify(data) + '\\n');
+${body}
+`);
+  return `"$ORCHESTRATOR_NODE" "${script}"`;
+}
+
+function workerReportCommand(prompt, summary) {
+  return prompt.match(/`([^`]+ report(?: --prompt-claim [a-f0-9-]{36})? --summary "<[^">]+>")`/)?.[1]
+    ?.replace(/<[^">]+>/, summary);
+}
+
+const workerResults = file => fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
 
 function reacquire(t, { pane = 'w1:p0' } = {}) {
   const before = t.owner();
@@ -1821,7 +1859,7 @@ test('a claim that wins before resolution settles only itself, for accepted, ref
         const claimed = JSON.parse(t.row(1).pending);
         assert.strictEqual(claimed[0].state, 'sending');
         assert.ok(claimed[0].claim_id);
-        ok(t.run(['report', '--resolved'], t.worker(1)));
+        ok(t.run(['resolve', 'S1']));
         // Install later work behind the in-flight claim, as an independent writer.
         t.patchRow(1, { pending: JSON.stringify([...claimed, held('later work')]) });
       });
@@ -1883,7 +1921,106 @@ test('resolution during start or between held prompts prevents the next submissi
   }
 });
 
-test('deliver loses to completion before the claim and preserves the exact held queue', async () => {
+for (const actor of ['worker', 'owner']) {
+  test(`${actor} completion while answering the first held brief on resume`, () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const a = 'Answer the first question A';
+      const b = 'Answer the distinct follow-up B';
+      t.patchHerdr(s => { s.failStart = 'failed'; });
+      assert.match(t.run(['new', '--title', 'Ticketless', '--request', a, '--reason', 'r']).stderr, /no worker remains/);
+      const [brief] = store.pendingOf(t.row(1));
+      assert.strictEqual(brief.request, a);
+      assert.deepStrictEqual(promptCalls(t), []);
+      const results = path.join(t.dir, 'reports.jsonl');
+      t.patchHerdr(s => {
+        s.failStart = null;
+        if (actor === 'owner') s.onPromptWait = `"${process.execPath}" "${CLI}" resolve S1`;
+        else s.onPromptAccepted = scriptedWorker(t, `
+if (prompt.startsWith('[orchestrator S1] ${a}\\n')) save(report('A is answered', '--resolved'));
+else {
+  // A late report from A cannot mistake the replacement in-flight claim for its own.
+  const { command } = JSON.parse(fs.readFileSync(${JSON.stringify(results)}, 'utf8').trim());
+  save(shell(command + ' --json --resolved'));
+  save(report('A and B are answered', '--resolved'));
+}
+`, results);
+      });
+      const resumed = json(t.run(['resume', 'S1', '--request', b, '--reason', 'continue', '--json']));
+      const calls = promptCalls(t);
+      const order = calls.map(call => [call[2], withoutReceipt(call[3]), call.includes('--wait')]);
+      assert.deepStrictEqual(order[0], [resumed.pane_id, brief.text, true]);
+      const followUp = `[orchestrator S1] ${b}`;
+      const row = t.row(1);
+      assert.strictEqual(row.ticket, null);
+      if (actor === 'worker') {
+        const [first, stale, final] = workerResults(results).map(json);
+        assert.strictEqual(first.status, 'open');
+        assert.strictEqual(first.completion, 'deferred');
+        assert.strictEqual(stale.completion, 'deferred');
+        assert.match(first.note, /Do not replay/);
+        assert.strictEqual(resumed.action, 'started');
+        assert.deepStrictEqual(order.slice(1), [[resumed.pane_id, followUp, false]]);
+        assert.strictEqual(final.status, 'resolved');
+        assert.strictEqual(row.status, 'resolved');
+        assert.strictEqual(row.summary, 'A and B are answered');
+        assert.ok(row.resolved_at);
+        assert.strictEqual(row.pending, null);
+        assert.deepStrictEqual(promptCalls(t), calls, 'completion did not submit again');
+      } else {
+        assert.strictEqual(resumed.waiting, 'route-changed');
+        assert.strictEqual(row.status, 'resolved');
+        assert.deepStrictEqual(order.slice(1), []);
+        assert.deepStrictEqual(JSON.parse(row.pending), [held(followUp)]);
+        assert.match(t.run(['deliver', 'S1']).stderr, /S1 is resolved/);
+      }
+      assert.ok(t.herdrState().panes[resumed.pane_id]);
+      assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+    } finally { t.cleanup(); }
+  });
+}
+
+test('worker completion leaves uncertain additional work alone until the owner settles it', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Ticketless', '--request', 'A', '--reason', 'r']));
+    const report = workerReportCommand(promptCalls(t)[0][3], 'A is answered');
+    const receipt = report.match(/--prompt-claim ([a-f0-9-]{36})/)[1];
+    t.patchHerdr(s => { s.promptPlan = ['unknown']; });
+    assert.strictEqual(t.run(['send', 'S1', '--request', 'uncertain B', '--reason', 'r']).status, 1);
+    const row = t.row(1);
+    assert.deepStrictEqual(store.pendingOf(row), [{ text: '[orchestrator S1] uncertain B', state: 'unknown' }]);
+    const calls = t.trace();
+    const result = json(t.run(['report', '--summary', 'A is answered', '--resolved', '--prompt-claim', receipt, '--json'], t.worker(1)));
+    assert.strictEqual(result.completion, 'deferred');
+    assert.strictEqual(t.row(1).pending, row.pending);
+    assert.strictEqual(t.row(1).pending_rev, row.pending_rev);
+    assert.deepStrictEqual(t.trace(), calls, 'report did not probe, resend, or close');
+    assert.match(t.run(['deliver', 'S1']).stderr, /delivery is unknown/);
+    assert.deepStrictEqual(t.trace(), calls);
+    ok(t.run(['settle', 'S1', '--drop']));
+    ok(t.run(['report', '--resolved'], t.worker(1)));
+    assert.strictEqual(t.row(1).status, 'resolved');
+  } finally { t.cleanup(); }
+});
+
+test('a status probe is not additional assigned work for worker completion', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Ticketless', '--request', 'A', '--reason', 'r']));
+    t.patchHerdr(s => { s.onPromptWait = t.workerCommand(1, 'report --resolved --summary "All work answered"'); });
+    const status = json(t.run(['status', 'S1', '--ask', '--json']));
+    assert.strictEqual(status.status, 'resolved');
+    assert.strictEqual(status.summary, 'All work answered');
+    assert.strictEqual(t.row(1).pending, null, 'the probe still settles its own claim');
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+  } finally { t.cleanup(); }
+});
+
+test('deliver loses to owner resolution before the claim and preserves the exact held queue', async () => {
   const t = setup();
   try {
     ok(t.run(['start']));
@@ -1892,7 +2029,7 @@ test('deliver loses to completion before the claim and preserves the exact held 
     const before = t.row(1);
     t.patchHerdr(s => { s.holdPaneGet = pane; });
     const since = t.trace().length;
-    const result = await duringHerdrCall(t, ['deliver', 'S1'], () => ok(t.run(['report', '--resolved'], t.worker(1))));
+    const result = await duringHerdrCall(t, ['deliver', 'S1'], () => ok(t.run(['resolve', 'S1'])));
     assert.strictEqual(result.status, 1);
     assert.strictEqual(result.stdout, '');
     assert.strictEqual(t.row(1).status, 'resolved');
@@ -2142,7 +2279,8 @@ for (const [flag, outcome] of [['failTabCreate', 'an error'], ['badTabCreate', '
       assert.deepStrictEqual(t.owner(), winningOwner);
       const h = t.herdrState();
       assert.strictEqual(h.panes[winner.pane_id].agent_session.value, original.native_session_id);
-      assert.deepStrictEqual(h.prompts.slice(1), [{ pane: winner.pane_id, text: '[orchestrator S1] Unique R', wait: false }]);
+      assert.deepStrictEqual(h.prompts.slice(1).map(p => ({ ...p, text: withoutReceipt(p.text) })),
+        [{ pane: winner.pane_id, text: '[orchestrator S1] Unique R', wait: false }]);
       assert.deepStrictEqual(t.trace().slice(since).filter(([group, verb]) => group === 'agent' && verb === 'start')
         .map(call => call[call.indexOf('--pane') + 1]), [winner.pane_id]);
       assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
@@ -2150,7 +2288,7 @@ for (const [flag, outcome] of [['failTabCreate', 'an error'], ['badTabCreate', '
   });
 }
 
-test('a failed relaunch cannot roll back a staged placement that resolved during the missing-pane check', async () => {
+test('a failed relaunch cannot roll back a staged placement the owner resolved during the missing-pane check', async () => {
   const t = setup();
   try {
     ok(t.run(['start']));
@@ -2166,7 +2304,7 @@ test('a failed relaunch cannot roll back a staged placement that resolved during
       const staged = t.row(1);
       assert.notStrictEqual(staged.launch_token, original.launch_token);
       assert.strictEqual(staged.launch_pane_id, 'w1:p2');
-      ok(t.run(['report', '--resolved', '--summary', 'Finished at startup'], t.worker(1)));
+      ok(t.run(['resolve', 'S1', '--reason', 'ended during startup']));
       resolved = t.row(1);
     });
     assert.strictEqual(result.status, 1);
@@ -2884,6 +3022,24 @@ test('a status report checks the launch after it gets the write lock', async () 
   } finally { t.cleanup(); }
 });
 
+test('worker completion checks for additional work committed before its report lock', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Current worker', '--request', 'first', '--reason', 'r']));
+    const pending = JSON.stringify([held('a committed follow-up')]);
+    const status = await inCliEnv({ ...t.env, ...t.worker(1) }, () =>
+      raced(t, `UPDATE sessions SET pending = '${pending}', pending_rev = pending_rev + 1 WHERE id = 1`, 'report',
+        () => main(['report', '--resolved', '--summary', 'First answer only', '--json'])));
+    assert.strictEqual(status, 0);
+    const row = t.row(1);
+    assert.strictEqual(row.status, 'open');
+    assert.strictEqual(row.resolved_at, null);
+    assert.strictEqual(row.summary, 'First answer only');
+    assert.strictEqual(row.pending, pending);
+  } finally { t.cleanup(); }
+});
+
 test('reconcile cannot clear a placement changed since the missing-pane observation', async () => {
   const t = setup();
   try {
@@ -3014,7 +3170,7 @@ for (const status of ['open', 'resolved']) {
         assert.strictEqual(resumed.session, 'S1');
         assert.strictEqual(resumed.action, 'resumed');
         assert.deepStrictEqual(t.herdrState().panes[resumed.pane_id].args.slice(0, 2), ['--resume', native]);
-        assert.deepStrictEqual(t.herdrState().prompts.map(p => p.text), pending.map(p => p.text));
+        assert.deepStrictEqual(t.herdrState().prompts.map(p => withoutReceipt(p.text)), pending.map(p => p.text));
         assert.strictEqual(t.row(1).native_session_id, native);
         assert.strictEqual(t.row(1).pending, null);
       } else {
@@ -3266,6 +3422,85 @@ test('an unsupported Node refuses before record or Herdr effects', () => {
   } finally { t.cleanup(); }
 });
 
+function unsupportedPath(t) {
+  const bin = path.join(t.dir, 'path bin');
+  fs.mkdirSync(bin);
+  fs.symlinkSync(unsupportedNode(t), path.join(bin, 'node'));
+  return `${bin}:${t.env.PATH}`;
+}
+
+test('a never-delivered v3 brief resumes with pinned reporting and its user text and persona intact', () => {
+  const t = setup();
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const request = 'Explain the result.\n\nPreserve this literal example: `node "$ORCHESTRATOR_CLI" report`.\n  Keep indentation.';
+    const title = 'Legacy brief';
+    const persona = 'web-engineer';
+    // The base v3 brief generator did not have a separate request field.
+    const assignment = `[orchestrator S1] ${request}`;
+    const legacy = `${assignment}\n\nThe orchestrator started you as the worker for session S1: "${title}".\n` +
+      'Keep its record current: run `node "$ORCHESTRATOR_CLI" report --summary "<what this session is for, what is done, what remains>"` ' +
+      'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
+      '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
+      'its ticket is Done or its PR is merged. A ticket or title report can affect the next tab created, not this one. Never close this tab yourself.';
+    const setupPersona = `/brain ${persona} [orchestrator S1] Adopt this persona and declare; the brief follows in the next message.`;
+    const pending = JSON.stringify([held(setupPersona), held(legacy)]);
+    fs.mkdirSync(path.dirname(t.db), { recursive: true });
+    const old = new DatabaseSync(t.db);
+    try {
+      old.exec(store.MIGRATIONS.slice(1, 4).join('\n'));
+      old.exec('PRAGMA user_version = 3');
+      old.prepare(`INSERT INTO sessions (id, title, intent, persona, harness, cwd, native_session_id, started_at, last_active_at, pending)
+        VALUES (1, ?, ?, ?, 'claude', ?, ?, 'a', 'a', ?)`).run(title, request, persona, t.dir, crypto.randomUUID(), pending);
+      old.prepare(`INSERT INTO sessions (id, title, intent, harness, cwd, started_at, last_active_at, status)
+        VALUES (2, 'Other', 'Other', 'claude', ?, 'a', 'a', 'resolved')`).run(t.dir);
+      store.addPrompt(old, 2, legacy);
+    } finally { old.close(); }
+    ok(t.run(['start']));
+    assert.strictEqual(t.row(1).pending, pending, 'schema migration does not rewrite the queue');
+    assert.strictEqual(t.row(1).launches, 0);
+
+    const results = path.join(t.dir, 'reports.jsonl');
+    t.patchHerdr(s => { s.onPromptAccepted = scriptedWorker(t, `
+if (!prompt.startsWith('/brain ')) {
+  save(shell('node "$ORCHESTRATOR_CLI" report --summary "wrong runtime" --resolved'));
+  save(report('Verified legacy answer'));
+  save(report('Legacy assignment fully answered', '--resolved'));
+}
+`, results); });
+    const started = json(t.run(['resume', 'S1', '--reason', 'resume held brief', '--json'], { PATH: unsupportedPath(t) }));
+    assert.strictEqual(started.action, 'started');
+    const calls = promptCalls(t);
+    assert.deepStrictEqual(calls.map(call => [call[2], call.includes('--wait')]), [[started.pane_id, true], [started.pane_id, false]]);
+    assert.strictEqual(calls[0][3], setupPersona);
+    const delivered = calls[1][3];
+    assert.ok(delivered.startsWith(`${assignment}\n\n`), 'exact original user request including the quoted old command');
+    assert.doesNotMatch(delivered, /Keep its record current: run `node /);
+    assert.match(delivered, /a ticketless assignment is fully answered with no follow-up pending/);
+    const [bare, summary, completion] = workerResults(results);
+    assert.strictEqual(bare.status, 1);
+    assert.match(bare.stderr, /v22\.14\.0 is unsupported/);
+    assert.match(summary.command, /^"\$ORCHESTRATOR_NODE" "\$ORCHESTRATOR_CLI" report --prompt-claim /);
+    assert.strictEqual(json(summary).status, 'open');
+    const resolved = json(completion);
+    assert.strictEqual(resolved.session, 'S1');
+    assert.strictEqual(resolved.status, 'resolved', 'the worker can resolve while only its own accepted claim is in flight');
+    const row = t.row(1);
+    assert.strictEqual(row.summary, 'Legacy assignment fully answered');
+    assert.ok(row.resolved_at);
+    assert.strictEqual(row.pane_id, started.pane_id);
+    assert.strictEqual(row.pending, null);
+    assert.strictEqual(t.row(2).summary, null);
+    const d = t.open();
+    try {
+      assert.strictEqual(d.prepare('PRAGMA user_version').get().user_version, store.SCHEMA_VERSION);
+      assert.deepStrictEqual(store.recentPrompts(d, 2).map(p => p.text), [legacy], 'past prompts were not rewritten');
+    } finally { d.close(); }
+    assert.deepStrictEqual(promptCalls(t), calls, 'the launch sent each prompt only once');
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+  } finally { t.cleanup(); }
+});
+
 test('both generated worker report commands use the launch pin, not unsupported PATH Node', () => {
   const t = setup();
   try {
@@ -3279,11 +3514,9 @@ test('both generated worker report commands use the launch pin, not unsupported 
       return [entry.slice(0, equals), entry.slice(equals + 1)];
     }));
     assert.strictEqual(workerEnv.ORCHESTRATOR_NODE, process.execPath);
-    const pathBin = path.join(t.dir, 'path bin');
-    fs.mkdirSync(pathBin);
-    fs.symlinkSync(unsupportedNode(t), path.join(pathBin, 'node'));
+    const shadowPath = unsupportedPath(t);
     const shell = command => spawnSync('/bin/sh', ['-c', command], {
-      cwd: t.dir, encoding: 'utf8', env: { ...t.env, ...workerEnv, HERDR_PANE_ID: pane_id, PATH: `${pathBin}:${t.env.PATH}` },
+      cwd: t.dir, encoding: 'utf8', env: { ...t.env, ...workerEnv, HERDR_PANE_ID: pane_id, PATH: shadowPath },
     });
     const before = t.row(1);
     const bare = shell('node "$ORCHESTRATOR_CLI" report --summary "must not record" --resolved');
@@ -3292,9 +3525,9 @@ test('both generated worker report commands use the launch pin, not unsupported 
     assert.deepStrictEqual(t.row(1), before);
 
     const report = (prompt, summary, extra = '') => {
-      const command = prompt.match(/`([^`]+ report --summary "<[^">]+>")`/)?.[1];
+      const command = workerReportCommand(prompt, summary);
       assert.ok(command, 'extract the shell command from the actual generated instruction');
-      ok(shell(command.replace(/<[^">]+>/, summary) + extra));
+      ok(shell(command + extra));
       const row = t.row(1);
       assert.strictEqual(row.summary, summary);
       assert.ok(row.summary_at);
@@ -3601,11 +3834,11 @@ for (const mismatch of ['conversation', 'harness', 'pane', null]) {
         if (mismatch === 'pane') {
           // After verifying the worker, deliver again: only the pending tail is sent.
           assert.strictEqual(json(t.run(['deliver', 'S1', '--json'])).action, 'delivered');
-          assert.deepStrictEqual(promptCalls(t), [first, ['agent', 'prompt', pane, brief.text]]);
+          assert.deepStrictEqual(promptCalls(t).map(promptBodyOnly), [first, ['agent', 'prompt', pane, brief.text]]);
         }
       } else {
         assert.strictEqual(json(response).action, 'delivered');
-        assert.deepStrictEqual(calls, [first, ['agent', 'prompt', pane, brief.text]]);
+        assert.deepStrictEqual(calls.map(promptBodyOnly), [first, ['agent', 'prompt', pane, brief.text]]);
         assert.strictEqual(after.pending, null);
       }
     } finally { t.cleanup(); }
@@ -3647,7 +3880,7 @@ for (const mismatch of ['harness', 'pane', null]) {
         assert.strictEqual(after.pending, JSON.stringify([brief]), 'the unsent tail stays held as-is');
       } else {
         assert.strictEqual(out.action, 'new');
-        assert.deepStrictEqual(promptCalls(t), [first, ['agent', 'prompt', staged.pane_id, brief.text]]);
+        assert.deepStrictEqual(promptCalls(t).map(promptBodyOnly), [first, ['agent', 'prompt', staged.pane_id, brief.text]]);
         assert.strictEqual(after.pending, null);
       }
     } finally { t.cleanup(); }
@@ -3797,7 +4030,7 @@ for (const wrongKind of [false, true]) {
         assert.deepStrictEqual(calls, [], 'neither command submitted a prompt');
       } else {
         ok(delivered);
-        assert.deepStrictEqual(calls.map(call => call[3]), ['[orchestrator S1] new request', 'previously held work']);
+        assert.deepStrictEqual(calls.map(call => withoutReceipt(call[3])), ['[orchestrator S1] new request', 'previously held work']);
         assert.strictEqual(t.row(1).pending, null);
       }
     } finally { t.cleanup(); }
@@ -4104,7 +4337,7 @@ test('a live status probe does not block reads or invite settlement, resend, or 
     }
     assert.match(ok(await result).stdout, /yes, Herdr observed the worker idle/);
     ok(t.run(send));
-    assert.strictEqual(t.herdrState().prompts.filter(p => p.text.endsWith('real work')).length, 1);
+    assert.strictEqual(t.herdrState().prompts.filter(p => withoutReceipt(p.text).endsWith('real work')).length, 1);
     assert.strictEqual(t.row(1).pending, null);
   } finally { t.cleanup(); }
 });
@@ -4150,7 +4383,7 @@ test('after a killed status caller and simulated PID reuse, drop only the probe 
     assert.deepStrictEqual(store.pendingOf(t.row(1)), [work]);
     assert.match(ok(t.run(['status', 'S1'])).stdout, /run deliver S1/);
     ok(t.run(['deliver', 'S1']));
-    assert.strictEqual(t.herdrState().prompts.filter(p => p.text === work.text).length, 1);
+    assert.strictEqual(t.herdrState().prompts.filter(p => withoutReceipt(p.text) === work.text).length, 1);
     assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
     assert.strictEqual(t.row(1).pending, null);
   } finally { t.cleanup(); }

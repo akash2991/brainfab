@@ -486,17 +486,21 @@ function harnessArgs(row, resume, { settingsFile } = {}) {
   return [];
 }
 
+const briefHeader = id => `\n\nThe orchestrator started you as the worker for session S${id}: "`;
+const reportGuidance = (command, completion) =>
+  `Keep its record current: run \`${command} --summary "<what this session is for, what is done, what remains>"\` ` +
+  'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
+  '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
+  `${completion} A ticket or title report can affect the next tab created, not this one. Never close this tab yourself.`;
+const COMPLETE = 'its ticket is Done, its PR is merged, or a ticketless assignment is fully answered with no follow-up pending. ' +
+  'Idle, blocked, or waiting for review is not finished.';
+const CURRENT_GUIDANCE = reportGuidance(WORKER_REPORT, COMPLETE);
+const V3_GUIDANCE = reportGuidance('node "$ORCHESTRATOR_CLI" report', 'its ticket is Done or its PR is merged.');
+
 function brief(row, request, { context } = {}) {
   const lines = [
-    `[orchestrator S${row.id}] ${request}`,
-    '',
-    `The orchestrator started you as the worker for session S${row.id}: "${row.title}".`,
-    `Keep its record current: run \`${WORKER_REPORT} --summary "<what this session is for, what is done, what remains>"\` ` +
-      'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
-      '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
-      'its ticket is Done, its PR is merged, or a ticketless assignment is fully answered with no follow-up pending. ' +
-      'Idle, blocked, or waiting for review is not finished. A ticket or title report can affect the next tab created, not this one. ' +
-      'Never close this tab yourself.',
+    `[orchestrator S${row.id}] ${request}${briefHeader(row.id)}${row.title}".`,
+    CURRENT_GUIDANCE,
   ];
   // Only a hint: the record cannot know whether that worktree still exists or
   // whether another session uses it now.
@@ -513,6 +517,35 @@ function brief(row, request, { context } = {}) {
   // /brain prompt, and the brief follows once that turn settles.
   if (!row.persona || !['claude', 'pi'].includes(row.harness)) return [assignment];
   return [{ text: `/brain ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
+}
+
+// A v3 first brief has no separate request field. Match its generated suffix
+// after the brief header, not occurrences of the old command in user text.
+function upgradeFirstBrief(entry, id) {
+  const prefix = `[orchestrator S${id}] `;
+  if (entry.request !== undefined || !entry.text.startsWith(prefix)) return entry;
+  const guidance = entry.text.lastIndexOf(`\n${V3_GUIDANCE}`) + 1;
+  const header = entry.text.lastIndexOf(briefHeader(id), guidance - 1);
+  if (!guidance || header < prefix.length || !entry.text.slice(header, guidance).endsWith('".\n')) return entry;
+  const rest = entry.text.slice(guidance + V3_GUIDANCE.length);
+  if (rest && !rest.startsWith('\n\n')) return entry;
+  return { ...entry, request: entry.text.slice(prefix.length, header), text: entry.text.slice(0, guidance) + CURRENT_GUIDANCE + rest };
+}
+
+// Embed this attempt's ID in the work turn. Never infer that an arbitrary
+// in-flight prompt is the one the worker finished answering. Keep persona
+// setup a one-line slash command, and do not brief an unbound adopted worker
+// about a launch environment it may not have. Held user text is unchanged.
+function claimedPromptText(claim) {
+  const { text, request, queue } = claim;
+  if (queue.pane_id !== queue.launch_pane_id || text.startsWith('/brain ')) return text;
+  const command = `${WORKER_REPORT} --prompt-claim ${claim.id}`;
+  if (request !== undefined) {
+    const prefix = `[orchestrator S${queue.id}] ${request}${briefHeader(queue.id)}`;
+    const guidance = text.startsWith(prefix) ? text.indexOf(`\n${CURRENT_GUIDANCE}`, prefix.length) + 1 : 0;
+    if (guidance) return text.slice(0, guidance) + reportGuidance(command, COMPLETE) + text.slice(guidance + CURRENT_GUIDANCE.length);
+  }
+  return `${text}\n\nIf this completes the assignment, run \`${command} --summary "<what was done>"\` with \`--resolved\`.`;
 }
 
 // `related`: the row is an earlier session, not the one being briefed, so its
@@ -575,7 +608,8 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
   let observed;
   let verificationHold;
   try {
-    const reply = herdr(['agent', 'prompt', pane, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])],
+    const text = statusProbe ? claim.text : claimedPromptText(claim);
+    const reply = herdr(['agent', 'prompt', pane, text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])],
       statusProbe ? { replyId: 'cli:agent:prompt' } : undefined);
     if (wait) {
       const reported = reply?.type === 'agent_prompted' ? reply.agent : null;
@@ -1197,7 +1231,8 @@ const commands = {
       requireOpen(row, 'resuming');
       requireSettled(file, row);
       row = clearForLaunch(db, row, owner);
-      const held = store.pendingOf(row);
+      const pending = store.pendingOf(row);
+      const held = row.launches === 0 ? pending.map(entry => upgradeFirstBrief(entry, id)) : pending;
       if (!request && !held.length) throw usageError('--request is required: the session holds nothing to deliver');
       // Refusals come before the decision, so only a route that runs is recorded.
       const fresh = !TRACKED.has(row.harness) || row.launches === 0;
@@ -1595,20 +1630,26 @@ const commands = {
         }
         fields.worktree = tree.top;
       }
-      if (opts.resolved) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
-      if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null });
-      if (!Object.keys(fields).length) throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
-      // Metadata changes apply to the record and future launches, never the live tab.
-      const updated = store.transaction(db, () => {
+      if (!Object.keys(fields).length && !opts.resolved && !opts.open) {
+        throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
+      }
+      // Read the launch and queue under the same write lock as completion.
+      // Save useful metadata even if the worker cannot complete yet.
+      const { updated, deferred } = store.transaction(db, () => {
         const row = getRow(db, id);
-        if (fields.status) requireReportingLaunch(row);
+        if (opts.resolved || opts.open) requireReportingLaunch(row);
+        const deferred = !!opts.resolved && store.hasAdditionalWork(row, opts['prompt-claim']);
+        if (opts.resolved && !deferred) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
+        if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null });
         store.updateSession(db, id, { ...fields, last_active_at: store.now() });
         if (row.parent_id && fields.ticket) store.recordTabTicket(db, id, fields.ticket);
-        return store.getSession(db, id);
+        return { updated: store.getSession(db, id), deferred };
       }, 'report');
       const recorded = Object.keys(fields).filter(k => k !== 'summary_at');
       logEvent(db, id, 'report', recorded.join(','));
-      print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: recorded.join(', ') }, opts);
+      print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: recorded.join(', '),
+        ...(deferred ? { completion: 'deferred', note: 'Work is still held or its delivery is unconfirmed. Do not replay it; report completion after the remaining work is accounted for and answered.' } : {}),
+      }, opts);
     });
   },
 
@@ -1690,6 +1731,8 @@ Anyone:
 
 Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
+                                     completion defers while other work is held or unconfirmed
+                                     keep --prompt-claim from the message when reporting on that turn
 
 Requires ${store.NODE_REQUIREMENT}.
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
