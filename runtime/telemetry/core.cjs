@@ -18,6 +18,7 @@ const SCHEMA = 1;
 let registry;
 const nativeRegistry = () => registry ??= require('./harnesses.json');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const hasSessionId = session => typeof session === 'string' && ID.test(session);
 const NAME = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
 const PERSONA = /^[a-z][a-z0-9-]{0,79}$/;
 const TICKET = /(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]{1,9}-[1-9]\d{0,5})(?![A-Za-z0-9])/;
@@ -216,26 +217,70 @@ function checkout(cwd) {
 // Optional attribution: inspect the open descriptor before reading it, even if lstat saw a
 // regular file. Use a single bounded read and reject path identity or byte-count mismatches.
 // Only a missing path (e.g. commondir in a main checkout) is distinct from an unsupported file.
-function readGitMetadata(file, observed) {
+function readGitBytes(file, observed, prefix = false) {
   const { O_NOFOLLOW, O_NONBLOCK, O_RDONLY } = fs.constants;
   if (!O_NOFOLLOW || !O_NONBLOCK) throw new Error('Cannot safely open Git metadata');
   if (!observed) {
     try { observed = fs.lstatSync(file); }
     catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
-  if (!observed.isFile() || observed.size < 1 || observed.size > MAX_GIT_METADATA) throw new Error('Unsupported Git metadata');
+  const supported = stat => stat.isFile() && stat.size > 0 && (prefix || stat.size <= MAX_GIT_METADATA);
+  if (!supported(observed)) throw new Error('Unsupported Git metadata');
   const fd = fs.openSync(file, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.dev !== observed.dev || stat.ino !== observed.ino ||
-        stat.size < 1 || stat.size > MAX_GIT_METADATA) throw new Error('Unsupported opened Git metadata');
-    const body = Buffer.alloc(stat.size + 1);
+    if (!supported(stat) || stat.dev !== observed.dev || stat.ino !== observed.ino || stat.size !== observed.size) {
+      throw new Error('Unsupported opened Git metadata');
+    }
+    const truncated = prefix && stat.size > MAX_GIT_METADATA;
+    const expected = truncated ? MAX_GIT_METADATA : stat.size;
+    const body = Buffer.alloc(truncated ? expected : expected + 1);
     const size = fs.readSync(fd, body, 0, body.length, 0);
-    if (size !== stat.size) throw new Error('Incomplete or changed Git metadata');
-    const line = body.toString('utf8', 0, size).replace(/\r?\n$/, '');
-    if (!line || /[\r\n\0]/.test(line)) throw new Error('Unsupported Git metadata line');
-    return line;
+    if (size !== expected) throw new Error('Incomplete or changed Git metadata');
+    return body.subarray(0, size);
   } finally { fs.closeSync(fd); }
+}
+
+function readGitMetadata(file, observed) {
+  const bytes = readGitBytes(file, observed);
+  if (bytes === null) return null;
+  const line = bytes.toString('utf8').replace(/\r?\n$/, '');
+  if (!line || /[\r\n\0]/.test(line)) throw new Error('Unsupported Git metadata line');
+  return line;
+}
+
+// A common storage directory named .git is not enough to identify its parent as a checkout.
+// Look for a tracked regular file whose on-disk identity matches the main Git index's cached
+// stat data. Inspect at most eight entries in the bounded v2/v3 index prefix; read no file contents.
+function linkedProject(common) {
+  if (path.basename(common) !== '.git') return undefined;
+  const root = path.dirname(common);
+  if (root.split(path.sep).some(part => part.toLowerCase() === '.git')) return undefined;
+  try {
+    if (physicalDirectory(root) !== root || !fs.lstatSync(common).isDirectory()) return undefined;
+    const index = readGitBytes(path.join(common, 'index'), undefined, true);
+    if (!index || index.length < 12 || index.toString('ascii', 0, 4) !== 'DIRC' || ![2, 3].includes(index.readUInt32BE(4))) return undefined;
+    const count = Math.min(index.readUInt32BE(8), 8);
+    for (let i = 0, offset = 12; i < count && offset + 62 < index.length; i += 1) {
+      const flags = index.readUInt16BE(offset + 60);
+      const nameStart = offset + 62 + ((flags & 0x4000) ? 2 : 0);
+      const end = index.indexOf(0, nameStart);
+      if (end < 0 || end - nameStart !== (flags & 0xfff)) break;
+      const entry = offset;
+      offset += Math.ceil((end + 1 - offset) / 8) * 8;
+      if ((flags & 0x3000) || ![0o100644, 0o100755].includes(index.readUInt32BE(entry + 24))) continue;
+      const parts = new TextDecoder('utf-8', { fatal: true }).decode(index.subarray(nameStart, end)).split('/');
+      if (parts.length > 40 || parts.some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()) || /[\\\x00-\x1f]/.test(part))) continue;
+      const file = path.join(root, ...parts);
+      if (physicalDirectory(path.dirname(file)) !== path.dirname(file)) continue;
+      let stat;
+      try { stat = fs.lstatSync(file, { bigint: true }); } catch { continue; }
+      const inode = index.readUInt32BE(entry + 20);
+      if (inode && stat.isFile() && stat.nlink === 1n && Number(stat.ino & 0xffffffffn) === inode &&
+          Number(stat.dev & 0xffffffffn) === index.readUInt32BE(entry + 16)) return root;
+    }
+  } catch { /* No bounded, verified witness for the main checkout. */ }
+  return undefined;
 }
 
 function checkoutAt(dir) {
@@ -261,12 +306,13 @@ function checkoutAt(dir) {
         // detached object-ID form without keeping it or reading the object database.
         // A submodule or a checkout with a separate Git dir can have a .git pointer but
         // no commondir. Its metadata path is not another checkout.
-        const project = common === null ? dir : path.basename(common) === '.git' ? path.dirname(common) : common;
-        if (ref && !/[\x00-\x20\x7f~^:?*\\\[]|\.\.|@\{|\.$/.test(ref) &&
-            ref.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'))) {
-          return { root: dir, project, branch: ref.slice(0, 200) };
+        const branch = ref && !/[\x00-\x20\x7f~^:?*\\\[]|\.\.|@\{|\.$/.test(ref) &&
+          ref.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock')) ? ref.slice(0, 200) : null;
+        const detached = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(head);
+        if (branch || detached) {
+          const project = common === null ? dir : linkedProject(common);
+          return { root: dir, ...(project ? { project } : {}), ...(branch ? { branch } : { gitState: 'detached' }) };
         }
-        if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(head)) return { root: dir, project, gitState: 'detached' };
         return { root: dir };
       } catch { return { root: dir }; }
     }
@@ -640,4 +686,4 @@ function record(harness, payload, options = {}) {
   return event && append(event, options) ? event : null;
 }
 
-module.exports = { SCHEMA, get REGISTRY() { return nativeRegistry(); }, classify, checkout, ticketIn, derive, normalize, storeDir, storeFile, append, readDay, prepareRecord, record, sessionLocation, physicalDirectory, hasToolOutcomeSignal, allowedToolMetadata, usesPinnedLauncher };
+module.exports = { SCHEMA, get REGISTRY() { return nativeRegistry(); }, classify, checkout, ticketIn, derive, normalize, storeDir, storeFile, append, readDay, prepareRecord, record, sessionLocation, physicalDirectory, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, usesPinnedLauncher };

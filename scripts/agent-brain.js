@@ -100,7 +100,7 @@ function onboard(opts) {
   const names = opts.harness ? [opts.harness] : Object.keys(registry.harnesses);
   if (opts.check) {
     const { load } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
-    const { checkout, sessionLocation, physicalDirectory } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'core.cjs'));
+    const { checkout, sessionLocation, physicalDirectory, hasSessionId } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'core.cjs'));
     const { root, gitState } = checkout(target);
     const outsideCheckout = gitState === 'outside-checkout';
     if (!root && !outsideCheckout) console.warn('Checkout inspection was inconclusive; delivery cannot be verified for this target.');
@@ -126,12 +126,15 @@ function onboard(opts) {
     for (const name of names) {
       if (!Object.hasOwn(registry.harnesses, name)) throw new Error(`Unknown harness: ${name}. Known: ${Object.keys(registry.harnesses).join(', ')}`);
       const mine = events.filter(event => event.harness === name);
-      const kinds = {};
-      for (const event of mine) kinds[event.event] = (kinds[event.event] || 0) + 1;
-      if (!mine.length) silent += 1;
-      console.log(mine.length
-        ? `${name}: ${mine.length} events from ${new Set(mine.map(event => event.session)).size} sessions in the last 7 days (${Object.entries(kinds).map(([kind, count]) => `${kind} ${count}`).join(', ')}); last at ${mine[mine.length - 1].t}`
-        : `${name}: no event from a real session in the last 7 days`);
+      const identified = mine.filter(event => hasSessionId(event.session));
+      const unassigned = mine.length - identified.length;
+      const kinds = new Map();
+      for (const event of identified) kinds.set(event.event, (kinds.get(event.event) ?? 0) + 1);
+      if (!identified.length) silent += 1;
+      const summary = identified.length
+        ? `${name}: ${identified.length} events from ${new Set(identified.map(event => event.session)).size} sessions in the last 7 days (${[...kinds].map(([kind, count]) => `${kind} ${count}`).join(', ')}); last at ${identified.at(-1).t}`
+        : `${name}: no event from a real session in the last 7 days`;
+      console.log(summary + (unassigned ? `; ${unassigned} unattributed events without a valid session ID` : ''));
     }
     return silent ? 1 : 0;
   }

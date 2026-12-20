@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 const { METADATA_CAPTURE_POLICY, FULL_CAPTURE_POLICY } = require('../../runtime/langfuse/bootstrap.js');
 const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite,
   assertInitialSettings, atomicJSON, projectSettingsScope, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
-const { isWithin } = require('./install-paths');
+const { canonicalPath, isWithin } = require('./install-paths');
 
 const RUNTIME_PATH = '.agent-brain/observability';
 const RELEASE_RUNTIME = path.resolve(__dirname, '../../runtime/langfuse');
@@ -86,6 +86,22 @@ function verifyPiBootstrap(target, settings, bootstrap) {
   }
 }
 
+function assertSeparateBootstrapProfile(profile, others) {
+  const canonical = canonicalPath(profile).toLowerCase();
+  const observe = file => {
+    try { return fs.lstatSync(file, { bigint: true }); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  };
+  const identity = observe(profile);
+  for (const other of new Set(others)) {
+    const observed = observe(other);
+    if (canonicalPath(other).toLowerCase() === canonical ||
+        (identity?.isFile() && identity.ino !== 0n && observed?.isFile() && identity.dev === observed.dev && identity.ino === observed.ino)) {
+      throw new Error('Pi bootstrap profile settings overlap another tracing or project settings role. Choose a separate PI_CODING_AGENT_DIR or omit --worktree-bootstrap.');
+    }
+  }
+}
+
 function checkNativeSettings(target, options = {}, projected, scope = projectSettingsScope(target)) {
   const home = options.home || os.homedir();
   const agentDir = resolvePiProfile(target, home, options.agentDir || process.env.PI_CODING_AGENT_DIR);
@@ -95,13 +111,15 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
     if (!byFile.has(file)) byFile.set(file, { ...readProjectedSettings(isWithin(target, file) ? scope : null, projected, file), file });
     return byFile.get(file);
   };
-  const snapshots = {
-    pi: snapshot(path.resolve(target, '.pi/settings.json')),
-    claude: snapshot(path.resolve(target, '.claude/settings.json')),
-    local: snapshot(path.resolve(target, '.claude/settings.local.json')),
-    globalPi: snapshot(path.resolve(agentDir, 'settings.json')),
-    globalClaude: snapshot(path.resolve(claudeDir, 'settings.json')),
+  const { globalPi: profile, ...otherRoles } = {
+    pi: path.resolve(target, '.pi/settings.json'),
+    claude: path.resolve(target, '.claude/settings.json'),
+    local: path.resolve(target, '.claude/settings.local.json'),
+    globalPi: path.resolve(agentDir, 'settings.json'),
+    globalClaude: path.resolve(claudeDir, 'settings.json'),
   };
+  if (options.worktreeBootstrap) assertSeparateBootstrapProfile(profile, [...Object.values(otherRoles), ...(projected?.keys() ?? [])]);
+  const snapshots = Object.fromEntries(Object.entries({ ...otherRoles, globalPi: profile }).map(([key, file]) => [key, snapshot(file)]));
   const { pi, claude, local, globalPi, globalClaude } = Object.fromEntries(
     Object.entries(snapshots).map(([key, { value }]) => [key, value]));
   if (pi.packages !== undefined && !Array.isArray(pi.packages)) throw new Error('Pi packages must be an array');

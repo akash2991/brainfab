@@ -1164,13 +1164,13 @@
           ""
         ],
         [
-          "Recheck the tracing marker and project, local, and user settings (including absent files and inputs with no planned write) after version checks and cache preparation; account for preceding installer stages and stop on drift",
+          "Reject shared Pi bootstrap settings roles during planning, including dry-run; recheck tracing consent and every settings input after version checks and cache preparation, accounting for preceding installer stages",
           "det",
           "scripts/lib/langfuse.js",
           ""
         ],
         [
-          "Plan managed assets after native version checks and verify installed bytes before recording the install state",
+          "Plan managed assets after native version checks, test executable-bit support before mutations on POSIX, and verify installed bytes and supported modes before recording install state",
           "det",
           "scripts/lib/pull-install.js",
           ""
@@ -1366,7 +1366,7 @@
           ""
         ],
         [
-          "Derive checkout only from supported session location; use the checkout root for external Git metadata without commondir, distinguish detach from unreadable HEAD, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
+          "Derive checkout from session location; require bounded Git index evidence to publish a linked worktree's main checkout, retain the observed root otherwise, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
           "det",
           "runtime/telemetry/core.cjs",
           ""
@@ -1390,7 +1390,7 @@
           ""
         ],
         [
-          "Keep Claude compaction in the same occupancy window and Stop continuation; clear idle gaps across Claude and Codex process resumes without resetting totals",
+          "Keep Claude compaction in the same process and occupancy window; discard open prompt and permission gaps across process restarts without resetting measured totals",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1456,7 +1456,7 @@
           ""
         ],
         [
-          "Check history without target execution; validate the installed registry independently of the collector, fall back only when absent, and require in-scope session cwd and positive non-Git evidence",
+          "Check history without target execution; read the installed registry without needing the collector, report unattributed activity, and require an identified in-scope session for each selected harness",
           "det",
           "scripts/agent-brain.js",
           ""

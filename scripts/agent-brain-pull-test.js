@@ -118,6 +118,59 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
   assert.deepEqual(state(target), firstState);
 });
 
+test('fixed executable-bit semantics are refused before managed files or settings change', { skip: process.platform === 'win32' }, async t => {
+  for (const fixed of [0, 0o111]) await t.test(fixed ? 'always executable' : 'never executable', sub => {
+    const target = tmpDir('fixed-modes');
+    const retired = path.join(target, 'review-models.json');
+    const legacy = '{"fixture":true}\n';
+    fs.writeFileSync(retired, legacy);
+    const stateFile = path.join(target, STATE_PATH);
+    fs.mkdirSync(path.dirname(stateFile));
+    const oldState = JSON.stringify({ schema: 1, files: [{ path: 'review-models.json', sha256: crypto.createHash('sha256').update(legacy).digest('hex'), mode: '0644' }] });
+    fs.writeFileSync(stateFile, oldState);
+    const names = fs.readdirSync(target, { recursive: true }).sort();
+    const open = fs.openSync, close = fs.closeSync, fstat = fs.fstatSync, fchmod = fs.fchmodSync;
+    const probes = new Set();
+    let probeCount = 0;
+    sub.mock.method(fs, 'openSync', (file, ...args) => {
+      const fd = open(file, ...args);
+      if (typeof file === 'string' && path.basename(file).startsWith('.agent-brain-mode-probe-')) { probes.add(fd); probeCount += 1; }
+      return fd;
+    });
+    sub.mock.method(fs, 'closeSync', fd => { probes.delete(fd); return close(fd); });
+    sub.mock.method(fs, 'fchmodSync', (fd, mode) => { if (!probes.has(fd)) fchmod(fd, mode); });
+    sub.mock.method(fs, 'fstatSync', (fd, ...args) => {
+      const stat = fstat(fd, ...args);
+      if (probes.has(fd)) stat.mode = (stat.mode & ~0o111) | fixed;
+      return stat;
+    });
+    pullInstall({ sourceRoot: ROOT, target, dryRun: true });
+    assert.equal(probeCount, 0, 'dry-run stays read-only');
+    assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), error => error.code === 'PULL_CONFLICT' && /filesystem that preserves executable bits/.test(error.message));
+    assert.equal(probeCount, 1);
+    assert.deepEqual(fs.readdirSync(target, { recursive: true }).sort(), names, 'probe is cleaned up and no project files or directories are added');
+    assert.equal(fs.readFileSync(retired, 'utf8'), legacy, 'prune did not start');
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), oldState);
+  });
+});
+
+test('pull repairs real executable-bit drift on a capable filesystem', { skip: process.platform === 'win32' }, () => {
+  const target = tmpDir('mode-drift');
+  pullInstall({ sourceRoot: ROOT, target });
+  const executable = '.agent-brain/guard/bin/git';
+  const file = path.join(target, executable);
+  const bytes = fs.readFileSync(file);
+  fs.chmodSync(file, 0o644);
+  const stale = runCli(['status', '--check', '--target', target]);
+  assert.equal(stale.status, 1);
+  assert.ok(stale.stdout.includes(executable));
+  const repaired = pullInstall({ sourceRoot: ROOT, target });
+  assert.ok(repaired.plan.writes.includes(executable));
+  assert.notEqual(fs.statSync(file).mode & 0o111, 0);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal(runCli(['status', '--check', '--target', target]).status, 0);
+});
+
 test('migration replaces wrappers and removes only previously managed root copies', () => {
   const target = tmpDir('old-layout');
   const oldFiles = ['skills/coding-standards/SKILL.md', 'agents/backend-engineer.md'];

@@ -61,11 +61,17 @@ function checkoutFixture(branch = 'FAC-12-thing') {
   return root;
 }
 
+function commitWorktreeWitness(root, message) {
+  fs.writeFileSync(path.join(root, 'tracked-fixture.txt'), 'Benign tracked file\n');
+  gitAt(root, 'add', '--', 'tracked-fixture.txt');
+  gitAt(root, 'commit', '-qm', message);
+}
+
 function linkedWorktreeFixture() {
   const main = tmpDir('main-checkout');
   const tree = path.join(tmpDir('linked-checkouts'), 'FAC-3-fix');
   gitAt(main, 'init', '-q', '-b', 'FAC-12-owner');
-  gitAt(main, 'commit', '-q', '--allow-empty', '-m', 'fixture');
+  commitWorktreeWitness(main, 'fixture');
   gitAt(main, 'worktree', 'add', '-q', '-b', 'FAC-3-fix', tree);
   return { main, tree, gitDir: gitAt(tree, 'rev-parse', '--absolute-git-dir').trim() };
 }
@@ -505,16 +511,17 @@ test('Claude counts one turn across Stop hook continuations and keeps the latest
   assert.equal(Object.hasOwn(native(2, 'SubagentStop', { agent_id: 'child', stop_hook_active: true }), 'stopHookActive'), false);
 });
 
-test('Claude and Codex resume without shutdown clears only the gap across the restart', () => {
+test('Claude and Codex resume without shutdown discards stale prompt and permission boundaries', () => {
   for (const harness of ['claude', 'codex']) {
     const at = (sec, native, fields = {}) => ({ t: new Date(sec * 1000).toISOString(), ...core.normalize(harness, {
       hook_event_name: native, session_id: 'resumed-session', ...fields,
     }) });
-    const events = [at(0, 'SessionStart', { source: 'startup' }), at(1, 'UserPromptSubmit'),
-      at(3, 'Stop', { stop_hook_active: false, turn_id: 'first-turn' }), at(20, 'SessionStart', { source: 'resume' }),
-      at(22, 'UserPromptSubmit'), at(23, 'Stop', { stop_hook_active: false, turn_id: 'second-turn' }), at(26, 'UserPromptSubmit')];
+    const events = [at(0, 'SessionStart', { source: 'startup' }), at(1, 'UserPromptSubmit'), at(2, 'PermissionRequest'),
+      at(3, 'Stop', { stop_hook_active: false, turn_id: 'first-turn' }), at(5, 'PermissionRequest'), at(20, 'SessionStart', { source: 'resume' }),
+      at(22, 'UserPromptSubmit'), at(22.5, 'PermissionRequest'), at(23, 'Stop', { stop_hook_active: false, turn_id: 'second-turn' }), at(26, 'UserPromptSubmit')];
     const [resumed] = summarize(events);
     assert.deepEqual([resumed.prompts, resumed.turns, resumed.promptGapMs, resumed.ended], [3, 2, 3_000, false], harness);
+    assert.deepEqual([resumed.permissions, resumed.blockedMs], [3, 1_500], harness);
   }
 });
 
@@ -529,8 +536,9 @@ test('Claude compact starts preserve a continued Stop and the original pane occu
   const [continued, next] = [at(115, 'Stop', { stop_hook_active: true }), at(120, 'UserPromptSubmit')];
   const child = events => summarize(events).find(summary => summary.session === 'compacted-child');
   assert.equal(compact.sessionOrigin, 'reopen', 'historical compact records still carry this origin marker');
-  const active = child([start, prompt, stop, compact, launch, continued, next]);
+  const active = child([start, prompt, stop, at(107, 'PermissionRequest'), compact, launch, continued, next]);
   assert.deepEqual([active.turns, active.prompts, active.promptGapMs, active.unconfirmedSpawnFrom], [1, 2, 5_000, 'caller']);
+  assert.deepEqual([active.permissions, active.blockedMs], [1, 3_000], 'compaction is a same-process event, not a discarded interval');
   const firstSeen = child([{ ...compact, sessionOrigin: 'fresh' }, launch, next]);
   assert.equal(firstSeen.unconfirmedSpawnFrom, undefined, 'a compact-only first observation is not a launch');
   const ended = child([start, prompt, stop, at(105, 'SessionEnd'), compact]);
@@ -753,12 +761,22 @@ test('pinned adapters omit the optional Herdr lookup without discarding session 
   assert.equal(calls.length, 1, 'the comparison uses only the inert runner');
 });
 
-test('a linked worktree reports its own root and the main checkout as its project', () => {
+test('a linked worktree reports its own root and a verified main checkout as its project', t => {
   const { main, tree } = linkedWorktreeFixture();
   assert.deepEqual(core.checkout(main), { root: main, project: main, branch: 'FAC-12-owner' });
   assert.deepEqual(core.checkout(tree), { root: tree, project: main, branch: 'FAC-3-fix' });
   gitAt(tree, 'checkout', '-q', '--detach');
   assert.deepEqual(core.checkout(tree), { root: tree, project: main, gitState: 'detached' });
+  const open = fs.openSync;
+  const index = path.join(main, '.git/index');
+  t.mock.method(fs, 'openSync', (file, flags, ...args) => {
+    if (file === index) {
+      assert.equal(flags, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      throw Object.assign(new Error('inert inaccessible index'), { code: 'EACCES' });
+    }
+    return open(file, flags, ...args);
+  });
+  assert.deepEqual(core.checkout(tree), { root: tree, gitState: 'detached' });
   assert.deepEqual(core.checkout(tmpDir('bare')), { gitState: 'outside-checkout' });
 });
 
@@ -781,6 +799,30 @@ test('external Git metadata without commondir belongs to the checkout, not the m
     fs.unlinkSync(head);
     assert.deepEqual(core.checkout(root), { root });
     assert.match(install.codexDeclarationNotice(root, install.TELEMETRY_PATH, harnesses.codex).message, /Cannot verify/);
+  }
+});
+
+test('linked submodule and separate-git-dir metadata is not a main checkout', () => {
+  const outer = checkoutFixture('FAC-1-outer');
+  const separatelyStored = tmpDir('git-location');
+  for (const [checkout, common] of [
+    [path.join(outer, 'deps', 'child'), path.join(outer, '.git/modules/deps/child')],
+    [tmpDir('separate-main'), path.join(separatelyStored, '.git')],
+  ]) {
+    fs.mkdirSync(path.dirname(common), { recursive: true });
+    gitAt(outer, 'init', '-q', '-b', 'main', `--separate-git-dir=${common}`, checkout);
+    commitWorktreeWitness(checkout, 'Tracked fixture behind a .git pointer');
+    assert.deepEqual(core.checkout(checkout), { root: checkout, project: checkout, branch: 'main' });
+    const linked = path.join(tmpDir('linked-external'), 'linked');
+    gitAt(checkout, 'worktree', 'add', '-qb', 'linked', linked);
+    assert.deepEqual(core.checkout(linked), { root: linked, branch: 'linked' });
+    if (path.basename(common) === '.git') {
+      fs.copyFileSync(path.join(checkout, 'tracked-fixture.txt'), path.join(path.dirname(common), 'tracked-fixture.txt'));
+      assert.deepEqual(core.checkout(linked), { root: linked, branch: 'linked' }, 'matching file contents alone do not prove a worktree');
+    }
+    const notice = install.codexDeclarationNotice(linked, install.TELEMETRY_PATH, harnesses.codex);
+    assert.equal(notice.warning, true);
+    assert.match(notice.message, /Cannot verify the effective Codex declaration/);
   }
 });
 
@@ -1559,7 +1601,7 @@ test('Pi summaries invalidate checkout-derived tickets without dropping independ
 
   const original = prepare('FAC-57-review', 'main');
   const sibling = path.join(parent, 'sibling');
-  gitAt(original, 'commit', '--allow-empty', '-qm', 'Worktree fixture');
+  commitWorktreeWitness(original, 'Worktree fixture');
   gitAt(original, 'worktree', 'add', '-qb', 'handoff', sibling);
   const worktreeStart = record('worktree-change', 'session_start', original);
   assert.deepEqual(attribution(worktreeStart), [original, original, 'main', 'FAC-57', 'worktree']);
@@ -3023,7 +3065,7 @@ test('Pi delivery resolves an aliased native session cwd, not the launch checkou
   const alias = path.join(tmpDir('pi-alias'), 'checkout');
   gitAt(launchCwd, 'symbolic-ref', 'HEAD', 'refs/heads/FAC-1-launch');
   gitAt(sessionRoot, 'symbolic-ref', 'HEAD', 'refs/heads/FAC-2-session');
-  gitAt(sessionRoot, 'commit', '--allow-empty', '-qm', 'Create Pi session worktree fixture');
+  commitWorktreeWitness(sessionRoot, 'Create Pi session worktree fixture');
   gitAt(sessionRoot, 'worktree', 'add', '-qb', 'sibling', sibling);
   assert.equal(core.checkout(sibling).project, sessionRoot, 'sibling shares the project, not the checkout');
   const sessionCwd = path.join(sessionRoot, 'pkg'), siblingCwd = path.join(sibling, 'pkg');
@@ -3226,6 +3268,39 @@ telemetry.probe = () => { throw new Error('unexpected probe'); };\n`);
   }
   fs.unlinkSync(registryFile);
   assert.equal(run('pi', '--check').status, 0, 'an absent registry falls back to the release registry');
+});
+
+test('historical onboarding reports unattributed activity but requires an in-scope valid ID for each selected harness', () => {
+  const target = checkoutFixture(), elsewhere = checkoutFixture(), store = tmpDir('identified-session-history');
+  const registry = readJson(path.join(ROOT, 'runtime/telemetry/harnesses.json'));
+  registry.harnesses = { pi: registry.harnesses.pi, claude: registry.harnesses.claude };
+  writeJson(path.join(target, install.TELEMETRY_PATH, 'harnesses.json'), registry);
+  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on' };
+  const check = (...names) => cli(ROOT, ['onboard', ...names, '--check', '--target', target], env);
+  const pi = (cwd, sessionId) => core.record('pi', { event: 'session_start', cwd, sessionId }, { env });
+  const claude = session_id => core.record('claude', { hook_event_name: 'SessionStart', cwd: target, session_id }, { env });
+  const idless = pi(target);
+  assert.ok(idless);
+  assert.equal(Object.hasOwn(idless, 'session'), false);
+  assert.ok(core.append({ ...idless, session: 123 }, { env }), 'malformed historical ID is not a session');
+  assert.ok(pi(elsewhere, 'different-checkout'));
+  assert.ok(claude());
+  const missing = check('pi');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /pi: no event from a real session.*2 unattributed events/);
+
+  assert.ok(pi(target, 'pi-identified'));
+  const mixed = check('pi');
+  assert.equal(mixed.status, 0, mixed.stderr);
+  assert.match(mixed.stdout, /^pi: 1 events from 1 sessions.*2 unattributed events/);
+  const incomplete = check();
+  assert.equal(incomplete.status, 1, 'one harness with an ID cannot satisfy the other harness');
+  assert.match(incomplete.stdout, /claude: no event from a real session.*1 unattributed events/);
+  assert.ok(claude('claude-identified'));
+  const complete = check();
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.match(complete.stdout, /claude: 1 events from 1 sessions.*1 unattributed events/);
+  assert.doesNotMatch(complete.stdout, /probe|different-checkout/);
 });
 
 test('onboard --check rejects a stale event even in the oldest selected day shard', () => {

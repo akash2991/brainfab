@@ -266,11 +266,14 @@ function summarize(events) {
       updateAttribution(s, event);
       for (const key of ['pane', 'tab', 'workspace', 'model']) if (event[key]) s[key] = event[key];
     }
-    if (s.blockedSince !== null && event.event !== 'permission' && event.event !== 'notify') { s.blockedMs += at - s.blockedSince; s.blockedSince = null; }
     // A resume can arrive without its predecessor's shutdown; don't measure across processes.
     // Claude's post-compaction start is not a restart, even in older records marked `reopen`.
     const processStart = event.event === 'session.start' && !isClaudeCompactStart(event) && !sharedChild;
-    if (processStart) s.idleSince = null;
+    if (processStart) { s.idleSince = null; s.blockedSince = null; }
+    else if (s.blockedSince !== null && event.event !== 'permission' && event.event !== 'notify') {
+      s.blockedMs += at - s.blockedSince;
+      s.blockedSince = null;
+    }
     if (piRun) observePiRun(s, event, at);
     else if (s.continuations) observeExecution(s, event, at);
     else if (event.event === 'prompt' || (event.event === 'invoke' && s.awaitingPrompt)) countPrompt(s, at);

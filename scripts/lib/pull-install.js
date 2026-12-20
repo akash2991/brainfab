@@ -380,6 +380,36 @@ function chmodFromMode(abs, mode) {
   fs.chmodSync(abs, mode === '0755' ? 0o755 : 0o644);
 }
 
+// Mixed executable and non-executable assets cannot be installed on a fixed-mode mount.
+// Sample each destination filesystem before writes or prunes, without creating managed dirs.
+function preflightManagedModes(targetRoot, plan) {
+  if (process.platform === 'win32') return; // Preserve the existing bytes-only verification on Windows.
+  const checked = new Set();
+  for (const rel of [...plan.writes, ...plan.adopts]) {
+    let dir = path.dirname(path.join(targetRoot, rel));
+    let stat = lstatIfPresent(dir);
+    while (!stat && dir !== targetRoot) { dir = path.dirname(dir); stat = lstatIfPresent(dir); }
+    if (!stat?.isDirectory()) throw Object.assign(new Error(`Cannot verify the managed destination directory: ${dir}`), { code: 'PULL_CONFLICT' });
+    if (checked.has(stat.dev)) continue;
+    const probe = path.join(dir, `.agent-brain-mode-probe-${crypto.randomUUID()}.tmp`);
+    let fd;
+    try {
+      fd = fs.openSync(probe, 'wx', 0o600);
+      try {
+        for (const [bits, expected] of [[0o755, '0755'], [0o644, '0644']]) {
+          fs.fchmodSync(fd, bits);
+          if (modeOf(fs.fstatSync(fd)) !== expected) throw new Error('Executable-bit class did not round-trip');
+        }
+      } finally {
+        try { fs.closeSync(fd); } finally { fs.unlinkSync(probe); }
+      }
+      checked.add(stat.dev);
+    } catch (cause) {
+      throw Object.assign(new Error(`Cannot verify executable-bit support at ${dir}; use a checkout on a filesystem that preserves executable bits before retrying pull`, { cause }), { code: 'PULL_CONFLICT' });
+    }
+  }
+}
+
 function writeFileAtomic(destAbs, info) {
   fs.mkdirSync(path.dirname(destAbs), { recursive: true });
   const tmp = path.join(path.dirname(destAbs), `.${path.basename(destAbs)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
@@ -482,6 +512,7 @@ function pullInstall(options = {}) {
     }
     if (!dryRun) {
       assertInitialSettings(plan.settings);
+      preflightManagedModes(targetRoot, plan);
       applyPlan(targetRoot, plan, settingsScope);
       applyArtifactSyncSettings(plan.settings);
     }
