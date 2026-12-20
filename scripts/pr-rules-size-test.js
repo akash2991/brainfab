@@ -76,12 +76,13 @@ test('consumer pr-rules: only verified design siblings pair; directories and unr
   pr.base();
   const changes = {
     'docs/CHANGELOG.md': 'update designs',
-    'docs/HLD.md': 'project design',
-    'docs/HLD.html': 'project rendering',
+    'docs/HLD.md': 'project design [links to a distinct design rendering](HLD-feature-hld.html)',
+    'docs/HLD-feature-hld.md': 'distinct feature design',
+    'docs/HLD-feature-hld.html': 'feature rendering',
     'docs/PRD.md': 'project requirements',
     'docs/history/PRD.html': 'not beside the project requirements',
-    'services/reverse/docs/HLD.md': '[human rendering](remix-hld.html)',
-    'services/reverse/docs/remix-hld.html': 'service rendering',
+    'services/reverse/docs/HLD.md': '`[example, not a rendering](remix-hld.html)`',
+    'services/reverse/docs/remix-hld.html': 'non-matching stem',
     'services/reverse/docs/hld.drawio': 'service diagram',
     'services/reverse/docs/other-hld.html': 'unlinked',
     'docs/notes.md': 'notes',
@@ -94,5 +95,25 @@ test('consumer pr-rules: only verified design siblings pair; directories and unr
   fs.symlinkSync('HLD.html', path.join(pr.dir, 'docs/PRD.html'));
   const result = pr.check();
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /15 changed lines, 15 physical files, 12 logical files/);
+  assert.match(result.stderr, /16 changed lines, 16 physical files, 14 logical files/);
+});
+
+test('consumer pr-rules: literal tree paths preserve pairing and P13 for non-ASCII service names', t => {
+  const pr = consumerPr(t);
+  const docs = 'services/café "test"/docs';
+  const renderings = ['HLD.md', 'HLD.html', 'hld.drawio'];
+  pr.write('docs/CHANGELOG.md', 'global log\n');
+  pr.write(`${docs}/CHANGELOG.md`, 'service log\n');
+  for (const file of renderings) pr.write(`${docs}/${file}`, 'before\n');
+  pr.base();
+  for (const file of renderings) pr.write(`${docs}/${file}`, 'after\n');
+  pr.write('docs/CHANGELOG.md', 'global log\nupdated designs\n');
+  let result = pr.check();
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`no added changelog line in ${docs}/CHANGELOG.md (P13`), result.stderr);
+  assert.match(result.stdout, /7 changed lines, 4 physical files, 2 logical files/);
+  pr.write(`${docs}/CHANGELOG.md`, 'service log\nupdated designs\n');
+  result = pr.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /8 changed lines, 5 physical files, 3 logical files/);
 });

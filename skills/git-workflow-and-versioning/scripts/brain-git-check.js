@@ -136,7 +136,7 @@ function parseNumstat(numstat) {
 // Only verified regular files in the PR head can pair. Deleted files still count separately.
 const DESIGN_DOC = /(?:^|\/)docs\/(?:[^/]+\/)*(ARCHITECTURE|PRD|HLD|LLD)(-[^/]+)?\.md$/;
 
-function designFileDiscount(changed, head, tracked) {
+function designFileDiscount(changed, tracked) {
   const changedSet = new Set(changed);
   let discount = 0;
   for (const md of tracked) {
@@ -144,25 +144,12 @@ function designFileDiscount(changed, head, tracked) {
     if (!design) continue;
     const [, kind, topic] = design;
     const stem = md.slice(0, -3);
-    const dir = md.slice(0, md.lastIndexOf('/') + 1);
-    let html = `${stem}.html`;
-    // Some services use e.g. HLD.md + remix-hld.html. Require a direct sibling link in that
-    // canonical Markdown and just one matching target; do not infer pairs from a suffix alone.
-    if (!topic && !tracked.has(html)) {
-      const suffix = `-${kind.toLowerCase()}.html`;
-      const candidates = changed.filter(f => f.startsWith(dir) && !f.slice(dir.length).includes('/')
-        && f.endsWith(suffix) && tracked.has(f));
-      if (candidates.length && Number(git(['cat-file', '-s', `${head}:${md}`])) <= 1024 * 1024) {
-        const links = new Set(Array.from(git(['show', `${head}:${md}`]).matchAll(/\]\((?:\.\/)?([^\s/()]+\.html)\)/g), m => dir + m[1]));
-        const siblings = [...links].filter(f => f.endsWith(suffix) && tracked.has(f));
-        if (siblings.length === 1) [html] = siblings;
-      }
-    }
     const drawing = `${stem}.drawio`;
-    const members = [md, html];
+    // Links in a document are not proof of rendering ownership; there is no content-based fallback.
+    const members = [md, `${stem}.html`];
     if (kind === 'HLD') {
       // Lowercase hld.drawio is the template's alternate spelling for canonical HLD.md only.
-      members.push(!topic && !tracked.has(drawing) ? `${dir}hld.drawio` : drawing);
+      members.push(!topic && !tracked.has(drawing) ? `${stem.slice(0, -3)}hld.drawio` : drawing);
     }
     discount += Math.max(0, members.filter(f => changedSet.has(f) && tracked.has(f)).length - 1);
   }
@@ -260,16 +247,17 @@ function git(args) {
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-// Fixed-width Git mode + space + pathname, NUL-delimited and root-relative from any cwd.
+// Use the default tree record with -z for literal paths (custom --format escapes some paths).
 function treeFiles(ref) {
-  return git(['ls-tree', '-r', '-z', '--full-tree', '--format=%(objectmode) %(path)', ref]).split('\0').filter(Boolean);
+  return git(['ls-tree', '-r', '-z', '--full-tree', ref]).split('\0').filter(Boolean)
+    .map(entry => ({ mode: entry.slice(0, 6), path: entry.slice(entry.indexOf('\t') + 1) }));
 }
 
 // Every CHANGELOG.md tracked in the repository; the PR's own checkout is the source of truth.
 // Every changelog the PR could require: those in the head tree, plus a changelog that exists only on the base while its
 // service still has files at the head. A removed or renamed service has nothing left to log, so its changelog is not
 // required. NUL-delimited output keeps non-ASCII names intact.
-function changelogInventory(base, head = 'HEAD', headFiles = treeFiles(head).map(entry => entry.slice(7))) {
+function changelogInventory(base, head = 'HEAD', headFiles = treeFiles(head).map(entry => entry.path)) {
   // The base is the merge base, so a changelog added to main after the branch forked is not required of the branch.
   const mergeBase = base ? git(['merge-base', base, head]).trim() : null;
   const baseFiles = mergeBase ? git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', mergeBase]).split('\0').filter(Boolean) : [];
@@ -349,11 +337,11 @@ function main(argv) {
     const files = parseNumstat(git(['diff', '--numstat', '-z', '--no-renames', `${base}...${head}`]));
     const body = process.env.PR_BODY || '';
     const entries = treeFiles(head);
-    const regular = new Set(entries.filter(e => /^100(?:644|755) /.test(e)).map(e => e.slice(7)));
-    const counts = sizeCounts(files, designFileDiscount(files.map(f => f.path), head, regular));
+    const regular = new Set(entries.filter(e => e.mode === '100644' || e.mode === '100755').map(e => e.path));
+    const counts = sizeCounts(files, designFileDiscount(files.map(f => f.path), regular));
     const sizeErrors = checkSize(files, body, process.env, counts);
     if (!sizeErrors.length) console.log(`brain-git-check: PR size (P11): ${counts.description}`);
-    const { live, removed, base: baseChangelogs } = changelogInventory(base, head, entries.map(e => e.slice(7)));
+    const { live, removed, base: baseChangelogs } = changelogInventory(base, head, entries.map(e => e.path));
     return report([
       ...checkPrTitle(optionValue(rest, '--title') || process.env.PR_TITLE),
       ...checkBlastRadius(body),
