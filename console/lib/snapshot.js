@@ -51,7 +51,7 @@ function agentTree(agents, traced, now, days = 7, seen = []) {
   roots.forEach(total);
   const liveIn = n => n.live || n.children.some(liveIn);
   const recent = n => liveIn(n) || (n.end && now - Date.parse(n.end) < days * 864e5);
-  const rank = { blocked: 0, working: 1, done: 2, idle: 3, quiet: 4, ended: 5 };
+  const rank = { blocked: 0, working: 1, recent: 1, done: 2, idle: 3, quiet: 4, ended: 5 };
   return roots.filter(recent).sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || (b.end || '').localeCompare(a.end || ''));
 }
 
@@ -108,7 +108,7 @@ async function build(now = Date.now()) {
     unassignedAgents: live.ok ? live.agents.filter(a => !assigned.has(a.pane)) : [],
     totals: {
       needsYou: sum(f => f.needsYou.length),
-      running: sum(f => f.agents.filter(a => a.status === 'working').length),
+      recent: sum(f => f.agents.filter(a => a.status === 'recent').length),
       agents: sum(f => f.agents.length),
       landedToday: sum(f => f.prs.ok && f.prs.mergedToday.length),
       landed7d: sum(f => f.prs.ok && f.prs.merged7d.length),

@@ -15,16 +15,16 @@ function roster(f) {
     const reasons = ticket ? (f.prs.open || []).filter(p=>p.ticket===ticket).flatMap(p=>p.blockers || []) : [];
     if (ticket && f.tickets.blocked?.some(t=>t.id===ticket)) reasons.push('Ticket blocked');
     if (a.status==='blocked') reasons.push('Waiting for input');
-    const state = ({done:'Turn finished',working:'Working now',blocked:'Waiting for input',idle:'Idle'})[a.status] || 'Runtime unknown';
+    const state = ({done:'Turn finished',recent:'Recent activity',unknown:'Activity unknown',blocked:'Waiting for input',idle:'Idle'})[a.status] || 'Runtime unknown';
     const label = s ? workerName(a) : a.persona || 'Worker not identified';
     const task = s?.title || issue?.title || 'Assignment not reported';
     const evidence = issue ? `Linear: ${esc(issue.state)} · ticket updated ${ago(issue.updatedAt)}` : 'No verified progress available';
     const row = `<article class="duty"><div><strong><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(task)}</a></strong><div class="note">${esc(label)}${ticket?' · '+esc(ticket):''}${s?' · work '+esc(s.status):''}</div></div><div><b>${state}</b>${reasons.length?`<p class="hold">${esc([...new Set(reasons)].join(' · '))}</p>`:''}</div><div ${s?`data-report="${esc(f.id)}:${s.id}"`:''}>${evidence}</div></article>`;
-    return {row,rank:reasons.length?0:a.status==='working'?1:s?2:3};
+    return {row,rank:reasons.length?0:a.status==='recent'?1:s?2:3};
   }).sort((a,b)=>a.rank-b.rank);
   const tabs=new Set(f.agents.map(a=>a.tab).filter(Boolean));
   const group = rank => rows.filter(r=>r.rank===rank).map(r=>r.row).join('');
-  return `<p>${tabs.size} attached tabs · ${f.agents.filter(a=>a.status==='working').length} working now · ${rows.filter(r=>r.rank===0).length} with reported holds</p>${['Needs attention','Working now','Other assigned sessions'].map((label,i)=>group(i)?`<h4>${label}</h4><div class="list">${group(i)}</div>`:'').join('')}${group(3)?`<details><summary>Other attached sessions without assignment data (${rows.filter(r=>r.rank===3).length})</summary>${group(3)}</details>`:''}`;
+  return `<p>${tabs.size} attached tabs · ${f.agents.filter(a=>a.status==='recent').length} with recent activity · ${rows.filter(r=>r.rank===0).length} with reported holds</p>${['Needs attention','Recently active','Other assigned sessions'].map((label,i)=>group(i)?`<h4>${label}</h4><div class="list">${group(i)}</div>`:'').join('')}${group(3)?`<details><summary>Other attached sessions without assignment data (${rows.filter(r=>r.rank===3).length})</summary>${group(3)}</details>`:''}`;
 }
 async function refreshReports(f) {
   if (!f.orchestrator.present) return;
@@ -46,9 +46,19 @@ async function refreshReports(f) {
   } catch { /* Keep the public metadata fallback when private coverage is unavailable. */ }
 }
 function onShift(fs) {
-  const workers = fs.flatMap(f => f.agents.filter(a => ['working','blocked'].includes(a.status)).map(a => ({f,a})));
-  if (!workers.length) return '';
-  return `<h3>On shift <small>Working or waiting for input</small></h3><div class="list">${workers.map(({f,a}) => `<a class="shift" href="${esc(agentHref(f.id,{session:a.session || a.pane}))}"><span><b>${esc(workerName(a))}</b> · ${esc(f.name)}</span><span>${esc(assignment(f,{...a,live:true}))}</span><strong>${esc(a.status)} →</strong></a>`).join('')}</div>`;
+  const rows = fs.flatMap(f => {
+    const seen = new Set();
+    return f.agents.filter(a => {
+      const id = a.workerId ?? a.session;
+      if (!id || seen.has(id) || a.status !== 'recent') return false;
+      seen.add(id); return true;
+    }).map(a => {
+      const s = f.orchestrator.sessions?.find(s => s.workerPane === a.pane);
+      const alias = a.fixedName || a.persona || `Worker ${a.workerRef || 'unidentified'}`;
+      return `<div class="shift"><span><b>${esc(alias)}</b> · ${esc(f.name)}<br><small>Last write ${localTime(a.activityAt)}</small></span><a href="${esc(agentHref(f.id,a))}">${esc(s?.title || 'Inspect worker assignment')}</a>${s?`<a href="#/${encodeURIComponent(f.id)}/runs/S${s.id}">Session S${s.id} →</a>`:'<span>Session not linked</span>'}</div>`;
+    });
+  });
+  return `<h3>On shift <small>Recent worker activity</small></h3><p class="note">Herdr working signal plus a local Pi session file update since the previous check, at most 90 seconds old. First check: activity unknown. This shows recent activity, not proof of an ongoing turn. Worker aliases are session-scoped unless a fixed name is recorded.</p><div class="list">${rows.join('') || '<div class="empty">No worker has a confirmed recent signal.</div>'}</div>`;
 }
 function evidence(n) {
   if (!n.trace && n.turns == null) return '<h3>Trace evidence</h3><p>No matching Langfuse agent observation in this snapshot. This is not a measurement of zero activity.</p>';

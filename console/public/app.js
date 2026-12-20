@@ -26,28 +26,28 @@ function sourceNotes(fs) {
 
 function home(fs) {
   const needs = fs.flatMap(f => f.needsYou.map(n => ({ ...n, name: f.name })));
-  const running = sum(fs, f => f.agents.filter(a => a.status === 'working').length);
+  const running = sum(fs, f => f.agents.filter(a => a.status === 'recent').length);
   const agents = sum(fs, f => f.agents.length);
   const flight = fs.flatMap(f => f.tickets.ok ? f.tickets.inFlight.map(t => ({ ...t, name: f.name })) : []);
   return `
   <div class="status ${needs.length ? 'warn' : 'ok'}"><span class="dot ${needs.length ? 'blocked' : 'done'}"></span>
-    ${needs.length ? `${needs.length} thing${needs.length > 1 ? 's' : ''} wait on you` : 'Nothing waits on you'} · ${running} of ${agents} agents working</div>
+    ${needs.length ? `${needs.length} thing${needs.length > 1 ? 's' : ''} wait on you` : 'Nothing waits on you'} · ${running} of ${agents} attached agents recently active</div>
   <div class="cards">
     <div class="card"><label>Landed today</label><b>${sum(fs, f => f.prs.ok && f.prs.mergedToday.length)}</b><span>PRs merged · ${sum(fs, f => f.prs.ok && f.prs.merged7d.length)} in 7 days</span></div>
-    <div class="card"><label>Agents</label><b>${running}</b><span>working of ${agents} open</span></div>
+    <div class="card"><label>Agents</label><b>${running}</b><span>recently active of ${agents} attached</span></div>
     <div class="card"><label>Queued</label><b>${sum(fs, f => f.tickets.ok && f.tickets.queued)}</b><span>tickets ready · ${sum(fs, f => f.tickets.ok && f.tickets.backlog)} in backlog</span></div>
     <div class="card"><label>Spent today</label><b>${money(sum(fs, f => f.spend.ok && f.spend.today))}</b><span>${money(sum(fs, f => f.spend.ok && f.spend.d7))} in 7 days</span></div>
   </div>
   ${projectOverview(fs)}
   <section class="floor"><div class="floor-heading"><span class="eyebrow">Live operations</span><h3>Factory floor</h3><p>Select a station to inspect its agents.</p></div><div class="stations">${fs.map(f => {
-    const active = f.agents.filter(a => a.status === 'working').length;
-    return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} working · ${f.agents.length} open`}</span></a>`;
+    const active = f.agents.filter(a => a.status === 'recent').length;
+    return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} recent · ${f.agents.length} attached`}</span></a>`;
   }).join('') || '<p>No registered stations.</p>'}</div></section>
   ${onShift(fs)}
   <h3>Needs you <small>${needs.length}</small></h3>
   <div class="list">${needs.length ? needs.map(n => `<div class="row"><span class="tag ${n.kind === 'agent' ? 'warn' : ''}">${esc(n.kind)}</span><span class="tag">${esc(n.name)}</span><span class="grow">${link(n.url, n.text)}</span></div>`).join('') : '<div class="empty">Nothing needs you.</div>'}</div>
-  ${route().scope === 'all' ? `<h3>Factories</h3><div class="list"><table><tr><th>Factory</th><th class="r">Needs you</th><th class="r">Working</th><th class="r">Landed 7d</th><th class="r">In flight</th><th>Bottleneck (7d)</th><th class="r">Spent 7d</th></tr>
-    ${fs.map(f => `<tr><td><a href="#/${f.id}/home">${esc(f.name)}</a>${f.brain ? ' <span class="tag">brain</span>' : ''}</td><td class="r">${f.needsYou.length}</td><td class="r">${f.agents.filter(a => a.status === 'working').length} / ${f.agents.length}</td>
+  ${route().scope === 'all' ? `<h3>Factories</h3><div class="list"><table><tr><th>Factory</th><th class="r">Needs you</th><th class="r">Recent / attached</th><th class="r">Landed 7d</th><th class="r">In flight</th><th>Bottleneck (7d)</th><th class="r">Spent 7d</th></tr>
+    ${fs.map(f => `<tr><td><a href="#/${f.id}/home">${esc(f.name)}</a>${f.brain ? ' <span class="tag">brain</span>' : ''}</td><td class="r">${f.needsYou.length}</td><td class="r">${f.agents.filter(a => a.status === 'recent').length} / ${f.agents.length}</td>
       <td class="r">${f.prs.ok ? f.prs.merged7d.length : '–'}</td><td class="r">${f.tickets.ok ? f.tickets.inFlight.length : '–'}</td><td>${f.tickets.ok && f.tickets.bottleneck ? `${esc(f.tickets.bottleneck.state)} · ${hours(f.tickets.bottleneck.hours)}` : '–'}</td><td class="r">${f.spend.ok ? money(f.spend.d7) : '–'}</td></tr>`).join('')}</table></div>` : ''}
   <h3>In flight <small>${flight.length} tickets being worked</small></h3>
   <div class="list">${flight.length ? flight.slice(0, 40).map(t => `<div class="row"><span class="tag">${esc(t.id)}</span><span class="grow">${link(t.url, t.title)}</span><span class="tag">${esc(t.state)}</span><span class="muted num">${ago(t.updatedAt)}</span></div>`).join('') : '<div class="empty">No ticket is in a started state.</div>'}</div>`;
@@ -157,7 +157,7 @@ function runs(fs) {
   const activity=s=>Number.isFinite(Date.parse(s.last_active_at))?Date.parse(s.last_active_at):-Infinity;
   const sessions = have.flatMap(f => f.orchestrator.sessions.map(s => ({ ...s, name: f.name, factoryId:f.id }))).sort((a,b)=>activity(b)-activity(a)||a.factoryId.localeCompare(b.factoryId)||a.id-b.id);
   const filter = location.hash.split('/')[3] || 'all';
-  const shown = sessions.filter(s => filter === 'all' || s.tabState === filter || s.status === filter || (filter === 'parked' && s.status === 'open' && s.tabState === 'closed'));
+  const shown = sessions.filter(s => filter === `S${s.id}` || filter === 'all' || s.tabState === filter || s.status === filter || (filter === 'parked' && s.status === 'open' && s.tabState === 'closed'));
   return `<h3>Orchestrator-owned sessions</h3><p>This inventory lists worker conversations by latest activity. Work status is recorded by the orchestrator; tab and runtime come from Herdr. Closing a tab does not finish the work.</p><nav aria-label="Filter sessions" class="session-filters">${['all','live','closed','parked','resolved','open'].map(k => `<a href="#/${esc(route().scope)}/runs/${k}" ${filter===k?'aria-current="page"':''}>${k}</a>`).join('')}</nav><p class="note">${shown.length} matching · up to 100 recent records per factory · refreshes every 30 seconds. Parked means open work with a closed tab. <a href="#/${esc(route().scope)}/orchestrator/sessions">See which prompts were sent to each worker</a></p><div class="list">${shown.map(s => `<article class="session-entry"><div><small>${esc(s.name)} · S${s.id}</small><strong>${esc(s.title)}</strong>${workerHistory(s)}</div><span>Work: <b>${esc(s.status)}</b></span><span>Tab: <b>${esc(s.tabState || 'unknown')}</b></span><span>Runtime: <b>${esc(s.runtime || 'not observed')}</b></span><small>${esc(s.ticket || '')} · updated ${ago(s.last_active_at)}</small></article>`).join('') || '<div class="empty">No matching sessions.</div>'}</div>`;
 }
 
