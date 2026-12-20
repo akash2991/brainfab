@@ -1,0 +1,98 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { execFileSync, spawnSync } = require('node:child_process');
+const os = require('node:os');
+const path = require('node:path');
+
+function consumerPr(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-rules-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const write = (file, text) => {
+    const target = path.join(dir, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, text);
+  };
+  const skill = path.join(__dirname, '../skills/git-workflow-and-versioning');
+  const checker = '.agents/skills/git-workflow-and-versioning/scripts/brain-git-check.js';
+  const workflow = fs.readFileSync(path.join(skill, 'templates/pr-rules.yml'), 'utf8');
+  const run = workflow.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+  git('init', '-q');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'commit.gpgsign', 'false');
+  write(checker, fs.readFileSync(path.join(skill, 'scripts/brain-git-check.js')));
+  return {
+    dir, write,
+    base() {
+      git('add', '.');
+      git('commit', '-qm', 'fixture base');
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    },
+    check(body = '') {
+      git('add', '.');
+      if (git('diff', '--cached', '--name-only')) {
+        git('commit', '-qm', 'docs(design): update wording [ENG-123]\n\nModel: test\nThinking-effort: low\nHarness: test');
+      }
+      return spawnSync('bash', ['-e', '-o', 'pipefail', '-c', run], {
+        cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HEAD_REF: 'ENG-123-docs', BASE_REF: 'main',
+          HEAD_SHA: git('rev-parse', 'HEAD'), RUNNER_TEMP: path.join(dir, '.git'), PR_TITLE: 'ENG-123: update docs',
+          PR_BODY: `Blast-radius: low — documentation only\n\n${body}` },
+      });
+    },
+  };
+}
+
+test('consumer pr-rules: three paired documents pass with both required changelogs counted', t => {
+  const pr = consumerPr(t);
+  const renderings = ['docs/HLD-insurance-errands.md', 'docs/HLD-insurance-errands.html', 'docs/HLD-insurance-errands.drawio',
+    'docs/HLD-sessions-personas.md', 'docs/HLD-sessions-personas.html', 'docs/PRD-insurance-errands.md', 'docs/PRD-insurance-errands.html'];
+  const other = ['docs/LEARNINGS.md', 'services/personal_agent/docs/LLD.md', 'tasks/plan-insurance-errands.md'];
+  const logs = ['docs/CHANGELOG.md', 'services/personal_agent/docs/CHANGELOG.md'];
+  for (const f of [...renderings, ...other, ...logs]) pr.write(f, 'before\n');
+  pr.base();
+  for (const f of [...renderings, ...other]) pr.write(f, 'after\n');
+  for (const f of logs) pr.write(f, 'before\nchanged the model name\n');
+  let result = pr.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /22 changed lines, 12 physical files, 8 logical files/);
+  for (let i = 0; i < 3; i++) pr.write(`src/new-${i}.js`, 'new\n');
+  result = pr.check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /25 changed lines, 15 physical files, 11 logical files.*Size-exception/);
+  assert.equal(pr.check('Size-exception: related additions').status, 0);
+  fs.rmSync(path.join(pr.dir, 'src'), { recursive: true });
+  for (const f of renderings) pr.write(f, 'expanded\n'.repeat(60));
+  result = pr.check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /435 changed lines, 12 physical files, 8 logical files/);
+});
+
+test('consumer pr-rules: only verified design siblings pair; directories and unrelated files stay distinct', t => {
+  const pr = consumerPr(t);
+  pr.base();
+  const changes = {
+    'docs/CHANGELOG.md': 'update designs',
+    'docs/HLD.md': 'project design',
+    'docs/HLD.html': 'project rendering',
+    'docs/PRD.md': 'project requirements',
+    'docs/history/PRD.html': 'not beside the project requirements',
+    'services/reverse/docs/HLD.md': '[human rendering](remix-hld.html)',
+    'services/reverse/docs/remix-hld.html': 'service rendering',
+    'services/reverse/docs/hld.drawio': 'service diagram',
+    'services/reverse/docs/other-hld.html': 'unlinked',
+    'docs/notes.md': 'notes',
+    'docs/notes.html': 'not a design rendering',
+    'docs/PRD.drawio': 'not an HLD drawing',
+    'src/HLD.md': 'outside docs',
+    'src/HLD.html': 'outside docs',
+  };
+  for (const [file, text] of Object.entries(changes)) pr.write(file, `${text}\n`);
+  fs.symlinkSync('HLD.html', path.join(pr.dir, 'docs/PRD.html'));
+  const result = pr.check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /15 changed lines, 15 physical files, 12 logical files/);
+});

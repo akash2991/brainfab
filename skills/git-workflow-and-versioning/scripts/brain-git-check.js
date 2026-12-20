@@ -132,14 +132,59 @@ function parseNumstat(numstat) {
   });
 }
 
-function checkSize(files, body = '', env = process.env) {
-  const maxLines = Number(env.BRAIN_PR_MAX_LINES) || 400;
-  const maxFiles = Number(env.BRAIN_PR_MAX_FILES) || 10;
-  // Lockfiles are generated: they are left out of the size count only. The changelog check still sees them (P13).
+// W6/W7/W10/W11: within a docs/ tree, use the full path of a recognized design Markdown as the identity.
+// Only verified regular files in the PR head can pair. Deleted files still count separately.
+const DESIGN_DOC = /(?:^|\/)docs\/(?:[^/]+\/)*(ARCHITECTURE|PRD|HLD|LLD)(-[^/]+)?\.md$/;
+
+function designFileDiscount(changed, head, tracked) {
+  const changedSet = new Set(changed);
+  let discount = 0;
+  for (const md of tracked) {
+    const design = DESIGN_DOC.exec(md);
+    if (!design) continue;
+    const [, kind, topic] = design;
+    const stem = md.slice(0, -3);
+    const dir = md.slice(0, md.lastIndexOf('/') + 1);
+    let html = `${stem}.html`;
+    // Some services use e.g. HLD.md + remix-hld.html. Require a direct sibling link in that
+    // canonical Markdown and just one matching target; do not infer pairs from a suffix alone.
+    if (!topic && !tracked.has(html)) {
+      const suffix = `-${kind.toLowerCase()}.html`;
+      const candidates = changed.filter(f => f.startsWith(dir) && !f.slice(dir.length).includes('/')
+        && f.endsWith(suffix) && tracked.has(f));
+      if (candidates.length && Number(git(['cat-file', '-s', `${head}:${md}`])) <= 1024 * 1024) {
+        const links = new Set(Array.from(git(['show', `${head}:${md}`]).matchAll(/\]\((?:\.\/)?([^\s/()]+\.html)\)/g), m => dir + m[1]));
+        const siblings = [...links].filter(f => f.endsWith(suffix) && tracked.has(f));
+        if (siblings.length === 1) [html] = siblings;
+      }
+    }
+    const drawing = `${stem}.drawio`;
+    const members = [md, html];
+    if (kind === 'HLD') {
+      // Lowercase hld.drawio is the template's alternate spelling for canonical HLD.md only.
+      members.push(!topic && !tracked.has(drawing) ? `${dir}hld.drawio` : drawing);
+    }
+    discount += Math.max(0, members.filter(f => changedSet.has(f) && tracked.has(f)).length - 1);
+  }
+  return discount;
+}
+
+function sizeCounts(files, discount = 0) {
+  // Keep the existing lockfile exclusion; P13 still sees lockfiles. Changelogs count normally.
   const counted = files.filter(f => !LOCKFILES.test(f.path));
   const lines = counted.reduce((n, f) => n + f.lines, 0);
-  if ((lines <= maxLines && counted.length <= maxFiles) || SIZE_EXCEPTION.test(body)) return [];
-  return [`PR changes ${lines} lines in ${counted.length} files; split it at ${maxLines} lines or ${maxFiles} files, or record "Size-exception: <reason>" in the PR body (P11)`];
+  const logical = counted.length - discount;
+  const locks = files.length - counted.length;
+  const description = `${lines} changed lines, ${files.length} physical files, ${logical} logical files`
+    + (locks ? ` (${locks} lockfiles excluded from the budget)` : '');
+  return { lines, logical, description };
+}
+
+function checkSize(files, body = '', env = process.env, counts = sizeCounts(files)) {
+  const maxLines = Number(env.BRAIN_PR_MAX_LINES) || 400;
+  const maxFiles = Number(env.BRAIN_PR_MAX_FILES) || 10;
+  if ((counts.lines <= maxLines && counts.logical <= maxFiles) || SIZE_EXCEPTION.test(body)) return [];
+  return [`PR size: ${counts.description}; split it at ${maxLines} lines or ${maxFiles} logical files, or record "Size-exception: <reason>" in the PR body (P11)`];
 }
 
 // A changelog must gain a line; deleting or leaving the file untouched does not satisfy P13.
@@ -215,14 +260,17 @@ function git(args) {
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
+// Fixed-width Git mode + space + pathname, NUL-delimited and root-relative from any cwd.
+function treeFiles(ref) {
+  return git(['ls-tree', '-r', '-z', '--full-tree', '--format=%(objectmode) %(path)', ref]).split('\0').filter(Boolean);
+}
+
 // Every CHANGELOG.md tracked in the repository; the PR's own checkout is the source of truth.
 // Every changelog the PR could require: those in the head tree, plus a changelog that exists only on the base while its
 // service still has files at the head. A removed or renamed service has nothing left to log, so its changelog is not
 // required. NUL-delimited output keeps non-ASCII names intact.
-function changelogInventory(base, head = 'HEAD') {
-  // --full-tree: paths are root-relative from any directory, as the diff's are. The base is the merge base, so a
-  // changelog added to main after the branch forked is not required of the branch.
-  const headFiles = git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', head]).split('\0').filter(Boolean);
+function changelogInventory(base, head = 'HEAD', headFiles = treeFiles(head).map(entry => entry.slice(7))) {
+  // The base is the merge base, so a changelog added to main after the branch forked is not required of the branch.
   const mergeBase = base ? git(['merge-base', base, head]).trim() : null;
   const baseFiles = mergeBase ? git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', mergeBase]).split('\0').filter(Boolean) : [];
   // A root CHANGELOG.md is not a P13 changelog (see GLOBAL_CHANGELOGS); only nested ones and docs/CHANGELOG.md count.
@@ -300,11 +348,16 @@ function main(argv) {
     const head = optionValue(rest, '--head') || 'HEAD';
     const files = parseNumstat(git(['diff', '--numstat', '-z', '--no-renames', `${base}...${head}`]));
     const body = process.env.PR_BODY || '';
-    const { live, removed, base: baseChangelogs } = changelogInventory(base, head);
+    const entries = treeFiles(head);
+    const regular = new Set(entries.filter(e => /^100(?:644|755) /.test(e)).map(e => e.slice(7)));
+    const counts = sizeCounts(files, designFileDiscount(files.map(f => f.path), head, regular));
+    const sizeErrors = checkSize(files, body, process.env, counts);
+    if (!sizeErrors.length) console.log(`brain-git-check: PR size (P11): ${counts.description}`);
+    const { live, removed, base: baseChangelogs } = changelogInventory(base, head, entries.map(e => e.slice(7)));
     return report([
       ...checkPrTitle(optionValue(rest, '--title') || process.env.PR_TITLE),
       ...checkBlastRadius(body),
-      ...checkSize(files, body),
+      ...sizeErrors,
       ...checkChangelog(files, [...live, ...removed], removed, baseChangelogs),
     ]);
   }
