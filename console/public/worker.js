@@ -75,7 +75,7 @@ function onShift(fs) {
   function row({f,a}) {
     const s = f.orchestrator.sessions?.find(s=>a.pane && s.workerPane===a.pane);
     const state = ({recent:'Recent activity',unknown:'Activity unknown',done:'Turn finished',idle:'Idle',blocked:'Waiting for input'})[a.status] || 'Activity unknown';
-    return `<div class="shift"><span><b>${esc(aliasOf(a))}</b> · ${esc(f.name)}<br><small>${esc(placement(f,a))}</small></span><span><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(s ? [s.ticket,s.title,a.persona].filter(Boolean).join(' · ') : `Checkout: ${checkoutLabel(f,a)}`)}</a>${s?` · <a href="#/${encodeURIComponent(f.id)}/orchestrator/sessions/S${s.id}">S${s.id}</a>`:' · no linked assignment'}</span><span>${state}<br><small>Pi write: ${localTime(a.activityAt)}</small></span></div>`;
+    return `<div class="shift"><span><b>${esc(aliasOf(a))}</b> · ${esc(f.name)}<br><small>${esc(placement(f,a))}</small></span><span><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(s ? [s.ticket,s.title,a.persona].filter(Boolean).join(' · ') : `Checkout: ${checkoutLabel(f,a)}`)}</a>${s?'':' · no linked assignment'}</span><span>${state}<br><small>Pi write: ${localTime(a.activityAt)}</small></span></div>`;
   }
   const recent=placements.filter(({a})=>a.status==='recent');
   const unknown=placements.filter(({a})=>!['recent','idle','done'].includes(a.status));

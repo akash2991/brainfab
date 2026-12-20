@@ -121,9 +121,20 @@ function sessions(agentRows, generationRows, factories, tools = null) {
 
 async function collect(factories, now = Date.now()) {
   const [gen, agents, tools] = await Promise.all([observations('GENERATION', now), observations('AGENT', now), observations('TOOL', now).catch(() => null)]);
+  const {workLedger,projectMap} = require('../work-ledger');
+  const rows=[...agents.rows,...gen.rows,...(tools?.rows || [])];
+  const aliases=projectMap(factories,new Set(rows.map(o=>o.metadata?.projectName)));
+  const projects=new Map(factories.map(f=>[f.id,f.langfuseProject]));
+  for (const o of rows) {
+    const id=aliases.get(o.metadata?.projectName);
+    if (id) o.metadata={...o.metadata,projectName:projects.get(id)};
+  }
+  const ledger=workLedger(factories,rows,now);
+  const perFactory=summarize(gen.rows,factories,now);
+  for (const f of factories) Object.assign(perFactory[f.id],{ledger:ledger[f.id],toolCoverage:tools ? (tools.truncated?'partial':'available') : 'unknown'});
   return {
     windowDays: WINDOW_DAYS, truncated: gen.truncated || agents.truncated, baseUrl: gen.baseUrl,
-    perFactory: summarize(gen.rows, factories, now), sessions: sessions(agents.rows, gen.rows, factories, tools?.rows).map(n => ({...n, partial: Boolean(gen.truncated || agents.truncated || tools?.truncated)})),
+    perFactory, sessions: sessions(agents.rows, gen.rows, factories, tools?.rows).map(n => ({...n, partial: Boolean(gen.truncated || agents.truncated || tools?.truncated)})),
   };
 }
 
