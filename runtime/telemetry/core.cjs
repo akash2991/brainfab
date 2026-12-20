@@ -254,12 +254,14 @@ function checkoutAt(dir) {
           if (!fs.lstatSync(gitDir).isDirectory()) return { root: dir };
         } else if (!stat.isDirectory()) return { root: dir };
         const commonPointer = readGitMetadata(path.join(gitDir, 'commondir'));
-        const common = commonPointer === null ? gitDir : path.resolve(gitDir, commonPointer);
+        const common = commonPointer === null ? null : path.resolve(gitDir, commonPointer);
         const head = readGitMetadata(path.join(gitDir, 'HEAD')) || '';
         const ref = /^ref:[ \t]*refs\/heads\/(.+)$/.exec(head)?.[1];
         // A missing or unsupported HEAD is not evidence of detachment. Recognize the
         // detached object-ID form without keeping it or reading the object database.
-        const project = path.basename(common) === '.git' ? path.dirname(common) : common;
+        // A submodule or a checkout with a separate Git dir can have a .git pointer but
+        // no commondir. Its metadata path is not another checkout.
+        const project = common === null ? dir : path.basename(common) === '.git' ? path.dirname(common) : common;
         if (ref && !/[\x00-\x20\x7f~^:?*\\\[]|\.\.|@\{|\.$/.test(ref) &&
             ref.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'))) {
           return { root: dir, project, branch: ref.slice(0, 200) };

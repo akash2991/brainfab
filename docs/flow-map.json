@@ -1169,6 +1169,12 @@
           ""
         ],
         [
+          "After explicit Pi package setup, re-read the bounded effective profile and require an enabled bootstrap without conflicting legacy settings; keep unrelated edits",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
           "Admit a checkpoint within the 2,048-file / 32 MiB adapter cap, reclaiming expired unreferenced state first",
           "det",
           "runtime/langfuse/flow.cjs",
@@ -1347,7 +1353,7 @@
           ""
         ],
         [
-          "Derive checkout only from supported session location, distinguish detach from an unreadable HEAD, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
+          "Derive checkout only from supported session location; use the checkout root for external Git metadata without commondir, distinguish detach from unreadable HEAD, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
           "det",
           "runtime/telemetry/core.cjs",
           ""
@@ -1366,6 +1372,12 @@
         ],
         [
           "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events, count continuations and compactions from native evidence, and report only unconfirmed launch matches",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Keep Claude compaction in the same occupancy window and Stop continuation; clear idle gaps across Claude and Codex process resumes without resetting totals",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1431,7 +1443,7 @@
           ""
         ],
         [
-          "Check history without target execution; require attributable in-scope session cwd even at the Git root, and positive non-Git evidence on both sides",
+          "Check history without target execution; validate the installed registry independently of the collector, fall back only when absent, and require in-scope session cwd and positive non-Git evidence",
           "det",
           "scripts/agent-brain.js",
           ""

@@ -505,6 +505,38 @@ test('Claude counts one turn across Stop hook continuations and keeps the latest
   assert.equal(Object.hasOwn(native(2, 'SubagentStop', { agent_id: 'child', stop_hook_active: true }), 'stopHookActive'), false);
 });
 
+test('Claude and Codex resume without shutdown clears only the gap across the restart', () => {
+  for (const harness of ['claude', 'codex']) {
+    const at = (sec, native, fields = {}) => ({ t: new Date(sec * 1000).toISOString(), ...core.normalize(harness, {
+      hook_event_name: native, session_id: 'resumed-session', ...fields,
+    }) });
+    const events = [at(0, 'SessionStart', { source: 'startup' }), at(1, 'UserPromptSubmit'),
+      at(3, 'Stop', { stop_hook_active: false, turn_id: 'first-turn' }), at(20, 'SessionStart', { source: 'resume' }),
+      at(22, 'UserPromptSubmit'), at(23, 'Stop', { stop_hook_active: false, turn_id: 'second-turn' }), at(26, 'UserPromptSubmit')];
+    const [resumed] = summarize(events);
+    assert.deepEqual([resumed.prompts, resumed.turns, resumed.promptGapMs, resumed.ended], [3, 2, 3_000, false], harness);
+  }
+});
+
+test('Claude compact starts preserve a continued Stop and the original pane occupancy', () => {
+  const at = (seconds, native, fields = {}, session = 'compacted-child') => ({
+    t: new Date(seconds * 1000).toISOString(), ...(session === 'compacted-child' && { pane: 'w1:p2' }),
+    ...core.normalize('claude', { hook_event_name: native, session_id: session, ...fields }),
+  });
+  const compact = at(110, 'SessionStart', { source: 'compact' });
+  const launch = at(111, 'PostToolUse', { tool_name: 'Bash', tool_input: { command: 'herdr agent start child --kind claude --pane w1:p2' } }, 'caller');
+  const [start, prompt, stop] = [at(100, 'SessionStart', { source: 'startup' }), at(101, 'UserPromptSubmit'), at(103, 'Stop', { stop_hook_active: false })];
+  const [continued, next] = [at(115, 'Stop', { stop_hook_active: true }), at(120, 'UserPromptSubmit')];
+  const child = events => summarize(events).find(summary => summary.session === 'compacted-child');
+  assert.equal(compact.sessionOrigin, 'reopen', 'historical compact records still carry this origin marker');
+  const active = child([start, prompt, stop, compact, launch, continued, next]);
+  assert.deepEqual([active.turns, active.prompts, active.promptGapMs, active.unconfirmedSpawnFrom], [1, 2, 5_000, 'caller']);
+  const firstSeen = child([{ ...compact, sessionOrigin: 'fresh' }, launch, next]);
+  assert.equal(firstSeen.unconfirmedSpawnFrom, undefined, 'a compact-only first observation is not a launch');
+  const ended = child([start, prompt, stop, at(105, 'SessionEnd'), compact]);
+  assert.equal(ended.ended, true, 'compaction alone does not reopen a closed process');
+});
+
 test('Claude counts compaction completions, not blocked attempts or historical PreCompact records', () => {
   const session_id = 'compact-session';
   const t = new Date(0).toISOString();
@@ -728,6 +760,28 @@ test('a linked worktree reports its own root and the main checkout as its projec
   gitAt(tree, 'checkout', '-q', '--detach');
   assert.deepEqual(core.checkout(tree), { root: tree, project: main, gitState: 'detached' });
   assert.deepEqual(core.checkout(tmpDir('bare')), { gitState: 'outside-checkout' });
+});
+
+test('external Git metadata without commondir belongs to the checkout, not the metadata directory', () => {
+  const outer = checkoutFixture('FAC-1-outer');
+  const fixtures = [
+    [path.join(outer, 'deps', 'child'), path.join(outer, '.git/modules/deps/child'), true],
+    [tmpDir('separate-git-checkout'), path.join(tmpDir('separate-git-storage'), '.git'), false],
+  ];
+  for (const [root, gitDir, relative] of fixtures) {
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(gitDir, { recursive: true });
+    fs.writeFileSync(path.join(root, '.git'), `gitdir: ${relative ? path.relative(root, gitDir) : gitDir}\n`);
+    const head = path.join(gitDir, 'HEAD');
+    fs.writeFileSync(head, 'ref: refs/heads/FAC-57-child\n');
+    assert.deepEqual(core.checkout(root), { root, project: root, branch: 'FAC-57-child' });
+    assert.equal(install.codexDeclarationNotice(root, install.TELEMETRY_PATH, harnesses.codex), null);
+    fs.writeFileSync(head, `${'a'.repeat(40)}\n`);
+    assert.deepEqual(core.checkout(root), { root, project: root, gitState: 'detached' });
+    fs.unlinkSync(head);
+    assert.deepEqual(core.checkout(root), { root });
+    assert.match(install.codexDeclarationNotice(root, install.TELEMETRY_PATH, harnesses.codex).message, /Cannot verify/);
+  }
 });
 
 test('Git attribution skips unsupported metadata using verified, nonblocking and bounded descriptor reads', async t => {
@@ -3123,6 +3177,52 @@ fs.lstatSync = (file, ...args) => {
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /Checkout inspection was inconclusive/);
   assert.match(unknown.stdout, /no event from a real session/);
+});
+
+test('historical onboarding uses the bounded installed custom registry without a collector', () => {
+  const target = checkoutFixture(), store = tmpDir('registry-only-history');
+  const runtime = path.join(target, install.TELEMETRY_PATH);
+  const registryFile = path.join(runtime, 'harnesses.json');
+  const customName = 'target-only';
+  const registry = readJson(path.join(ROOT, 'runtime/telemetry/harnesses.json'));
+  const custom = { ...registry.harnesses.claude, label: 'Target-only fixture', config: '.custom/hooks.json', layout: 'installation' };
+  registry.harnesses[customName] = custom;
+  writeJson(registryFile, registry);
+  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on' };
+  assert.ok(core.record(customName, { hook_event_name: 'SessionStart', session_id: 'synthetic-custom', cwd: target }, { env, entry: custom }));
+  assert.ok(core.record('pi', { event: 'session_start', sessionId: 'synthetic-pi', cwd: target }, { env }));
+
+  const guard = path.join(tmpDir('registry-only-spy'), 'preload.cjs');
+  fs.writeFileSync(guard, `const Module = require('node:module');
+const load = Module._load;
+const target = ${JSON.stringify(target)};
+Module._load = function (request, parent, ...args) {
+  if (request.startsWith(target + '/') || parent?.filename?.startsWith(target + '/')) throw new Error('unexpected target module execution');
+  return load.call(this, request, parent, ...args);
+};
+const telemetry = require(${JSON.stringify(path.join(ROOT, 'scripts/lib/telemetry-install.js'))});
+telemetry.probe = () => { throw new Error('unexpected probe'); };\n`);
+  const run = (name, ...flags) => cli(ROOT, ['onboard', name, '--target', target, ...flags], { ...env, NODE_OPTIONS: `--require=${guard}` });
+  const before = treeSnapshot(target);
+  const check = run(customName, '--check');
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /^target-only: 1 events from 1 sessions/);
+  assert.deepEqual(treeSnapshot(target), before);
+  const noRegistration = run(customName);
+  assert.equal(noRegistration.status, 2);
+  assert.match(noRegistration.stderr, /No telemetry runtime/);
+  assert.deepEqual(treeSnapshot(target), before);
+
+  for (const malformed of ['not JSON', '{"formats":{},"harnesses":null}', ' '.repeat(128 * 1024 + 1)]) {
+    fs.writeFileSync(registryFile, malformed);
+    const refused = run('pi', '--check');
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /Invalid telemetry registry|Telemetry registry must be a regular file/);
+    assert.equal(refused.stdout, '', 'an invalid present registry does not fall back to the release registry');
+    assert.equal(fs.readFileSync(registryFile, 'utf8'), malformed);
+  }
+  fs.unlinkSync(registryFile);
+  assert.equal(run('pi', '--check').status, 0, 'an absent registry falls back to the release registry');
 });
 
 test('onboard --check rejects a stale event even in the oldest selected day shard', () => {

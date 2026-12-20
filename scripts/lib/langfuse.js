@@ -18,7 +18,7 @@ const CLAUDE_HOOK_COMMAND = 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-
 // PreToolUse binds a subagent dispatch to its caller and marks a skill call;
 // other tools are timed by PostToolUse and the transcript.
 const { HOOK_EVENTS, HOOK_MATCHERS } = require('../../runtime/langfuse/claude.cjs');
-const OLD_PI = /^npm:@langfuse\/pi-observability-plugin(?:@|$)/;
+const OLD_PI = /^npm:\s*@langfuse\/pi-observability-plugin(?:@|\s*$)/;
 const OLD_CLAUDE = /^langfuse-observability@/;
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const sourceOf = entry => typeof entry === 'string' ? entry : entry?.source;
@@ -46,6 +46,46 @@ function piEnvironment(agentDir) {
   return { ...env, PI_CODING_AGENT_DIR: agentDir };
 }
 
+function validatePiSettings(settings) {
+  for (const key of ['packages', 'extensions']) if (settings[key] !== undefined && !Array.isArray(settings[key])) throw new Error('Invalid Pi resource settings');
+  if ((settings.packages || []).some(entry => typeof sourceOf(entry) !== 'string')) throw new Error('Invalid Pi package entry');
+  if ((settings.extensions || []).some(value => typeof value !== 'string')) throw new Error('Invalid Pi extension entry');
+  if ((settings.extensions || []).some(value => !value.startsWith('-') && value.includes('@langfuse/pi-observability-plugin'))) {
+    throw new Error('A direct legacy Pi Langfuse extension conflicts with protected tracing. Disable it explicitly first.');
+  }
+}
+
+function verifyPiBootstrap(target, settings, bootstrap) {
+  const file = settings.snapshots.globalPi.file;
+  try {
+    // Pi can create the profile during install. Verify the resulting path without following
+    // project-directory symlinks or requiring its previously absent directories to stay absent.
+    const scope = isWithin(target, file) ? projectSettingsScope(target) : null;
+    const { value: current } = readProjectedSettings(scope, null, file, null);
+    if (!current) throw new Error('Pi profile is missing');
+    validatePiSettings(current);
+    if ((current.packages || []).some(entry => OLD_PI.test(sourceOf(entry)))) throw new Error('Legacy Pi package remains');
+    // Pi stores local package paths relative to the user agent directory. Accept its usual
+    // unfiltered form and an explicit exact inclusion; refuse ambiguous filters/duplicates.
+    const matches = (current.packages || []).filter(entry => {
+      const source = sourceOf(entry).trim();
+      if (!source || /^(?:npm|git|github|https?|ssh|file|builtin):/i.test(source) || source.startsWith('~')) return false;
+      return path.relative(bootstrap, path.resolve(settings.agentDir, source)) === '';
+    });
+    if (matches.length !== 1) throw new Error('Pi bootstrap declaration is missing or ambiguous');
+    const [entry] = matches;
+    if (typeof entry !== 'string') {
+      const { autoload, extensions } = entry;
+      const enabled = autoload === undefined || autoload === true;
+      const includesBootstrap = extensions === undefined || (Array.isArray(extensions) && extensions.length === 1 &&
+        ['bootstrap.js', '+bootstrap.js'].includes(extensions[0]));
+      if (!enabled || !includesBootstrap) throw new Error('Enabled Pi bootstrap is not established');
+    }
+  } catch (cause) {
+    throw new Error('Pi profile did not verify an enabled tracing bootstrap without the legacy exporter after package setup. Reconcile the profile and retry.', { cause });
+  }
+}
+
 function checkNativeSettings(target, options = {}, projected, scope = projectSettingsScope(target)) {
   const home = options.home || os.homedir();
   const agentDir = resolvePiProfile(target, home, options.agentDir || process.env.PI_CODING_AGENT_DIR);
@@ -71,13 +111,7 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
   if (Object.entries(local.enabledPlugins || {}).some(([key, enabled]) => OLD_CLAUDE.test(key) && enabled === true)) {
     throw new Error('Legacy Claude Langfuse is enabled by a local override. Disable that exporter before tracing setup.');
   }
-  for (const settings of [pi, globalPi]) {
-    for (const key of ['packages', 'extensions']) if (settings[key] !== undefined && !Array.isArray(settings[key])) throw new Error('Invalid Pi resource settings');
-    if ((settings.packages || []).some(entry => typeof sourceOf(entry) !== 'string')) throw new Error('Invalid Pi package entry');
-  }
-  for (const settings of [pi, globalPi]) if ((settings.extensions || []).some(value => typeof value === 'string' && !value.startsWith('-') && value.includes('@langfuse/pi-observability-plugin'))) {
-    throw new Error('A direct legacy Pi Langfuse extension conflicts with protected tracing. Disable it explicitly first.');
-  }
+  for (const settings of [pi, globalPi]) validatePiSettings(settings);
   for (const settings of [claude, local, globalClaude]) {
     for (const entries of Object.values(settings.hooks || {})) {
       if (!Array.isArray(entries)) throw new Error('Invalid native hook collection');
@@ -253,8 +287,12 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
     }
     const installed = run('pi', ['install', bootstrap], commandOptions);
     if (installed.error || installed.status !== 0) throw new Error('Project tracing configured, but the explicit user-level worktree bootstrap failed. Retry --langfuse --worktree-bootstrap after native Pi reconciliation.');
-    // The explicit Pi commands intentionally change this one input. Other inputs must still match.
-    expected.delete(settings.snapshots.globalPi.file);
+    // The subprocess may legitimately change user settings. Verify its actual result without
+    // restoring stale bytes or dropping checks for any other settings role at the same path.
+    const file = settings.snapshots.globalPi.file;
+    if (!Object.entries(settings.snapshots).some(([key, snapshot]) => key !== 'globalPi' && snapshot.file === file)) expected.delete(file);
+    revalidate();
+    verifyPiBootstrap(target, settings, bootstrap);
     revalidate();
   }
   const policyNotice = markerPolicy.captureMode === 'full-content'

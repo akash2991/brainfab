@@ -90,11 +90,13 @@ function onboard(opts) {
   const sourceRoot = telemetry.resolveTargetDirectory(SOURCE_ROOT);
   const source = target === sourceRoot;
   if (opts.like && !source) throw new Error('--like is only supported in the brain source checkout; define the harness there, commit the registry, and distribute it with agent-brain pull');
-  const dir = telemetry.telemetryDir(target, { source });
+  const dir = opts.check ? null : telemetry.telemetryDir(target, { source });
   if (!dir && !opts.check) throw new Error(`No telemetry runtime in ${target}: run \`agent-brain pull --target ${target}\` first`);
   const scope = opts.check ? null : projectSettingsScope(target);
   const definition = opts.like ? telemetry.planHarnessDefinition(sourceRoot, opts.harness, opts, scope) : null;
-  const { registry } = definition || (dir ? telemetry.readRegistry(target, dir) : telemetry.readRegistry(sourceRoot));
+  // History can outlive the collector. Only an absent registry falls back to the CLI's release.
+  const installed = opts.check && !source ? telemetry.readRegistry(target, telemetry.TELEMETRY_PATH, { allowMissing: true }) : null;
+  const { registry } = definition || installed || (dir ? telemetry.readRegistry(target, dir) : telemetry.readRegistry(sourceRoot));
   const names = opts.harness ? [opts.harness] : Object.keys(registry.harnesses);
   if (opts.check) {
     const { load } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));

@@ -34,13 +34,17 @@ function reports(harness) {
   return new Set(Object.values(core.REGISTRY.harnesses[harness]?.events || {}));
 }
 
+function isClaudeCompactStart(event) {
+  return event.harness === 'claude' && event.event === 'session.start' && event.source === 'compact';
+}
+
 // These intervals are only for tentative launch matches. A late event after shutdown may still count
 // toward session totals, but only a native start can reopen a pane's observed occupancy.
 function observeOccupancy(windows, event, at) {
   let window = windows.at(-1);
-  if (!window || event.event === 'session.start') {
+  const nativeStart = event.event === 'session.start' && !isClaudeCompactStart(event);
+  if (!window || nativeStart) {
     if (window && window.closedAt === undefined) window.closedAt = at;
-    const nativeStart = event.event === 'session.start';
     const reopen = nativeStart && (event.sessionOrigin === 'reopen' || ['resume', 'reload'].includes(event.reason) ||
       ['resume', 'compact'].includes(event.source));
     window = { start: at, end: at, origin: !window, fresh: nativeStart && event.sessionOrigin === 'fresh' && !reopen };
@@ -263,10 +267,14 @@ function summarize(events) {
       for (const key of ['pane', 'tab', 'workspace', 'model']) if (event[key]) s[key] = event[key];
     }
     if (s.blockedSince !== null && event.event !== 'permission' && event.event !== 'notify') { s.blockedMs += at - s.blockedSince; s.blockedSince = null; }
+    // A resume can arrive without its predecessor's shutdown; don't measure across processes.
+    // Claude's post-compaction start is not a restart, even in older records marked `reopen`.
+    const processStart = event.event === 'session.start' && !isClaudeCompactStart(event) && !sharedChild;
+    if (processStart) s.idleSince = null;
     if (piRun) observePiRun(s, event, at);
     else if (s.continuations) observeExecution(s, event, at);
     else if (event.event === 'prompt' || (event.event === 'invoke' && s.awaitingPrompt)) countPrompt(s, at);
-    if (stopHookContinuations && !sharedChild && ['prompt', 'session.start', 'session.end'].includes(event.event)) s.firstStopSeen = false;
+    if (stopHookContinuations && !sharedChild && (processStart || ['prompt', 'session.end'].includes(event.event))) s.firstStopSeen = false;
     if (ownTurnEnd && !s.continuations) {
       if (stopHookContinuations) {
         // A Claude Stop with an active Stop hook continues an earlier Stop, not a new turn.
@@ -287,7 +295,7 @@ function summarize(events) {
     if (event.event === compaction && s.compactions !== undefined) s.compactions += 1;
     if (event.event === 'subagent.start' && s.subagents !== undefined) s.subagents += 1;
     if (s.ended !== undefined) {
-      if (event.event === 'session.start') s.ended = false; // Resume or reload keeps the previous activity totals.
+      if (processStart) s.ended = false; // Resume or reload keeps the previous activity totals.
       if (event.event === 'session.end') { s.ended = true; s.idleSince = null; }
     }
     if (event.event === 'tool' && s.tools !== undefined) {

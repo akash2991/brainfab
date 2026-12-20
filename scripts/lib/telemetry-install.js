@@ -87,11 +87,13 @@ function unsupportedReason() {
     : 'this platform lacks the safe file-open flags or POSIX ownership checks required by telemetry';
 }
 
-function readRegistryBytes(file) {
+function readRegistryBytes(file, { allowMissing = false } = {}) {
   const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = fs.constants;
   if (!O_NONBLOCK || !O_NOFOLLOW) throw new Error(`Cannot safely open telemetry registry: ${file}`);
   const unsupported = () => new Error(`Telemetry registry must be a regular file of at most ${MAX_REGISTRY_BYTES} bytes: ${file}`);
-  const observed = fs.lstatSync(file);
+  let observed;
+  try { observed = fs.lstatSync(file); }
+  catch (error) { if (allowMissing && error.code === 'ENOENT') return null; throw error; }
   const supported = stat => stat.isFile() && stat.size > 0 && stat.size <= MAX_REGISTRY_BYTES;
   if (!supported(observed)) throw unsupported();
   const fd = fs.openSync(file, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
@@ -105,14 +107,18 @@ function readRegistryBytes(file) {
   } finally { fs.closeSync(fd); }
 }
 
-function readRegistry(root, dir = SOURCE_PATH) {
+function readRegistry(root, dir = SOURCE_PATH, options) {
   const file = path.join(root, dir, 'harnesses.json');
-  const bytes = readRegistryBytes(file);
+  const bytes = readRegistryBytes(file, options);
+  if (bytes === null) return null;
   let registry;
   try { registry = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)); }
   catch { throw new Error(`Invalid telemetry registry JSON: ${file}`); }
+  const invalidShape = () => new Error(`Invalid telemetry registry structure: ${file}`);
+  if (!isObject(registry) || !isObject(registry.harnesses) || !isObject(registry.formats)) throw invalidShape();
   const configs = new Set();
   for (const [name, entry] of Object.entries(registry.harnesses)) {
+    if (!isObject(entry)) throw invalidShape();
     if (!HARNESS_NAME.test(name)) throw new Error(`Invalid harness name in the registry: ${name}`);
     if (!Object.hasOwn(registry.formats, entry.format)) throw new Error(`Harness ${name} names an unknown hook format: ${entry.format}`);
     validateConfigPath(entry.config, `Harness ${name} config`, name, entry);
@@ -132,7 +138,7 @@ function resolveTargetDirectory(target) {
   return resolved;
 }
 
-// A project uses its installed registry, not an unrelated source checkout's newer definitions.
+// Registration and probes need the collector; historical checks only need the registry.
 function telemetryDir(target, { source = false } = {}) {
   const dir = source ? SOURCE_PATH : TELEMETRY_PATH;
   try { return fs.statSync(path.join(target, dir, 'collect.cjs')).isFile() ? dir : null; }

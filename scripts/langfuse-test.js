@@ -118,15 +118,63 @@ test('cache preparation uses release manifests and bootstrap bytes, never the di
 });
 
 test('user bootstrap and legacy-user-package removal require explicit option', t => {
-  const f = fixture(t); runtime(f.target); const calls = []; const run = runner(calls);
-  write(path.join(f.options.agentDir, 'settings.json'), { theme: 'dark', packages: [LEGACY_PI_PACKAGE, 'npm:keep'] });
-  installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true });
+  const f = fixture(t); runtime(f.target); const calls = []; const native = runner(calls);
+  const profile = path.join(f.options.agentDir, 'settings.json');
+  write(profile, { theme: 'dark', packages: [LEGACY_PI_PACKAGE, 'npm:keep'] });
+  let bootstrap;
+  const run = (command, args, options) => {
+    const result = native(command, args, options);
+    if (command === 'pi' && args[0] === 'remove') write(profile, { ...json(profile), packages: ['npm:keep'] });
+    if (command === 'pi' && args[0] === 'install') {
+      bootstrap = path.relative(f.options.agentDir, args[1]);
+      write(profile, { ...json(profile), theme: 'updated concurrently', packages: ['npm:keep', bootstrap] });
+    }
+    return result;
+  };
+  assert.match(installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }), /user bootstrap installed/);
   const guard = json(path.join(f.target, '.pi/settings.json')).packages.find(entry => entry.source === LEGACY_PI_PACKAGE);
   assert.equal(guard.autoload, false); assert.deepEqual(guard.extensions, []);
   assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'remove' && args[1] === LEGACY_PI_PACKAGE && !args.includes('--local')));
   assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'install' && args[1].endsWith('/bootstrap') && !args.includes('--local')));
-  assert.deepEqual(json(path.join(f.options.agentDir, 'settings.json')), { theme: 'dark', packages: [LEGACY_PI_PACKAGE, 'npm:keep'] }, 'mock runner has no implicit file edits');
+  assert.deepEqual(json(profile), { theme: 'updated concurrently', packages: ['npm:keep', bootstrap] }, 'post-verification preserves unrelated edits');
   for (const [, args] of calls) assert.ok(!args.includes('--approve') && !args.includes('--api-key'));
+});
+
+test('zero-exit Pi package setup must leave an enabled bootstrap and no legacy exporter', t => {
+  for (const [scenario, resultSettings] of [
+    ['absent profile', () => null],
+    ['unknown package', () => ({ packages: ['npm:unrelated'] })],
+    ['disabled bootstrap', source => ({ packages: [{ source, autoload: false, extensions: [] }] })],
+    ['filtered bootstrap', source => ({ packages: [{ source, extensions: ['-bootstrap.js'] }] })],
+    ['legacy package', source => ({ packages: [source, LEGACY_PI_PACKAGE] })],
+    ['legacy extension', source => ({ packages: [source], extensions: ['/fixture/@langfuse/pi-observability-plugin/inert.js'] })],
+    ['malformed profile', () => 'not JSON'],
+    ['oversized profile', () => ' '.repeat(1024 * 1024 + 1)],
+    ['enabled exact filter', source => ({ packages: [{ source, autoload: true, extensions: ['+bootstrap.js'] }] })],
+    ['other settings drift', source => ({ packages: [source] })],
+  ]) {
+    const f = fixture(t); runtime(f.target); const native = runner();
+    // A first package install may create the target-relative Pi profile directory.
+    const agentDir = scenario === 'enabled exact filter' ? 'new-profile' : f.options.agentDir;
+    const profile = path.resolve(f.target, agentDir, 'settings.json');
+    let written;
+    const run = (command, args, options) => {
+      if (command === 'pi' && args[0] === 'install') {
+        written = resultSettings(args[1]);
+        if (written !== null) write(profile, written);
+        if (scenario === 'other settings drift') write(path.join(f.options.claudeDir, 'settings.json'), { fixture: 'unrelated edit' });
+      }
+      return native(command, args, options);
+    };
+    const setup = () => installLangfuse(f.target, run, { ...f.options, agentDir, worktreeBootstrap: true });
+    if (scenario === 'enabled exact filter') assert.match(setup(), /user bootstrap installed/);
+    else if (scenario === 'other settings drift') {
+      assert.throws(setup, { code: 'NATIVE_SETTINGS_CONFLICT' });
+      assert.deepEqual(json(path.join(f.options.claudeDir, 'settings.json')), { fixture: 'unrelated edit' });
+    } else assert.throws(setup, /Pi profile did not verify an enabled tracing bootstrap/, scenario);
+    if (written === null) assert.equal(fs.existsSync(profile), false);
+    else assert.equal(fs.readFileSync(profile, 'utf8'), typeof written === 'string' ? written : JSON.stringify(written));
+  }
 });
 
 test('preflight requires both current CLIs, but no Python/uv runtime', t => {
@@ -269,23 +317,28 @@ test('the effective Pi profile is checked and pinned for target-relative and til
     write(path.join(wrong, 'settings.json'), { theme: 'decoy' });
     write(path.join(other, 'settings.json'), { theme: 'unselected' });
     write(preload, `const fs = require('node:fs');
+const path = require('node:path');
 const cp = require('node:child_process');
 const run = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
   if (command === 'pi') {
-    fs.appendFileSync(process.env.FIXTURE_LOG, JSON.stringify([args[0], options.cwd, options.env?.PI_CODING_AGENT_DIR, args[1]]) + '\\n');
+    const agentDir = options.env?.PI_CODING_AGENT_DIR;
+    fs.appendFileSync(process.env.FIXTURE_LOG, JSON.stringify([args[0], options.cwd, agentDir, args[1]]) + '\\n');
     if (args[0] === '--version') process.env.PI_CODING_AGENT_DIR = process.env.FIXTURE_OTHER;
+    if (args[0] === 'install' && !process.env.FIXTURE_BAD_RESULT) {
+      fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ packages: [path.relative(agentDir, args[1])] }));
+    }
     return { status: 0, stdout: '1.10.0' };
   }
   if (command === 'claude') return { status: 0, stdout: '2.1.304' };
   if (['npm', 'npm.cmd'].includes(command)) return { status: 0, stdout: '' };
   return run(command, args, options);
 };\n`);
-    const pull = (profileOverride = override) => spawnSync(process.execPath,
+    const pull = (profileOverride = override, badResult = '') => spawnSync(process.execPath,
       [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse', '--worktree-bootstrap'], {
         cwd: installer, encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home,
           CLAUDE_CONFIG_DIR: f.options.claudeDir, PI_CODING_AGENT_DIR: profileOverride,
-          NODE_OPTIONS: `--require=${preload}`, FIXTURE_OTHER: other, FIXTURE_LOG: log },
+          NODE_OPTIONS: `--require=${preload}`, FIXTURE_OTHER: other, FIXTURE_LOG: log, FIXTURE_BAD_RESULT: badResult },
       });
     write(profile, { extensions: ['/fixture/@langfuse/pi-observability-plugin/inert.js'] });
     const conflict = pull();
@@ -301,6 +354,12 @@ cp.spawnSync = (command, args, options) => {
     assert.equal(fs.existsSync(markerPath(f.target)), false);
 
     write(profile, { packages: [LEGACY_PI_PACKAGE] });
+    const inconsistent = pull(override, '1');
+    assert.equal(inconsistent.status, 2, inconsistent.stderr);
+    assert.match(inconsistent.stderr, /Pi profile did not verify an enabled tracing bootstrap/);
+    assert.doesNotMatch(inconsistent.stdout, /Brain tracing:|Legacy project exporters are disabled/);
+    assert.deepEqual(json(profile), { packages: [LEGACY_PI_PACKAGE] });
+    fs.unlinkSync(log);
     const stable = pull();
     assert.equal(stable.status, 0, `${override}: ${stable.stderr}`);
     assert.match(stable.stdout, /Brain tracing:.*metadata-only/);
