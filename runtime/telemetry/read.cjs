@@ -4,7 +4,7 @@
 // the lines core.cjs wrote; anything a harness cannot report stays absent instead of becoming a zero.
 
 const core = require('./core.cjs');
-const { readDayStatus, sessionLocation, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, ticketIn } = core;
+const { visitDayLines, sessionLocation, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, ticketIn } = core;
 
 const DAY = 24 * 3600 * 1000;
 const SPAWN_LEAD_MS = 10 * 60 * 1000;
@@ -23,24 +23,26 @@ function historyList(value, accepts) {
   return entries;
 }
 
-function loadHistory({ days = 7, env = process.env, now = Date.now() } = {}) {
-  const events = [];
+function scanHistory(visit, { days = 7, env = process.env, now = Date.now() } = {}) {
   let unreadableShards = 0;
   const cutoff = now - days * DAY;
-  if (!Number.isFinite(cutoff) || !Number.isFinite(+now) || cutoff > now) return { events, unreadableShards };
+  if (!Number.isFinite(cutoff) || !Number.isFinite(+now) || cutoff > now) return unreadableShards;
   for (let shard = Math.floor(cutoff / DAY) * DAY; shard <= now; shard += DAY) {
-    const { status, body } = readDayStatus(shard, env);
+    const status = visitDayLines(shard, env, line => {
+      let event;
+      try { event = JSON.parse(line); } catch { return; } // A torn or foreign line is skipped.
+      if (typeof event?.event !== 'string' || typeof event.t !== 'string') return;
+      const at = Date.parse(event.t);
+      if (at >= cutoff && at <= now) visit(event, at);
+    });
     if (status === 'unreadable') unreadableShards++;
-    if (status !== 'read') continue;
-    for (const line of body.split('\n')) {
-      if (!line) continue;
-      try {
-        const event = JSON.parse(line);
-        const at = Date.parse(event?.t);
-        if (typeof event?.event === 'string' && at >= cutoff && at <= now) events.push(event);
-      } catch { /* a torn or foreign line is skipped */ }
-    }
   }
+  return unreadableShards;
+}
+
+function loadHistory(options) {
+  const events = [];
+  const unreadableShards = scanHistory(event => events.push(event), options);
   events.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
   return { events, unreadableShards };
 }
@@ -290,17 +292,17 @@ function summarize(events) {
       (event.event === 'session.start' || ownTurnEnd || event.event === 'session.end')) {
       s.ended = false;
     }
-    const window = observeOccupancy(s.occupancy, event, at, startsProcess);
-    if (event.pane) {
-      if (window) {
-        if (!occupancyByPane.has(event.pane)) occupancyByPane.set(event.pane, new Map());
-        occupancyByPane.get(event.pane).set(window, s);
-      }
-      if (s.pane && s.pane !== event.pane) s.changedPane = true;
-    }
-    // A Claude child can run in a different checkout under the same session ID. Keep its
-    // activity in the totals without having it establish or invalidate the owner's context.
+    // A shared-session child contributes activity, not owner occupancy or attribution.
+    // Separate Codex child sessions still index their own observed panes.
     if (!sharedChild) {
+      const window = observeOccupancy(s.occupancy, event, at, startsProcess);
+      if (event.pane) {
+        if (window) {
+          if (!occupancyByPane.has(event.pane)) occupancyByPane.set(event.pane, new Map());
+          occupancyByPane.get(event.pane).set(window, s);
+        }
+        if (s.pane && s.pane !== event.pane) s.changedPane = true;
+      }
       updateAttribution(s, event);
       for (const key of ['pane', 'tab', 'workspace', 'model']) if (event[key]) s[key] = event[key];
     }
@@ -398,4 +400,4 @@ function summarize(events) {
   return list.sort((a, b) => b.end - a.end);
 }
 
-module.exports = { load, loadHistory, summarize, reports, hasContinuationStop, promptSignal };
+module.exports = { load, loadHistory, scanHistory, summarize, reports, hasContinuationStop, promptSignal };

@@ -660,7 +660,7 @@ function withStoreFile(now, env, write, use) {
     if (!verifyDarwinPermissions('descriptor', uid, [], fd)) return null;
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.uid !== uid || stat.nlink !== 1 || (stat.mode & 0o7177)) return null;
-    return use(fd);
+    return use(fd, stat);
   } finally { fs.closeSync(fd); }
 }
 
@@ -687,6 +687,46 @@ function readDay(now, env) {
   return readDayStatus(now, env).body ?? null;
 }
 
+// Read only from the verified descriptor, up to its observed size. Buffer raw bytes so
+// a UTF-8 character split across chunks is decoded once, after a whole line is assembled.
+function visitDayLines(now, env, visit) {
+  try {
+    const result = withStoreFile(now, env, false, (fd, stat) => {
+      let remaining = stat.size;
+      if (!Number.isSafeInteger(remaining) || remaining < 0) return false;
+      const chunk = Buffer.allocUnsafe(16 * 1024);
+      const line = Buffer.allocUnsafe(MAX_LINE - 1); // The writer's limit includes the newline.
+      let length = 0, oversized = false;
+      const emit = () => {
+        if (!oversized && length) visit(line.toString('utf8', 0, length));
+        length = 0;
+        oversized = false;
+      };
+      while (remaining > 0) {
+        const count = fs.readSync(fd, chunk, 0, Math.min(chunk.length, remaining), null);
+        if (count === 0) return false; // An observed shard was truncated during the scan.
+        remaining -= count;
+        const bytes = chunk.subarray(0, count);
+        for (let start = 0; start < count;) {
+          const newline = bytes.indexOf(0x0a, start);
+          const end = newline < 0 ? count : newline;
+          if (!oversized) {
+            if (end - start > line.length - length) oversized = true;
+            else length += bytes.copy(line, length, start, end);
+          }
+          if (newline >= 0) emit();
+          start = end + 1;
+        }
+      }
+      emit(); // Older valid records without a trailing newline are still readable.
+      return true;
+    });
+    if (result === ABSENT_SHARD) return 'absent';
+    if (result === true) return 'read';
+  } catch { /* Unsafe, changed or otherwise unreadable; already visited lines remain evidence. */ }
+  return 'unreadable';
+}
+
 // Minimize metadata before it is persisted or handed off. Never throws into a harness callback.
 function prepareRecord(harness, payload, options = {}) {
   try {
@@ -709,4 +749,4 @@ function record(harness, payload, options = {}) {
   return event && append(event, options) ? event : null;
 }
 
-module.exports = { SCHEMA, get REGISTRY() { return nativeRegistry(); }, classify, checkout, ticketIn, derive, normalize, storeDir, storeFile, append, readDay, readDayStatus, prepareRecord, record, sessionLocation, physicalDirectory, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, usesPinnedLauncher };
+module.exports = { SCHEMA, get REGISTRY() { return nativeRegistry(); }, classify, checkout, ticketIn, derive, normalize, storeDir, storeFile, append, readDay, readDayStatus, visitDayLines, prepareRecord, record, sessionLocation, physicalDirectory, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, usesPinnedLauncher };

@@ -24,6 +24,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Pi failed or aborted compaction clears the pending idle gap without counting a completion or recording compaction content. Pull and onboarding reject incomplete `sessionStart` contracts. Continuation-based prompt summaries and coverage require a usable native `Stop` for invocation-derived prompts and keep direct input signals.
 - FAC-57 — Onboarding probes only known native tool payloads, and `onboard --check` distinguishes absent history from unreadable shards and qualifies partial counts. Continuation summaries discard pending invocation and attempt evidence on an owner restart while preserving uncertainty and measured activity.
 - FAC-57 — Telemetry preflight requires the built-in Pi adapter's native settings path and accepts optional registry notes only as an array of strings. Probe validation still rejects retained command text but does not mistake verified checkout path metadata for a leak.
+- FAC-57 — `onboard --check` streams bounded lines and aggregates only selected in-scope evidence, even when a day contains unrelated traffic. Shared-session Claude child events still count as activity but cannot change the owner's pane occupancy or tentative launch matches.
 
 ## 2.1.1 - 2026-12-21
 

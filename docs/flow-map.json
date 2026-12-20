@@ -1456,7 +1456,7 @@
           ""
         ],
         [
-          "Group summaries and match pane occupancy and tentative launches by harness plus native session ID; display the native IDs and discard ambiguous or cyclic links",
+          "Group summaries by harness and native session ID; exclude shared-session Claude children from owner occupancy, retain separate Codex child occupancy, and discard ambiguous or cyclic launch links",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1564,7 +1564,13 @@
           ""
         ],
         [
-          "Distinguish absent shards from shards that cannot be safely read; qualify counts and report incomplete historical coverage instead of inferring no delivery",
+          "Stream bounded lines from each verified shard descriptor up to its observed size; skip oversized lines and distinguish absence from an unreadable shard",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Filter by selected harness and checkout while reading; retain only counts, session IDs, and the latest timestamp, and qualify incomplete history",
           "det",
           "scripts/agent-brain.js",
           ""

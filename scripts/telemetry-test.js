@@ -1000,6 +1000,44 @@ test('Claude child worktrees contribute activity without moving their owner; ind
   assert.deepEqual(attribution(independent.get('codex-child')), attribution(child));
 });
 
+test('shared Claude child rows cannot create or suppress tentative owner pane matches', () => {
+  const native = (seconds, harness, session, pane, hook_event_name, fields = {}) => ({
+    ...core.normalize(harness, { hook_event_name, session_id: session, ...fields }),
+    t: new Date(seconds * 1000).toISOString(), ...(pane ? { pane } : {}),
+  });
+  const launch = seconds => native(seconds, 'claude', 'caller', 'w1:p1', 'PostToolUse', {
+    tool_name: 'Bash', tool_input: { command: 'herdr agent start worker --kind claude --pane w1:p2' },
+  });
+  const owner = pane => native(100, 'claude', 'owner', pane, 'SessionStart', { source: 'startup' });
+  const childTool = (seconds, pane) => native(seconds, 'claude', 'owner', pane, 'PostToolUseFailure', {
+    agent_id: 'shared-child', tool_name: 'Bash', tool_input: { command: 'npm test' },
+  });
+  const childStart = native(101, 'claude', 'owner', 'w1:p2', 'SubagentStart', { agent_id: 'shared-child' });
+  const summary = rows => new Map(summarize(rows).map(row => [row.session, row]));
+  const noOwnerPane = summary([launch(99), owner(), childStart, childTool(102, 'w1:p2')]).get('owner');
+  assert.equal(noOwnerPane.pane, undefined);
+  assert.equal(Object.hasOwn(noOwnerPane, 'unconfirmedSpawnFrom'), false, 'only the child observed this pane');
+  assert.deepEqual([noOwnerPane.subagents, noOwnerPane.tools, noOwnerPane.testFails], [1, 1, 1]);
+
+  for (const rows of [
+    [childTool(97, 'w1:p9'), launch(99), owner('w1:p2')], // A child cannot consume the first occupancy window.
+    [launch(99), owner('w1:p2'), childTool(102, 'w1:p9')], // A child cannot mark the owner's pane changed.
+    [owner('w1:p2'), childTool(102, 'w1:p9'), native(103, 'claude', 'owner', 'w1:p9', 'SessionEnd', { agent_id: 'shared-child' }), launch(104)],
+  ]) {
+    const match = summary(rows).get('owner');
+    assert.equal(match.pane, 'w1:p2');
+    assert.equal(match.unconfirmedSpawnFrom, 'caller');
+    assert.deepEqual([match.tools, match.testFails], [1, 1]);
+  }
+
+  const separate = summary([launch(99), owner('w1:p2'),
+    native(101, 'codex', 'independent-child', 'w1:p2', 'SubagentStart', { agent_id: 'native-child' }),
+    native(102, 'codex', 'independent-child', 'w1:p2', 'SubagentStop', { agent_id: 'native-child', turn_id: 'child-turn' }),
+  ]);
+  assert.deepEqual([separate.get('independent-child').pane, separate.get('independent-child').turns], ['w1:p2', 1]);
+  assert.equal(Object.hasOwn(separate.get('owner'), 'unconfirmedSpawnFrom'), false, 'an independent child session still constrains pane occupancy');
+});
+
 test('tab ticket evidence survives a Git winner and updates only on observed tab changes or successful lookups', () => {
   const root = path.join(tmpDir('tab-ticket'), 'repo');
   fs.mkdirSync(path.join(root, '.git'), { recursive: true });
@@ -4166,6 +4204,61 @@ test('historical onboarding reports unattributed activity but requires an in-sco
   assert.equal(complete.status, 0, complete.stderr);
   assert.match(complete.stdout, /claude: 1 events from 1 sessions.*1 unattributed events/);
   assert.doesNotMatch(complete.stdout, /probe|different-checkout/);
+});
+
+test('onboard --check streams bounded lines and aggregates only in-scope selected evidence', () => {
+  const root = checkoutFixture(), target = path.join(root, 'quiet-🧪'), busy = path.join(root, 'busy');
+  for (const dir of [target, busy]) fs.mkdirSync(dir);
+  const store = tmpDir('chunked-history'), env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const now = Date.now() - 3000;
+  const at = ms => new Date(now + ms).toISOString();
+  const file = core.storeFile(now, env);
+  const event = { v: 1, harness: 'pi', session: 'in-scope', root, physicalCwd: target, cwd: target };
+  const newest = JSON.stringify({ ...event, event: 'prompt', t: at(0) });
+  const cut = Buffer.byteLength(newest.split('🧪')[0]) + 1; // Inside the first UTF-8 character in the path.
+  const lines = [
+    newest,
+    JSON.stringify({ ...event, physicalCwd: busy, session: 'other-checkout-path', event: 'tool', t: at(1000) }),
+    JSON.stringify({ ...event, harness: 'claude', session: 'unselected', event: 'tool', t: at(1500) }),
+    JSON.stringify({ ...event, padding: 'x'.repeat(3500), session: 'oversized', event: 'tool', t: at(2000) }),
+    JSON.stringify({ ...event, session: undefined, event: 'session.start', t: at(-500) }),
+    JSON.stringify({ ...event, event: 'session.start', t: at(-2000) }), // Valid final line without a newline.
+  ];
+  fs.writeFileSync(file, lines.join('\n'), { mode: 0o600 });
+  const stub = path.join(tmpDir('bounded-shard-reader'), 'preload.cjs');
+  fs.writeFileSync(stub, `const fs = require('node:fs');
+const { openSync, readSync, readFileSync, closeSync } = fs;
+let shard, offsetRead = 0;
+const boundary = ${Buffer.byteLength(newest) + 1};
+fs.openSync = (file, ...args) => {
+  const fd = openSync(file, ...args);
+  if (file === ${JSON.stringify(file)}) shard = fd;
+  return fd;
+};
+fs.readSync = (fd, buffer, offset, length, position) => {
+  if (fd !== shard) return readSync(fd, buffer, offset, length, position);
+  const fault = process.env.FIXTURE_READ_ERROR;
+  if (fault && offsetRead >= boundary) throw Object.assign(new Error('inert read error after first line'), { code: 'EIO' });
+  const count = Math.min(length, offsetRead === 0 ? ${cut} : 23, fault ? boundary - offsetRead : length);
+  const read = readSync(fd, buffer, offset, count, position);
+  offsetRead += read;
+  return read;
+};
+fs.readFileSync = (file, ...args) => {
+  if (file === shard || file === ${JSON.stringify(file)}) throw new Error('fixture requires descriptor chunk reads');
+  return readFileSync(file, ...args);
+};
+fs.closeSync = fd => { if (fd === shard) shard = undefined; return closeSync(fd); };\n`);
+  const checked = cli(ROOT, ['onboard', 'pi', '--check', '--target', target], { ...env, NODE_OPTIONS: `--require=${stub}` });
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(checked.stderr, '');
+  assert.equal(checked.stdout, `pi: 2 events from 1 sessions in the last 7 days (prompt 1, session.start 1); last at ${at(0)}; 1 unattributed events without a valid session ID\n`);
+  const partial = cli(ROOT, ['onboard', 'pi', '--check', '--target', target], {
+    ...env, NODE_OPTIONS: `--require=${stub}`, FIXTURE_READ_ERROR: '1',
+  });
+  assert.equal(partial.status, 0, 'the complete record before the read error remains evidence');
+  assert.match(partial.stderr, /Incomplete telemetry history: 1 day shard/);
+  assert.equal(partial.stdout, `pi: 1 events from 1 sessions in readable history from the last 7 days (prompt 1); last at ${at(0)}\n`);
 });
 
 test('onboard --check distinguishes unreadable history from absence and qualifies observed counts', () => {

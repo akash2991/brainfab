@@ -99,44 +99,49 @@ function onboard(opts) {
   const { registry } = definition || installed || (dir ? telemetry.readRegistry(target, dir) : telemetry.readRegistry(sourceRoot));
   const names = opts.harness ? [opts.harness] : Object.keys(registry.harnesses);
   if (opts.check) {
-    const { loadHistory } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
+    const { scanHistory } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'read.cjs'));
     const { checkout, sessionLocation, physicalDirectory, hasSessionId } = require(path.join(sourceRoot, telemetry.SOURCE_PATH, 'core.cjs'));
+    const selected = new Map();
+    for (const name of names) {
+      if (!Object.hasOwn(registry.harnesses, name)) throw new Error(`Unknown harness: ${name}. Known: ${Object.keys(registry.harnesses).join(', ')}`);
+      selected.set(name, { identified: 0, unassigned: 0, sessions: new Set(), kinds: new Map(), latestAt: -Infinity, latest: undefined });
+    }
     const { root, gitState } = checkout(target);
     const outsideCheckout = gitState === 'outside-checkout';
     if (!root && !outsideCheckout) console.warn('Checkout inspection was inconclusive; delivery cannot be verified for this target.');
-    const history = root || outsideCheckout ? loadHistory({ days: 7 }) : { events: [], unreadableShards: 0 };
-    const incomplete = history.unreadableShards > 0;
-    if (incomplete) console.warn(`Incomplete telemetry history: ${history.unreadableShards} day shard(s) could not be safely read. Counts cover readable history only.`);
-    const events = history.events.filter(event => {
-      if (!Object.hasOwn(registry.harnesses, event.harness)) return false;
+    const inScope = cwd => typeof cwd === 'string' && path.isAbsolute(cwd) && isWithin(target, cwd);
+    const belongsHere = event => {
       const location = sessionLocation(event, registry.harnesses[event.harness]);
       if (!location) return false;
       if (!root) {
         // Rootless records without an affirmative non-Git scan are ambiguous, even if their cwd fits.
-        return !location.root && event.gitState === 'outside-checkout' && typeof location.physicalCwd === 'string' &&
-          path.isAbsolute(location.physicalCwd) && isWithin(target, location.physicalCwd);
+        return !location.root && event.gitState === 'outside-checkout' && inScope(location.physicalCwd);
       }
       if (location.root !== root) return false;
-      const inScope = cwd => typeof cwd === 'string' && path.isAbsolute(cwd) && isWithin(target, cwd);
       if (location.physicalCwd !== undefined) return inScope(location.physicalCwd);
       // Matching roots alone were possible through an old hook-process fallback. Legacy cwd is
       // admissible only if it is the adapter's session cwd, already physical, and in the same checkout.
       // Old normalized paths at the 1024-character limit may be truncated, not exact identities.
       const { cwd } = location;
       return inScope(cwd) && cwd.length < 1024 && physicalDirectory(cwd) === cwd && checkout(cwd).root === root;
-    });
+    };
+    const unreadableShards = root || outsideCheckout ? scanHistory((event, at) => {
+      const stats = selected.get(event.harness);
+      if (!stats || !belongsHere(event)) return;
+      if (!hasSessionId(event.session)) { stats.unassigned++; return; }
+      stats.identified++;
+      stats.sessions.add(event.session);
+      stats.kinds.set(event.event, (stats.kinds.get(event.event) ?? 0) + 1);
+      if (at >= stats.latestAt) { stats.latestAt = at; stats.latest = event.t; }
+    }, { days: 7 }) : 0;
+    const incomplete = unreadableShards > 0;
+    if (incomplete) console.warn(`Incomplete telemetry history: ${unreadableShards} day shard(s) could not be safely read. Counts cover readable history only.`);
     let silent = 0;
-    for (const name of names) {
-      if (!Object.hasOwn(registry.harnesses, name)) throw new Error(`Unknown harness: ${name}. Known: ${Object.keys(registry.harnesses).join(', ')}`);
-      const mine = events.filter(event => event.harness === name);
-      const identified = mine.filter(event => hasSessionId(event.session));
-      const unassigned = mine.length - identified.length;
-      const kinds = new Map();
-      for (const event of identified) kinds.set(event.event, (kinds.get(event.event) ?? 0) + 1);
-      if (!identified.length) silent += 1;
+    for (const [name, { identified, unassigned, sessions, kinds, latest }] of selected) {
+      if (!identified) silent += 1;
       const period = incomplete ? 'in readable history from the last 7 days' : 'in the last 7 days';
-      const summary = identified.length
-        ? `${name}: ${identified.length} events from ${new Set(identified.map(event => event.session)).size} sessions ${period} (${[...kinds].map(([kind, count]) => `${kind} ${count}`).join(', ')}); last at ${identified.at(-1).t}`
+      const summary = identified
+        ? `${name}: ${identified} events from ${sessions.size} sessions ${period} (${[...kinds].map(([kind, count]) => `${kind} ${count}`).join(', ')}); last at ${latest}`
         : incomplete ? `${name}: delivery unverified; no identified event in readable history`
         : `${name}: no event from a real session in the last 7 days`;
       console.log(summary + (unassigned ? `; ${unassigned} unattributed events without a valid session ID` : ''));
