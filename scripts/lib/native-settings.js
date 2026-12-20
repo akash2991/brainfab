@@ -14,6 +14,13 @@ function settingsConflict(file, reason, cause) {
   return Object.assign(new Error(`${file}: ${reason}`, { cause }), { code: 'NATIVE_SETTINGS_CONFLICT' });
 }
 
+function checkSettingsDirectorySpelling(spellings, dir) {
+  const observed = spellings.get(dir.toLowerCase());
+  if (observed !== undefined && observed !== dir) {
+    throw new Error(`Inconsistent casing for shared settings directory: ${observed} and ${dir}`);
+  }
+}
+
 function directoryIdentity(dir, root) {
   let stat;
   try { stat = fs.lstatSync(dir, { bigint: true }); }
@@ -29,6 +36,7 @@ function projectSettingsScope(root) {
   const identity = directoryIdentity(root, root);
   if (identity === null) throw new Error(`Missing native settings project root: ${root}`);
   const expected = new Map([[root, identity]]);
+  const spellings = new Map([[root.toLowerCase(), root]]);
   // An initial read participates even when its stage plans no write. Keep raw bytes so a
   // later stage can apply its own parser to the same input, not adopt an intervening save.
   const initial = new Map();
@@ -66,7 +74,9 @@ function projectSettingsScope(root) {
   }
   function bind(file) {
     const chain = parents(file);
+    for (const dir of chain) checkSettingsDirectorySpelling(spellings, dir);
     for (const dir of chain) {
+      spellings.set(dir.toLowerCase(), dir);
       if (expected.has(dir)) check(dir);
       else expected.set(dir, directoryIdentity(dir, root));
     }
@@ -91,6 +101,8 @@ function projectSettingsScope(root) {
         binding: snapshot.binding,
       }));
     },
+    // Managed writes and prunes must not mutate a bound parent under a different spelling.
+    checkManagedParentSpellings(file) { parents(file).forEach(dir => checkSettingsDirectorySpelling(spellings, dir)); },
     // Managed files may need a directory that settings have already observed as absent.
     ensureManagedParents(file) { ensure(parents(file).filter(dir => expected.has(dir))); },
     tracksDirectory(dir) { return expected.has(dir); },
@@ -265,4 +277,4 @@ function mergeOwnedHookGroups(groups, isOwned, replacement) {
 }
 
 module.exports = { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite,
-  assertSettingsUnchanged, assertInitialSettings, atomicJSON, projectSettingsScope, mergeOwnedEntries, mergeOwnedHookGroups };
+  assertSettingsUnchanged, assertInitialSettings, atomicJSON, projectSettingsScope, checkSettingsDirectorySpelling, mergeOwnedEntries, mergeOwnedHookGroups };

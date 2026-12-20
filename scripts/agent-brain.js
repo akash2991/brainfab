@@ -153,7 +153,7 @@ function onboard(opts) {
     const entry = registry.harnesses[name];
     const result = telemetry.probe(target, name, { dir, allowTargetCode: opts.allowTargetCode });
     const { reports, missing } = telemetry.coverage(entry);
-    if (!result.disabled && !result.consentRequired) {
+    if (!result.disabled && !result.consentRequired && !result.noCompatibleFixture) {
       probed = true;
       if (!result.ok) failed += 1;
     }
@@ -162,6 +162,7 @@ function onboard(opts) {
     const probeLabel = entry.format === 'pi-extension' ? 'probe (Node writer only)' : 'probe (sh-only)';
     const outcome = result.disabled ? `skipped (disabled: ${result.reason}); no delivery verified`
       : result.consentRequired ? `skipped (${result.reason}); no delivery verified`
+      : result.noCompatibleFixture ? `skipped (${result.reason}); delivery unverified`
       : result.ok ? 'one normalized event recorded, no command text kept, nothing sent to the agent' : `FAILED: ${result.reason}`;
     console.log(`  ${probeLabel}: ${outcome}`);
     if (name === 'codex') {

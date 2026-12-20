@@ -14,9 +14,9 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite, assertInitialSettings, atomicJSON, projectSettingsScope,
-  mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
+  checkSettingsDirectorySpelling, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
 const { validateManagedRelPath } = require('./install-paths');
-const { checkout, hasToolOutcomeSignal, physicalDirectory, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
+const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
 const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
 
 const TELEMETRY_PATH = '.agent-brain/telemetry';
@@ -74,7 +74,21 @@ function validateConfigPath(config, label, name, entry) {
   }
 }
 
-function assertDistinctConfig(config, others) {
+function recordSettingsParentSpellings(config, spellings) {
+  for (let dir = path.posix.dirname(config); dir !== '.'; dir = path.posix.dirname(dir)) {
+    checkSettingsDirectorySpelling(spellings, dir);
+    spellings.set(dir.toLowerCase(), dir);
+  }
+}
+
+function settingsParentSpellings(configs = []) {
+  const spellings = new Map();
+  // W12 and the branch guard use these paths even when a telemetry entry is absent.
+  for (const config of [...SHARED_SETTINGS_FILES.keys(), ...configs]) recordSettingsParentSpellings(config, spellings);
+  return spellings;
+}
+
+function assertDistinctConfig(config, others, spellings) {
   const rel = config.toLowerCase();
   for (const other of others) {
     const existing = other.toLowerCase();
@@ -83,6 +97,7 @@ function assertDistinctConfig(config, others) {
       throw new Error(`Harness settings file/directory conflict: ${config} and ${other}`);
     }
   }
+  recordSettingsParentSpellings(config, spellings);
 }
 
 function unsupportedReason() {
@@ -156,6 +171,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
   const invalidShape = () => new Error(`Invalid telemetry registry structure: ${file}`);
   if (!isObject(registry) || !isObject(registry.harnesses) || !isObject(registry.formats)) throw invalidShape();
   const configs = new Set();
+  const spellings = settingsParentSpellings();
   for (const [name, entry] of Object.entries(registry.harnesses)) {
     if (!isObject(entry)) throw invalidShape();
     if (!HARNESS_NAME.test(name)) throw new Error(`Invalid harness name in the registry: ${name}`);
@@ -164,7 +180,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
     validateConfigPath(entry.config, `Harness ${name} config`, name, entry);
     if (entry.format !== 'pi-extension' && (!LAYOUTS.has(entry.layout) || !['', '{}'].includes(entry.stdout)
       || (entry.format === 'antigravity-hooks') !== (entry.layout === 'config-dir'))) throw new Error(`Invalid launcher layout for ${name}`);
-    assertDistinctConfig(entry.config, configs);
+    assertDistinctConfig(entry.config, configs, spellings);
     configs.add(entry.config);
     validateEventMap(name, entry);
     validateCodexSessionEndTimeout(name, entry);
@@ -623,8 +639,20 @@ function applyTelemetry(plan) {
 
 // A sample payload in a harness's own spelling, for a probe.
 function samplePayload(entry, native, cwd) {
+  if (entry.format === 'pi-extension') return { event: native, sessionId: 'onboard-probe-0001', cwd,
+    toolName: 'bash', toolCallId: 'probe-1', input: { command: 'npm test' }, isError: false };
   if (entry.format === 'antigravity-hooks') return { hookEventName: native, conversationId: 'onboard-probe-0001', cwd, toolCall: { id: 'probe-1', name: 'run_command', args: { CommandLine: 'npm test' } }, error: '' };
   return { hook_event_name: native, session_id: 'onboard-probe-0001', cwd, tool_name: 'Bash', tool_use_id: 'probe-1', tool_input: { command: 'npm test' } };
+}
+
+const isTestToolEvent = event => event?.event === 'tool' && Array.isArray(event.acts) && event.acts.includes('test');
+
+function selectProbeFixture(name, entry, target) {
+  const native = Object.keys(entry.events).find(event => entry.events[event] === 'tool');
+  if (!native) return null;
+  const payload = samplePayload(entry, native, target);
+  // Use the release normalizer with the declared mapping, not any code from the target.
+  return isTestToolEvent(normalize(name, payload, entry)) ? { native, payload } : null;
 }
 
 // Default command probes have an earlier boundary than the approved launcher: the CLI must
@@ -670,9 +698,10 @@ const PI_PROBE = `
 (async () => {
   const handlers = {};
   require(process.argv[1])({ on: (event, handler) => { handlers[event] = handler; } });
-  const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => 'onboard-probe-0001' } };
-  handlers.tool_call?.({ toolCallId: 'probe-1', toolName: 'bash', input: { command: 'npm test' } }, ctx);
-  const result = handlers.tool_execution_end?.({ toolCallId: 'probe-1', toolName: 'bash', isError: false }, ctx);
+  const { event, sessionId, toolCallId, toolName, input, isError } = JSON.parse(process.argv[2]);
+  const ctx = { cwd: process.cwd(), sessionManager: { getSessionId: () => sessionId } };
+  handlers.tool_call?.({ toolCallId, toolName, input }, ctx);
+  const result = handlers[event]?.({ toolCallId, toolName, isError }, ctx);
   await handlers.session_shutdown?.({}, {}); // Drain without manufacturing a session-end event.
   if (result !== undefined) process.stdout.write(JSON.stringify(result));
 })().catch(() => { process.exitCode = 1; });`;
@@ -693,6 +722,9 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
       return { ok: false, disabled: true, reason: `${entry.config} sets ${ANTIGRAVITY_NAME}.enabled to false` };
     }
   }
+  const fixture = selectProbeFixture(name, entry, target);
+  if (!fixture) return { ok: false, noCompatibleFixture: true, reason: 'no compatible probe fixture' };
+  const { native, payload } = fixture;
   const pinned = usesPinnedLauncher(name, entry);
   if (!pinned && allowTargetCode !== true) {
     return { ok: false, consentRequired: true, reason: 'target code is not release-verified; use --allow-target-code only for a trusted target' };
@@ -708,9 +740,9 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
   try {
     let result;
     if (piProbe) {
-      result = run(piNode, ['-e', PI_PROBE, path.join(target, dir, 'pi.cjs')], { cwd: target, env, encoding: 'utf8', timeout: 10_000 });
+      result = run(piNode, ['-e', PI_PROBE, path.join(target, dir, 'pi.cjs'), JSON.stringify(payload)],
+        { cwd: target, env, encoding: 'utf8', timeout: 10_000 });
     } else {
-      const native = Object.keys(entry.events).find(event => entry.events[event] === 'tool');
       const groups = hooks?.[native] || [];
       const expectedCommand = hookCommand(name, entry, dir, target);
       const launcher = groups.flatMap(group => group.hooks || [group]).find(hook => hook?.command === expectedCommand);
@@ -724,17 +756,18 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
         if (i < 0) return { ok: false, reason: 'cannot bind trusted Node to the registered launcher; no probe started' };
         command = command.slice(0, i) + verifiedPrefix(name, shellQuote(tools.node)) + command.slice(i + prefix.length);
       }
-      result = run(tools?.shell || 'sh', ['-c', command], { cwd, env, input: JSON.stringify(samplePayload(entry, native, target)), encoding: 'utf8', timeout: 10_000 });
+      result = run(tools?.shell || 'sh', ['-c', command], { cwd, env, input: JSON.stringify(payload), encoding: 'utf8', timeout: 10_000 });
     }
     if (result.status !== 0) return { ok: false, reason: `the hook probe exited ${result.status === null ? 'on a signal or timeout' : result.status}` };
     if (result.stderr) return { ok: false, reason: 'the hook wrote to stderr' };
     const stdout = result.stdout || '';
     const lines = fs.readdirSync(store).flatMap(file => fs.readFileSync(path.join(store, file), 'utf8').split('\n').filter(Boolean));
     if (lines.length !== 1) return { ok: false, reason: `expected one event, found ${lines.length}` };
-    const event = JSON.parse(lines[0]);
+    let event;
+    try { event = JSON.parse(lines[0]); } catch { return { ok: false, reason: 'the hook did not record valid JSON' }; }
     const expected = entry.stdout || '';
     if (stdout !== expected) return { ok: false, reason: `the hook printed ${JSON.stringify(stdout.slice(0, 80))} where the harness expects ${JSON.stringify(expected)}` };
-    if (event.event !== 'tool' || event.harness !== name || !(event.acts || []).includes('test')) return { ok: false, reason: 'the event did not come out normalized' };
+    if (!isTestToolEvent(event) || event.harness !== name) return { ok: false, reason: 'the event did not come out normalized' };
     if (/npm test/.test(lines[0])) return { ok: false, reason: 'the event kept the command text' };
     return { ok: true, event, stdout };
   } finally {
@@ -756,7 +789,8 @@ function planHarnessDefinition(sourceRoot, name, { like, config, label }, scope 
   const entry = { ...structuredClone(base), label: label || name, config, layout,
     notes: [`Defined from ${like}'s hook format and not yet seen running: confirm with a real session and \`agent-brain onboard ${name} --check\`.`] };
   validateConfigPath(config, '--config', name, entry);
-  assertDistinctConfig(config, Object.values(registry.harnesses).map(other => other.config));
+  const configs = Object.values(registry.harnesses).map(other => other.config);
+  assertDistinctConfig(config, configs, settingsParentSpellings(configs));
   registry.harnesses[name] = entry;
   if (Buffer.byteLength(`${JSON.stringify(registry, null, 2)}\n`) > MAX_REGISTRY_BYTES) {
     throw new Error(`Telemetry registry would exceed ${MAX_REGISTRY_BYTES} bytes: ${file}`);

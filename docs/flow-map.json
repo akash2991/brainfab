@@ -1498,6 +1498,12 @@
           ""
         ],
         [
+          "Reject conflicting spellings of case-folded settings parents before pull or onboarding writes, including collisions with directories touched by managed files",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
           "Bind project settings to the selected root and parent directory identities; check before creating directories, staging or replacing, allowing only installer-created directories to advance an absent binding",
           "det",
           "scripts/lib/native-settings.js",
@@ -1511,6 +1517,12 @@
         ],
         [
           "Before defining a new harness, recheck the settings predecessors and the exact source-registry bytes read; refuse a concurrent edit instead of reserving the name or overwriting the registry",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Skip maps incompatible with the local tool-call fixture without failing registration or claiming delivery; keep failures of supported fixtures distinct",
           "det",
           "scripts/lib/telemetry-install.js",
           ""

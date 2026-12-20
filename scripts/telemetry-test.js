@@ -2483,6 +2483,49 @@ test('default pinned probes bind the interpreter and helpers before spawning, wi
   }
 });
 
+test('onboarding skips incompatible fixtures but still fails a broken supported probe', () => {
+  const target = projectFixture();
+  const registryFile = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const original = readJson(registryFile);
+  const spy = path.join(tmpDir('fixture-selection-spy'), 'preload.cjs');
+  const ledger = path.join(path.dirname(spy), 'calls');
+  fs.writeFileSync(spy, `const fs = require('node:fs');
+const cp = require('node:child_process');
+const spawn = cp.spawnSync;
+cp.spawnSync = (command, args, options) => {
+  if (!options?.env?.AGENT_BRAIN_TELEMETRY_DIR?.includes('agent-brain-telemetry-probe-')) return spawn(command, args, options);
+  fs.appendFileSync(process.env.FIXTURE_LEDGER, 'stub probe\\n');
+  return { status: 0, stdout: '', stderr: '' }; // A quiet but broken supported hook: it records nothing.
+};\n`);
+  const onboard = name => cli(ROOT, ['onboard', name, '--target', target, '--allow-target-code'], {
+    NODE_OPTIONS: `--require=${spy}`, FIXTURE_LEDGER: ledger,
+  });
+  for (const [name, entry] of [
+    ['claude', { ...original.harnesses.claude, events: { SessionEnd: 'session.end' } }],
+    ['pi', { ...original.harnesses.pi, events: { session_shutdown: 'session.end' } }],
+    ['claude', { ...original.harnesses.claude, shell: { ...original.harnesses.claude.shell, tools: ['OtherShell'] } }],
+  ]) {
+    writeJson(registryFile, { ...original, harnesses: { ...original.harnesses, [name]: entry } });
+    const result = onboard(name);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /hooks: .* updated/);
+    assert.match(result.stdout, /skipped \(no compatible probe fixture\); delivery unverified/);
+    assert.doesNotMatch(result.stdout, /FAILED|one normalized event recorded/);
+    assert.equal(fs.existsSync(ledger), false);
+    assert.deepEqual(install.probe(target, name, { allowTargetCode: true, run: () => assert.fail('no fixture to run') }),
+      { ok: false, noCompatibleFixture: true, reason: 'no compatible probe fixture' });
+    const settings = readJson(path.join(target, entry.config));
+    if (name === 'pi') assert.ok(settings.extensions.includes('../.agent-brain/telemetry/pi.cjs'));
+    else assert.ok(settings.hooks.SessionEnd.length, 'lifecycle hook remains registered');
+  }
+  writeJson(registryFile, original);
+  const failed = onboard('claude');
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stdout, /FAILED: expected one event, found 0/);
+  assert.doesNotMatch(failed.stdout, /no compatible probe fixture|one normalized event recorded/);
+  assert.equal(fs.readFileSync(ledger, 'utf8'), 'stub probe\n');
+});
+
 test('unverified collector and Pi probes require explicit consent, and unsupported Pi aliases are refused', () => {
   const target = projectFixture();
   install.applyTelemetry(install.planTelemetry(target, { sourceRoot: ROOT }));
@@ -4110,6 +4153,59 @@ test('a harness settings file cannot also be another setting’s directory', () 
       assert.deepEqual(fs.readdirSync(target), []);
     }
   }
+});
+
+test('pull refuses inconsistent parent spellings on a fresh target and accepts exact shared parents', t => {
+  const witness = tmpDir('settings-parent-case-witness');
+  fs.mkdirSync(path.join(witness, 'CaseWitness'));
+  const ignoresCase = fs.existsSync(path.join(witness, 'casewitness'));
+  t.diagnostic(`fixture volume is case-${ignoresCase ? 'insensitive' : 'sensitive'}; rejection is deterministic on both`);
+  const brain = brainFixture({ pull: true });
+  const registryFile = path.join(brain, 'runtime/telemetry/harnesses.json');
+  const original = readJson(registryFile);
+  const inconsistent = /Inconsistent casing for shared settings directory/i;
+  const refusedPull = () => {
+    const target = tmpDir('fresh-case-settings-target');
+    const mtime = fs.statSync(target, { bigint: true }).mtimeNs;
+    for (const flags of [['--dry-run'], []]) {
+      const out = cli(brain, ['pull', '--target', target, ...flags]);
+      assert.equal(out.status, 2, out.stderr);
+      assert.match(out.stderr, inconsistent);
+      assert.equal(out.stdout, '');
+      assert.deepEqual(fs.readdirSync(target), [], 'no managed files, install state, settings, or directories');
+      assert.equal(fs.statSync(target, { bigint: true }).mtimeNs, mtime);
+    }
+  };
+  for (const [first, second] of [['.Foo/one.json', '.foo/two.json'], ['.Foo/Nested/one.json', '.Foo/nested/two.json']]) {
+    const registry = structuredClone(original);
+    registry.harnesses.first = { ...original.harnesses.claude, config: first };
+    writeJson(registryFile, registry);
+    const input = fs.readFileSync(registryFile);
+    const authored = cli(brain, ['onboard', 'second', '--like', 'claude', '--config', second, '--target', brain]);
+    assert.equal(authored.status, 2, authored.stderr);
+    assert.match(authored.stderr, inconsistent);
+    assert.deepEqual(fs.readFileSync(registryFile), input);
+    assert.equal(fs.existsSync(path.join(brain, '.Foo')), false);
+    registry.harnesses.second = { ...original.harnesses.claude, config: second };
+    writeJson(registryFile, registry);
+    refusedPull();
+  }
+  // W12/guard settings and managed-file destinations can also create the parent first.
+  for (const config of ['.PI/other.json', '.Gemini/other.json']) {
+    const registry = structuredClone(original);
+    delete registry.harnesses.pi;
+    registry.harnesses.first = { ...original.harnesses.claude, config };
+    writeJson(registryFile, registry);
+    refusedPull();
+  }
+  const registry = structuredClone(original);
+  for (const name of ['first', 'second']) registry.harnesses[name] = { ...original.harnesses.claude, config: `.Foo/Nested/${name}.json` };
+  writeJson(registryFile, registry);
+  const target = tmpDir('same-spelling-settings-parents');
+  const out = cli(brain, ['pull', '--target', target]);
+  assert.equal(out.status, 0, out.stderr);
+  for (const name of ['first', 'second']) assert.ok(readJson(path.join(target, registry.harnesses[name].config)).hooks.SessionEnd.length);
+  assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
 });
 
 test('Claude-derived installation launchers pin their runtime in source and consumer plans', () => {
