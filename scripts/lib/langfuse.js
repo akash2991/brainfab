@@ -112,6 +112,28 @@ function assertSeparateBootstrapProfile(profile, others) {
   }
 }
 
+// Lexically local profiles are bound by projectSettingsScope, which rejects symlink
+// parents. An apparently external profile must not bypass that same managed-file
+// preflight through an alternate path to the target. Refuse the alias instead of
+// silently changing the profile path passed to Pi (which resolves package paths there).
+function assertPiProfileScope(target, agentDir) {
+  if (isWithin(target, agentDir)) return;
+  const physicalTarget = canonicalPath(target);
+  const physicalProfile = canonicalPath(agentDir); // Resolve existing ancestors, retaining absent suffixes.
+  const refuse = () => {
+    throw new Error('PI_CODING_AGENT_DIR reaches the target checkout through an alias. Use a path inside the canonical target or a separate external Pi profile. No files were changed.');
+  };
+  if (isWithin(physicalTarget, physicalProfile)) refuse();
+  // Some filesystems can preserve an alternate spelling in realpath. Check directory
+  // identity too, without treating a distinct sibling on a case-sensitive volume as local.
+  const root = fs.lstatSync(physicalTarget, { bigint: true });
+  for (let dir = physicalProfile; ; dir = path.dirname(dir)) {
+    const stat = fs.lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (stat?.isDirectory() && root.ino !== 0n && stat.dev === root.dev && stat.ino === root.ino) refuse();
+    if (path.dirname(dir) === dir) break;
+  }
+}
+
 function checkNativeSettings(target, options = {}, projected, scope = projectSettingsScope(target)) {
   const home = options.home || os.homedir();
   const agentDir = resolvePiProfile(target, home, options.agentDir || process.env.PI_CODING_AGENT_DIR);
@@ -132,6 +154,7 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
     ...Object.values(otherRoles), path.resolve(target, '.agents/hooks.json'), path.resolve(target, '.agent-brain/tracing.json'),
     ...(options.settingsRolePaths ?? []), ...(projected?.keys() ?? []),
   ]);
+  assertPiProfileScope(target, agentDir);
   const snapshots = Object.fromEntries(Object.entries({ ...otherRoles, globalPi: profile }).map(([key, file]) => [key, snapshot(file)]));
   const { pi, claude, local, globalPi, globalClaude } = Object.fromEntries(
     Object.entries(snapshots).map(([key, { value }]) => [key, value]));

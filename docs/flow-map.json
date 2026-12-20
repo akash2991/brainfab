@@ -1176,6 +1176,12 @@
           ""
         ],
         [
+          "Refuse an apparently external Pi profile that aliases the target, even with an absent suffix; bind directly selected project-local parent directories for managed-file preflight",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
           "Refuse plain tracing and dry-run when a known legacy Pi exporter remains in the effective personal profile; do not write an ineffective project package delta",
           "det",
           "scripts/lib/langfuse.js",

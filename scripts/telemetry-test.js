@@ -3130,12 +3130,21 @@ test('optional tracing settings are also bounded in dry-run and before a real pu
   for (const args of [['pull', '--langfuse', '--dry-run'], ['pull', '--langfuse']]) assertSettingsOverflow(target, args, env);
 });
 
-function bootstrapPullFixture(brain, target, home) {
+function bootstrapPullFixture(brain, target, home, aliasModel) {
   const stub = path.join(tmpDir('bootstrap-custom-role-stub'), 'preload.cjs');
   const ledger = path.join(home, 'commands.jsonl');
   fs.writeFileSync(stub, `const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
+const alias = ${JSON.stringify(aliasModel ?? null)};
+if (alias?.kind === 'realpath') {
+  const realpath = fs.realpathSync.native;
+  fs.realpathSync.native = (file, ...args) => file === alias.path ? alias.target : realpath(file, ...args);
+}
+if (alias?.kind === 'identity') {
+  const lstat = fs.lstatSync;
+  fs.lstatSync = (file, options) => lstat(file === alias.path && options?.bigint ? alias.target : file, options);
+}
 const spawn = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
   if (!['pi', 'claude', 'npm', 'npm.cmd'].includes(command)) return spawn(command, args, options);
@@ -3149,7 +3158,9 @@ cp.spawnSync = (command, args, options) => {
   }
   return { status: 0, stdout: command === 'pi' ? '1.10.0' : '2.1.304' };
 };\n`);
-  const pull = (profile, flags, allow = '') => cli(brain, ['pull', '--langfuse', '--worktree-bootstrap', '--target', target, ...flags], {
+  const pull = (profile, flags, allow = '', bootstrap = true) => cli(brain, [
+    'pull', '--langfuse', ...(bootstrap ? ['--worktree-bootstrap'] : []), '--target', target, ...flags,
+  ], {
     HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
     PI_CODING_AGENT_DIR: profile, NODE_OPTIONS: `--require=${stub}`, FIXTURE_LEDGER: ledger,
     FIXTURE_PROFILE: path.resolve(target, profile), FIXTURE_ALLOW_STUBS: allow,
@@ -3263,9 +3274,35 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
         [['pi', '--version'], ['claude', '--version']], 'inert version checks only; no cache or profile mutations');
     }
   });
-  await t.test('noncolliding target-local profile', () => {
+  for (const [kind, suffix] of [
+    ['realpath', 'AGENTS.md'],
+    ['realpath', '.agent-brain/install-state.json/absent/profile'],
+    ['identity', 'agents.MD/absent/profile'],
+  ]) await t.test(`modeled ${kind} alias with absent ${suffix}`, () => {
+    const target = tmpDir('fresh-modeled-role'), home = tmpDir('modeled-role-home');
+    const alias = path.join(home, 'external-spelling');
+    fs.mkdirSync(alias);
+    fs.writeFileSync(path.join(alias, 'untouched.txt'), 'Inert profile area\n');
+    const profile = path.join(alias, suffix);
+    const { pull, ledger } = bootstrapPullFixture(brain, target, home, { kind, path: alias, target });
+    const beforeTarget = treeSnapshot(target), beforeHome = treeSnapshot(home);
+    const targetMtime = fs.statSync(target, { bigint: true }).mtimeNs;
+    // Only the resolution observations are modeled. There is no real alias into the target.
+    assert.ok(!fs.existsSync(profile) && !fs.existsSync(path.join(target, suffix)));
+    for (const bootstrap of [true, false]) for (const flags of [['--dry-run'], []]) {
+      const out = pull(profile, flags, '', bootstrap);
+      assert.equal(out.status, 2, out.stderr);
+      assert.match(out.stderr, /PI_CODING_AGENT_DIR reaches the target checkout through an alias/);
+      assert.equal(out.stdout, '');
+      assert.equal(fs.existsSync(ledger), false, 'refused before version, cache, or profile commands');
+      assert.equal(fs.statSync(target, { bigint: true }).mtimeNs, targetMtime);
+      assert.deepEqual(treeSnapshot(target), beforeTarget);
+      assert.deepEqual(treeSnapshot(home), beforeHome);
+    }
+  });
+  for (const external of [false, true]) await t.test(`noncolliding ${external ? 'external' : 'target-local'} profile`, () => {
     const target = tmpDir('safe-target-local-profile'), home = tmpDir('safe-local-profile-home');
-    const profile = '.agent-brain/local-pi-profile';
+    const profile = external ? path.join(home, '.agent-brain/install-state.json/profile') : '.agent-brain/local-pi-profile';
     const { pull, ledger } = bootstrapPullFixture(brain, target, home);
     const dryRun = pull(profile, ['--dry-run']);
     assert.equal(dryRun.status, 0, dryRun.stderr);
@@ -3274,7 +3311,7 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
     const real = pull(profile, [], '1');
     assert.equal(real.status, 0, real.stderr);
     assert.match(real.stdout, /Pi bootstrap: personal registration verified/);
-    assert.ok(readJson(path.join(target, profile, 'settings.json')).packages.length);
+    assert.ok(readJson(path.resolve(target, profile, 'settings.json')).packages.length);
     assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
     assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.agent-brain/telemetry/pi.cjs'));
   });
