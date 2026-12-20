@@ -21,6 +21,8 @@ Linear is the source of truth for all work: what was asked, what was decided, wh
 
 ## Rules
 
+These intake and recording rules apply to delivery work, not the local scout observation identified under “Ticket first” in the project's AGENTS.md.
+
 | ID | Rule |
 | --- | --- |
 | M1 | **An intake issue before work; actionable issues before execution.** Record the request, then apply the scope and design-readiness decisions from `planning-and-task-breakdown`. Use the Workflow below to represent their readiness in Linear; an issue's existence alone does not make it executable. |
