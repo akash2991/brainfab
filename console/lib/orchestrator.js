@@ -28,7 +28,9 @@ function reviewedText(source,note){
   if(typeof note.text!=='string'||!note.text.trim())return {text:null,visibility:'incomplete-review'};
   return {text:note.text,visibility:'reviewed'};
 }
-function capture(config, scopedRoot) {
+// Optional intake is in-process and local CLI only (never supplied by HTTP).
+// It gets IDs/digests and a comparison result, never raw source or tool blocks.
+function capture(config, scopedRoot, intake) {
   const st=fs.lstatSync(config);
   if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
   const c = JSON.parse(fs.readFileSync(config, 'utf8'));
@@ -43,8 +45,11 @@ function capture(config, scopedRoot) {
     const rows = fs.readFileSync(file,'utf8').trimEnd().split('\n');
     const header = JSON.parse(rows.shift());
     if (header.type!=='session' || header.id!==c.parent || header.cwd!==c.root) throw Error('Parent identity mismatch');
-    let started = false;
-    const seen = new Set(), owners=new Map();
+    let started = false,submitted=false;
+    const policy=c.submittedProse,eligiblePolicy=policy?.version===1&&policy.parent===c.parent;
+    if(intake?.watchTarget)intake.watchTarget(file);
+    const seen = new Set(), owners=new Map(), repeat=new Map();
+    const inhibited=new Set(Object.values(c.turns).filter(n=>n&&(!n.text||typeof n.text!=='string')).map(n=>n.digest));
     for (const line of rows) {
       let e; try { e=JSON.parse(line); } catch { gaps.push('Incomplete transcript record'); continue; }
       const owningUser=ownerOfEntry(owners,e);
@@ -55,8 +60,18 @@ function capture(config, scopedRoot) {
       const text=(Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
       if (!text && m.role!=='user') continue;
       seen.add(e.id);
-      const note=c.turns[e.id],projection=reviewedText(text,note);
-      turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,...projection,topics:projection.text?(note.topics||[]):[]});
+      const note=c.turns[e.id],projection=reviewedText(text,note),hash=digest(text);
+      // Only literal, explicitly approved short user phrases; no similarity,
+      // assistant reuse, attachments, inherited intent/dispatch, or override of an entry review.
+      const literal=m.role==='user'&&Array.isArray(m.content)&&m.content.every(p=>p.type==='text')&&/^[A-Za-z ?!.]{1,80}$/.test(text)&&!inhibited.has(hash);
+      if(literal&&note?.repeatExactUserText===true&&projection.visibility==='reviewed'&&projection.text===text)repeat.set(hash,e.id);
+      if(literal&&!note&&repeat.has(hash)){projection.text=text;projection.visibility='reviewed';projection.reviewSource='approved-identical-user-text';}
+      if(submitted&&!note&&projection.visibility==='pending'&&!inhibited.has(hash)){
+        const safe=require('./submitted-prose').submittedProse(text,m.role,m.content);if(safe)Object.assign(projection,safe);
+      }
+      if(eligiblePolicy&&e.id===policy.after&&m.role==='user'&&projection.visibility==='reviewed'&&note?.digest===policy.digest)submitted=true;
+      if(intake?.observe)intake.observe({id:e.id,role:m.role,at:e.timestamp,digest:hash,visibility:projection.visibility,copyMatches:intake.proposal?.id===e.id&&onlyRedacts(text,intake.proposal.text)});
+      turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,...projection,topics:projection.text?(note?.topics||[]):[]});
       if (!projection.text) gaps.push(`${e.id}: ${projection.visibility}`);
     }
     if (!started) gaps.push('First handoff missing');
@@ -83,4 +98,9 @@ function capture(config, scopedRoot) {
     return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps, brief};
   } finally {db.close();}
 }
-module.exports={capture,digest,verifiedDispatches,promptId,ownerOfEntry,reviewedText};
+function onlyRedacts(source,copy){
+  if(typeof copy!=='string'||!copy.trim())return false;if(copy===source)return true;
+  const parts=copy.split(/\[(?:redacted|reference|withheld|code withheld)\]/);if(parts.length<2||!source.startsWith(parts[0])||!source.endsWith(parts.at(-1)))return false;
+  let cursor=parts[0].length;for(const part of parts.slice(1,-1)){const i=source.indexOf(part,cursor);if(i<0)return false;cursor=i+part.length;}return cursor<=source.length-parts.at(-1).length;
+}
+module.exports={capture,digest,verifiedDispatches,promptId,ownerOfEntry,reviewedText,onlyRedacts};

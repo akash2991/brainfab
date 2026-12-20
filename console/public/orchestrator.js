@@ -4,7 +4,7 @@ const brainfabTimeline=(()=>{
   const states=new WeakMap(),titles=['ID','Prompt','Status','Response','Intent ID'];
   function add(p,tag,text='',cls=''){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;p.append(e);return e;}
   function excerpt(text,max){const flat=text.replace(/\s+/g,' ').trim();return flat.length>max?(flat.slice(0,max).replace(/\s+\S*$/,'')||flat.slice(0,max))+'…':flat;}
-  function display(t){return t.text??({pending:'No reviewed copy yet. Ask the local project reviewer to check this ID.',changed:'The source changed after review. Ask for a fresh local review of this ID.',withheld:'Text withheld by the local privacy review.','incomplete-review':'The local review has no usable display copy. Ask the reviewer to check this ID.','no-public-text':'No public text in this message (attachments are not displayed).'})[t.visibility]??'Source text unavailable.';}
+  function display(t){return t.text??({pending:t.role==='user'?'No approved display text for this message.':'This reply has no approved display copy.',changed:'Source changed; the previous display copy is no longer valid.',withheld:'Text withheld by the local privacy review.','incomplete-review':'The saved local review contains no usable text.','no-public-text':'No public text in this message (attachments are not displayed).'})[t.visibility]??'Source text unavailable.';}
   function openReader(s,key){const entry=s.readers.get(key);if(!entry)return;const x=scrollX,y=scrollY,dialog=add(s.host,'dialog','','ledger-dialog');dialog.setAttribute('aria-labelledby','ledger-reader-title');
     const head=add(dialog,'div','','reader-head'),title=add(head,'h3',entry.title);title.id='ledger-reader-title';const close=add(head,'button','Close');close.type='button';close.autofocus=true;
     const body=add(dialog,'div','','reader-content');body.tabIndex=0;body.setAttribute('role','region');body.setAttribute('aria-label',entry.title+' text');
@@ -42,7 +42,13 @@ const brainfabTimeline=(()=>{
     }
     input.oninput=()=>{s.query=input.value;rows();};clear.onclick=()=>{s.query=input.value='';rows();input.focus();};rows();
   }
-  return async(host,scope)=>{host.dataset.scope=scope;let s=states.get(host);if(!s){s={host,scope,query:'',visibility:'active',status:''};states.set(host,s);add(host,'p','Loading reviewed prompts…','note');}if(s.d&&s.hash!==location.hash){draw(s);s.hash=location.hash;}if(s.busy)return;s.busy=true;
+  let active;
+  function disconnect(){if(active){active.stream?.close();active.stream=null;active=null;}}
+  function listen(s){if(active!==s)disconnect();if(document.hidden||!s.host.isConnected||!window.EventSource)return;active=s;if(s.stream&&s.stream.readyState!==EventSource.CLOSED)return;
+    const es=new EventSource('/api/orchestrator/changes?scope='+encodeURIComponent(s.scope));s.stream=es;es.onmessage=()=>{if(active!==s)return;if(!s.host.isConnected||document.hidden){disconnect();return;}refresh(s.host,s.scope,true);};}
+  addEventListener('pagehide',disconnect);addEventListener('hashchange',()=>queueMicrotask(()=>{if(active&&!active.host.isConnected)disconnect();}));document.addEventListener('visibilitychange',()=>{if(document.hidden)disconnect();else{const h=document.getElementById('prompt-stream');if(h?.dataset.scope)refresh(h,h.dataset.scope);}});
+  async function refresh(host,scope,fromStream=false){host.dataset.scope=scope;let s=states.get(host);if(!s){s={host,scope,query:'',visibility:'active',status:''};states.set(host,s);add(host,'p','Loading reviewed prompts…','note');}if(s.d&&s.hash!==location.hash){draw(s);s.hash=location.hash;}listen(s);if(s.busy){if(fromStream)s.again=true;return;}s.busy=true;
     try{const r=await fetch('/api/orchestrator?scope='+encodeURIComponent(scope),{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json(),stamp=JSON.stringify(d);if(host.isConnected&&(s.stamp!==stamp||s.hash!==location.hash)){const focused=host.querySelector('input[type=search]')===document.activeElement,open=[...host.querySelectorAll('details[open]')].map(n=>n.dataset.key);s.d=d;s.stamp=stamp;s.hash=location.hash;draw(s);for(const n of host.querySelectorAll('details'))if(open.includes(n.dataset.key))n.open=true;if(focused)host.querySelector('input[type=search]').focus({preventScroll:true});}}
-    catch{if(host.isConnected){s.stamp=null;s.d={};draw(s);}}finally{s.busy=false;}};
+    catch{if(host.isConnected){s.stamp=null;s.d={};draw(s);}}finally{s.busy=false;if(s.again&&host.isConnected&&!document.hidden){s.again=false;queueMicrotask(()=>refresh(host,scope));}}}
+  return refresh;
 })();
