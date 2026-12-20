@@ -20,13 +20,13 @@
 //   submission was interrupted is `unknown`: it is neither resent nor dropped
 //   until the orchestrator settles it. A status probe (status --ask) is best
 //   effort and is not held.
-// - A tab the orchestrator did not start, or that now runs another
-//   conversation, is never closed.
+// - Resolution records completion; it never closes or schedules a close.
+//   A resolved placement is retained until Herdr confirms its pane is gone.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const store = require('./store.js');
 
 const CLI = __filename;
@@ -245,6 +245,14 @@ function claimOwnership(db) {
   return { me, tookOver: result.tookOver };
 }
 
+function requireReportingLaunch(row) {
+  const token = process.env.ORCHESTRATOR_LAUNCH;
+  if (!token || Number(process.env.ORCHESTRATOR_SESSION) !== row.id || token !== row.launch_token ||
+      !row.agent_name || !row.pane_id || process.env.HERDR_PANE_ID !== row.pane_id) {
+    throw new CliError(`only S${row.id}'s current worker launch can report a status change; the orchestrator can use resolve or reopen`, EXIT.lock);
+  }
+}
+
 function requireOwner(db) {
   requireHerdr();
   const owner = store.getOwner(db);
@@ -301,6 +309,14 @@ function score(query, doc) {
 
 const STATUS_ORDER = { open: 0, superseded: 1, resolved: 2 };
 
+// A durable resolved row with a recorded placement is the entire cleanup state.
+// Herdr 0.9.5 cannot check conversation and settlement atomically with close.
+const cleanupDeferred = row => row.status === 'resolved' && !!(row.pane_id || row.tab_id);
+const cleanupNote = row => `recorded ${row.pane_id ? `pane ${row.pane_id}` : `tab ${row.tab_id}`} left as is; ` +
+  'after reading the answer, verify the conversation and close only its pane in Herdr if wanted';
+const cleanupStatus = row => cleanupDeferred(row) ? { cleanup: 'deferred' } : {};
+const cleanupResult = row => cleanupDeferred(row) ? { ...cleanupStatus(row), note: cleanupNote(row) } : {};
+
 function candidates(db, opts) {
   const agents = liveAgents();
   const byPane = new Map((agents || []).map(a => [a.pane_id, a]));
@@ -309,7 +325,8 @@ function candidates(db, opts) {
     const prompts = store.recentPrompts(db, row.id, 10);
     const doc = [row.title, row.intent, row.summary, row.ticket, row.persona, ...prompts.map(p => p.text)].join(' ');
     const pane = row.pane_id ? byPane.get(row.pane_id) : null;
-    const live = agents === null ? (row.pane_id ? 'unknown' : 'closed') : (isLive(row, pane) ? (pane.agent_status || 'live') : 'closed');
+    const live = isLive(row, pane) ? (pane.agent_status || 'live')
+      : cleanupDeferred(row) || (row.pane_id && agents === null) ? 'unknown' : 'closed';
     return { row, prompts, live, score: opts.query ? score(opts.query, doc) : null, promptCount: store.promptCount(db, row.id) };
   });
   scored.sort((a, b) => (b.score || 0) - (a.score || 0)
@@ -321,7 +338,8 @@ function candidates(db, opts) {
 function describe(c) {
   const r = c.row;
   const runtime = [r.harness, r.model, r.effort].filter(Boolean).join(' ');
-  const head = [`S${r.id}`, r.status, c.live === 'closed' ? 'tab closed' : `tab live (${c.live})`, runtime, r.ticket, r.persona]
+  const placement = c.live === 'closed' ? 'tab closed' : c.live === 'unknown' ? 'live state unverified' : `tab live (${c.live})`;
+  const head = [`S${r.id}`, r.status, placement, runtime, r.ticket, r.persona]
     .filter(Boolean).join(' · ');
   const last = c.prompts[c.prompts.length - 1];
   const lines = [
@@ -335,6 +353,7 @@ function describe(c) {
   if (r.summary) lines.push(`  summary: ${oneLine(r.summary, 400)}`);
   if (last) lines.push(`  last prompt (${last.source}, ${ago(last.at)}): ${oneLine(last.text)}`);
   if (r.status === 'resolved') lines.push(`  resolved ${ago(r.resolved_at)}: do not resume; start new with --from S${r.id} if related`);
+  if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r)}`);
   if (r.status === 'superseded') lines.push('  superseded by a newer session');
   const held = store.pendingOf(r);
   const unknown = held.filter(e => e.state === 'unknown').length;
@@ -737,53 +756,48 @@ function logEvent(db, id, kind, detail) {
 
 // ─── Reconcile ────────────────────────────────────────────────────────────────
 
-// The record is the truth about intent; Herdr is the truth about what is
-// running. Clear tabs that are gone, and adopt a tab where the user resumed a
-// recorded session by hand.
-// Resolution may be reported mid-turn. Wait in a disposable process, outside
-// the database lock and worker hook, then re-check placement and live identity.
-function waitForSettlement(file, row) {
-  if (process.env.HERDR_ENV !== '1' || !row.pane_id || !row.launch_token) return;
-  const child = spawn(process.execPath, [__filename, 'cleanup-settled', String(row.id), row.launch_token, row.pane_id], {
-    env: { ...process.env, ORCHESTRATOR_DB: file }, detached: true, stdio: 'ignore',
-  });
-  child.on('error', () => {}); // reconciliation can retry
-  child.unref();
-}
-
-function cleanupResolved(db, id, token) {
-  if (process.env.HERDR_ENV !== '1') return false;
-  return store.transaction(db, () => {
-    const r = store.getSession(db, id);
-    if (!r || r.status !== 'resolved' || !r.native_session_id || !r.tab_id || !r.pane_id ||
-        !r.agent_name || !r.launch_token || (token !== undefined && token !== r.launch_token) || store.pendingOf(r).length) return false;
-    const proof = JSON.stringify([r.launch_token, r.tab_id, r.pane_id, r.native_session_id]);
-    if (!db.prepare("SELECT 1 FROM events WHERE session_id=? AND kind='owned-placement' AND detail=?").get(id, proof)) return false;
-    const p = paneInfo(r.pane_id);
-    if (p) {
-      const native = p.agent_session;
-      if (p.pane_id !== r.pane_id || p.tab_id !== r.tab_id || p.agent !== r.harness ||
-          !['done', 'idle'].includes(p.agent_status) || !native || !(native.kind === 'id' && native.value === r.native_session_id ||
-          native.kind === 'path' && native.value === r.transcript_path && path.basename(native.value || '').endsWith(`_${r.native_session_id}.jsonl`))) return false;
-      // Closing the last pane removes its tab. A user-added sibling must survive.
-      try { herdr(['pane', 'close', r.pane_id]); } catch (err) { if (err.herdrCode !== 'pane_not_found') throw err; }
-    }
-    clearPlacement(db, id);
-    store.addEvent(db, id, 'auto-stopped', proof);
+// Forget a resolved placement only on a definitive pane_not_found, not an
+// empty list, a lookup failure, or a different conversation in the same pane.
+// The observation is outside the write lock; don't apply it to a changed row.
+function reconcileResolved(db, row) {
+  try {
+    herdr(['pane', 'get', row.pane_id]);
+    return false;
+  } catch (err) {
+    if (err.herdrCode !== 'pane_not_found') throw err;
+  }
+  const cleared = store.transaction(db, () => {
+    const current = store.getSession(db, row.id);
+    const keys = ['status', 'resolved_at', 'pane_id', 'tab_id', 'launch_token', 'native_session_id'];
+    if (!current || !keys.every(key => current[key] === row[key])) return false;
+    clearPlacement(db, row.id);
     return true;
-  });
+  }, 'reconcile-resolved');
+  if (cleared) logEvent(db, row.id, 'pane-gone', row.pane_id);
+  return cleared;
 }
 
+// The record is the truth about intent; Herdr is the truth about what is
+// present. Reconcile placements; never close a resolved pane or replace its
+// recorded placement with one the user opened by hand.
 function reconcile(db) {
   const agents = liveAgents();
   if (agents === null) return { skipped: 'herdr agent list failed', closed: [], adopted: [] };
   const byPane = new Map(agents.map(a => [a.pane_id, a]));
   const closed = [];
   const adopted = [];
+  const unchecked = [];
   for (let row of store.listSessions(db)) {
-    if (row.status === 'resolved' && cleanupResolved(db, row.id)) { closed.push(`S${row.id}`); continue; }
+    if (row.status === 'resolved') {
+      if (!row.pane_id || byPane.has(row.pane_id)) continue;
+      try {
+        if (reconcileResolved(db, row)) closed.push(`S${row.id}`);
+      } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); }
+      continue;
+    }
     if (row.pane_id && !isLive(row, byPane.get(row.pane_id))) {
-      const pane = paneInfo(row.pane_id);
+      let pane;
+      try { pane = paneInfo(row.pane_id); } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); continue; }
       if (!pane || pane.agent) {
         // Gone, or now running another conversation: no longer this session's tab.
         clearPlacement(db, row.id);
@@ -800,7 +814,7 @@ function reconcile(db) {
       adopted.push(`S${row.id}`);
     }
   }
-  return { closed, adopted };
+  return { closed, adopted, ...(unchecked.length ? { unchecked } : {}) };
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
@@ -822,12 +836,6 @@ function requireOpen(row, verb) {
 }
 
 const commands = {
-  'cleanup-settled'([id, token, pane]) {
-    if (!token || !pane || !process.env.ORCHESTRATOR_DB) return;
-    herdr(['agent', 'wait', pane, '--until', 'idle', '--until', 'done', '--timeout', '120000']);
-    const db = store.open(process.env.ORCHESTRATOR_DB, { create: false });
-    if (db) try { cleanupResolved(db, id, token); } finally { db.close(); }
-  },
   start(argv) {
     const opts = parseArgs(argv, ['json']);
     return withDb(opts, (db, file) => {
@@ -847,6 +855,7 @@ const commands = {
         open_sessions: open.length,
         live_tabs: open.filter(r => r.pane_id).length,
         reconciled: changes.skipped ? `skipped (${changes.skipped})` : `${changes.closed.length} closed, ${changes.adopted.length} adopted`,
+        ...(changes.unchecked ? { reconcile_unchecked: changes.unchecked.join('; ') } : {}),
       }, opts);
       if (!opts.json && open.length) print(`\n${candidates(db, { limit: 10 }).map(describe).join('\n\n')}`, opts);
     });
@@ -865,7 +874,7 @@ const commands = {
     const opts = parseArgs(argv, ['all', 'json']);
     return withDb(opts, db => {
       const found = candidates(db, opts);
-      if (opts.json) return print(found.map(c => ({ ...c.row, live: c.live, score: c.score, prompts: c.promptCount, last_prompts: c.prompts })), opts);
+      if (opts.json) return print(found.map(c => ({ ...c.row, ...cleanupStatus(c.row), live: c.live, score: c.score, prompts: c.promptCount, last_prompts: c.prompts })), opts);
       print(found.length ? found.map(describe).join('\n\n') : `no ${opts.all ? '' : 'open '}sessions`, opts);
     });
   },
@@ -1106,7 +1115,10 @@ const commands = {
     const id = sessionArg(opts);
     return withDb(opts, db => {
       let row = getRow(db, id);
-      const pane = row.pane_id && process.env.HERDR_ENV === '1' ? paneInfo(row.pane_id) : null;
+      let pane = null;
+      if (row.pane_id && process.env.HERDR_ENV === '1') {
+        try { pane = paneInfo(row.pane_id); } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
+      }
       const live = isLive(row, pane);
       // --ask is a best-effort request: the summary below is whatever the record
       // holds afterwards, with its age, never a claim that the worker answered.
@@ -1132,8 +1144,8 @@ const commands = {
       const prompts = store.recentPrompts(db, id, 5);
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
-      const liveState = live ? (pane.agent_status || 'live') : 'closed';
-      if (opts.json) return print({ ...row, live: liveState, asked, prompts, events, decisions }, opts);
+      const liveState = live ? (pane.agent_status || 'live') : cleanupDeferred(row) ? 'unknown' : 'closed';
+      if (opts.json) return print({ ...row, ...cleanupStatus(row), live: liveState, asked, prompts, events, decisions }, opts);
       const c = { row, prompts, live: liveState, score: null, promptCount: store.promptCount(db, id) };
       print([
         ...(asked ? [`asked: ${asked}`] : []),
@@ -1152,6 +1164,10 @@ const commands = {
     return withDb(opts, db => {
       requireOwner(db);
       const row = getRow(db, id);
+      if (row.status === 'resolved') {
+        if (cleanupDeferred(row)) throw new CliError(`S${id}: cleanup deferred; ${cleanupNote(row)}, then run reconcile`);
+        return print({ session: `S${id}`, action: 'already closed' }, opts);
+      }
       const pane = paneInfo(row.pane_id);
       if (!pane) {
         clearPlacement(db, id);
@@ -1181,12 +1197,14 @@ const commands = {
     const opts = parseArgs(argv, ['json']);
     const id = sessionArg(opts);
     return withDb(opts, db => {
-      requireOwner(db);
-      getRow(db, id);
-      store.updateSession(db, id, { status: 'resolved', resolved_at: store.now() });
+      const row = store.transaction(db, () => {
+        requireOwner(db);
+        getRow(db, id);
+        store.updateSession(db, id, { status: 'resolved', resolved_at: store.now() });
+        return store.getSession(db, id);
+      }, 'resolve');
       logEvent(db, id, 'resolved', opts.reason || 'orchestrator');
-      if (!cleanupResolved(db, id)) waitForSettlement(dbPath(opts), store.getSession(db, id));
-      print({ session: `S${id}`, status: 'resolved' }, opts);
+      print({ session: `S${id}`, status: 'resolved', ...cleanupResult(row) }, opts);
     });
   },
 
@@ -1194,9 +1212,11 @@ const commands = {
     const opts = parseArgs(argv, ['json']);
     const id = sessionArg(opts);
     return withDb(opts, db => {
-      requireOwner(db);
-      getRow(db, id);
-      store.updateSession(db, id, { status: 'open', resolved_at: null });
+      store.transaction(db, () => {
+        requireOwner(db);
+        getRow(db, id);
+        store.updateSession(db, id, { status: 'open', resolved_at: null });
+      }, 'reopen');
       logEvent(db, id, 'reopened', opts.reason || 'orchestrator');
       print({ session: `S${id}`, status: 'open' }, opts);
     });
@@ -1208,7 +1228,6 @@ const commands = {
     const id = sessionArg(opts, { fromEnv: true });
     if (opts.resolved && opts.open) throw usageError('--resolved and --open are exclusive');
     return withDb(opts, db => {
-      getRow(db, id);
       const fields = {};
       if (opts.summary) Object.assign(fields, { summary: opts.summary.trim(), summary_at: store.now() });
       if (opts.title) fields.title = opts.title.trim();
@@ -1230,14 +1249,17 @@ const commands = {
       if (opts.resolved) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
       if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null });
       if (!Object.keys(fields).length) throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
-      store.updateSession(db, id, { ...fields, last_active_at: store.now() });
+      const updated = store.transaction(db, () => {
+        const row = getRow(db, id);
+        if (fields.status) requireReportingLaunch(row);
+        store.updateSession(db, id, { ...fields, last_active_at: store.now() });
+        return store.getSession(db, id);
+      }, 'report');
       logEvent(db, id, 'report', Object.keys(fields).filter(k => k !== 'summary_at').join(','));
-      const updated = store.getSession(db, id);
-      if (opts.resolved) waitForSettlement(dbPath(opts), updated);
-      if ((fields.ticket || fields.title || fields.worktree) && updated.tab_id && process.env.HERDR_ENV === '1') {
+      if ((fields.ticket || fields.title || fields.worktree) && updated.status !== 'resolved' && updated.tab_id && process.env.HERDR_ENV === '1') {
         try { herdr(['tab', 'rename', updated.tab_id, tabLabel(updated)]); } catch { /* the label is cosmetic */ }
       }
-      print({ session: `S${id}`, status: updated.status, recorded: Object.keys(fields).filter(k => k !== 'summary_at').join(', ') }, opts);
+      print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: Object.keys(fields).filter(k => k !== 'summary_at').join(', ') }, opts);
     });
   },
 
@@ -1279,11 +1301,7 @@ const commands = {
     try {
       const db = store.open(file, { create: false, busyTimeout: HOOK_BUSY_MS[harness] });
       if (!db) return;
-      try {
-        store.recordHookEvent(db, sessionId, event);
-        if (event.kind === 'stop' && event.launch && event.launch === process.env.ORCHESTRATOR_LAUNCH &&
-            store.getSession(db, sessionId)?.status === 'resolved') cleanupResolved(db, sessionId, event.launch);
-      } finally { db.close(); }
+      try { store.recordHookEvent(db, sessionId, event); } finally { db.close(); }
     } catch (err) {
       try {
         if (fs.statSync(path.dirname(file)).isDirectory()) {
@@ -1306,14 +1324,18 @@ Orchestrator (needs ownership; run inside Herdr):
   send S<id> --request R --reason W [--considered ...]      message a live session
   deliver S<id>              send prompts held while a tab waited for the user or the worker
   settle S<id> --resend|--drop   resolve prompts whose delivery is unknown, after checking the worker
-  stop S<id> [--force]       close a settled worker's tab; the session stays as it is
-  resolve S<id> | reopen S<id>
+  stop S<id> [--force]       close a settled, unresolved worker's tab; not for resolved cleanup
+  resolve S<id>              record completion without closing anything
+  reopen S<id>               mark a session open again
   status S<id> [--ask]       the record, its prompts, events, and recent decisions with outcomes; --ask asks an idle worker to update it first (best effort)
   reconcile                  match the record to live Herdr tabs
 
 Anyone:
   find [--query TEXT] [--all] [--limit N]   rank sessions against a request
-  report [S<id>] [--summary S] [--title T] [--ticket T] [--worktree DIR] [--resolved|--open]   the worker's own update
+  report [S<id>] [--summary S] [--title T] [--ticket T] [--worktree DIR]
+
+Current worker launch only:
+  report [S<id>] --resolved|--open   record a status change; does not close anything
 
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
 new, resume, relaunch, and deliver can wait minutes for an agent to start and settle; give them a long tool timeout.

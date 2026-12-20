@@ -2,10 +2,10 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 2.0.1 - 2026-12-20
+## 3.0.0 - 2026-12-20
 
-### Fixed
-- PR-55 — `/orchestrator` releases a finished worker’s pane after explicit resolution and settlement; a sibling pane keeps its tab.
+### Changed
+- PR-55 — `/orchestrator` records explicit completion, including fully answered ticketless work, and shows `cleanup: deferred` while a pane is still recorded. **Upgrade:** replace `resolve` followed by `stop` with `resolve` alone. Herdr 0.9.5 cannot safely close resolved workers automatically. After reading the answer, verify the conversation in Herdr and close only its pane if wanted. Only the current worker launch may use `report --resolved` or `report --open`; from the orchestrator use `resolve` or `reopen`.
 
 ## 2.0.0 - 2026-12-16
 

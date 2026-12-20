@@ -955,15 +955,27 @@
           ""
         ],
         [
-          "After explicit resolution and settlement, release the verified original worker pane; keep sibling panes and the record",
+          "Say whether work is finished when the worker has not",
+          "human",
+          null,
+          ""
+        ],
+        [
+          "Fence resolution to the current worker launch or orchestrator; record completion and defer cleanup without closing",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Say whether work is finished when the worker has not",
+          "Read the answer and verify the conversation before optionally closing only its pane in Herdr",
           "human",
           null,
+          ""
+        ],
+        [
+          "Reconcile a resolved placement only after Herdr confirms its pane is gone",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
           ""
         ]
       ]

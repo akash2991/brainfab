@@ -41,7 +41,7 @@ For any message about an issue's work, hand its writer the quotation under `line
 |---|---|
 | asks for work: a fix, a feature, an investigation, a review | route it (step 3) |
 | asks where something stands | `orch status S<id>`; add `--ask` to ask a live, idle worker to update it first (step 5) |
-| says something is done, or no longer wanted | `orch resolve S<id>`; cleanup waits for settlement |
+| says something is done, or no longer wanted | `orch resolve S<id>` records completion and leaves any pane open (step 6) |
 | wants an old session reconsidered | `orch reopen S<id>` |
 | asks what is running or what was done | `orch find --all` |
 
@@ -100,13 +100,17 @@ Reply in one or two lines: what you did, the session id, and the tab label (`S12
 
 For an update, `orch status S<id>` shows the record: its summary and how long ago it was reported, recent prompts, and compactions. `--ask` asks an idle worker to update its summary and waits for that turn; it is a request, not a guarantee. Relay the summary with its age ("as of 3h ago"), and say so when the worker did not update it. The user may also ask the worker directly in its tab; the hooks record that conversation too.
 
-### 6. Close what is finished
+### 6. Record completion and leave cleanup to the user
 
-A worker reports `--resolved` when its ticket is Done, its PR is merged, or a ticketless assignment has been fully answered with nothing pending. An idle turn, a blocked turn, and a request awaiting review are not completed assignments. On explicit resolution the CLI waits for settlement, then closes only the pane it created if the original conversation is still there. Herdr removes the tab when its last pane closes. Settlement events and reconciliation can retry. Adopted, legacy, or unverifiable placements are not automatically closed. The session record stays. Stopping a session that is still open keeps it resumable. A worker that is working, or blocked waiting on the user (a permission prompt mid-turn, or a trust or login prompt at startup), closes only with `--force`, and only on the user's word. A tab that now runs another conversation, such as one the user started there, is never closed: the session is detached from it.
+A worker reports `--resolved` when its ticket is Done, its PR is merged, or a ticketless assignment has been fully answered with nothing pending. An idle turn, a blocked turn, and a request awaiting review are not completed assignments. Keep the answer in the conversation and report its takeaway as the summary. Only the current worker launch can use `report --resolved` or `report --open`; the orchestrator uses `resolve` or `reopen`.
+
+Resolution commits without contacting Herdr. A recorded placement stays visible as `cleanup: deferred` in `resolve`, `report`, `status`, and `find --all`. Herdr 0.9.5 cannot check the conversation and settlement as part of a close. Neither a Stop hook, a later turn, a background waiter, nor reconciliation closes a resolved pane. This includes legacy, adopted, and changed or unverifiable placements. Tell the user where to read the answer; if they want to clear the pane, ask them to verify the conversation in Herdr and close **only that pane** themselves, not the whole tab. Do not use `orch stop` for resolved cleanup, even with `--force`. After the user closes it, `orch reconcile` or the next `start` clears the recorded placement when Herdr confirms the pane is gone. If the lookup fails, retry reconciliation later; the placement and completion remain recorded.
+
+Separately, the orchestrator can explicitly `stop` an unresolved worker on the user's word. This closes its tab and keeps an open session resumable; because it closes the whole tab, check for sibling panes first. A working or blocked worker needs `--force`. A tab that now runs another conversation is detached instead.
 
 ## What the workers do
 
-Every worker's tab carries `ORCHESTRATOR_DB`, `ORCHESTRATOR_SESSION`, and `ORCHESTRATOR_CLI`. Its first prompt tells it to keep its record current with `node "$ORCHESTRATOR_CLI" report --summary …`, adding `--ticket <id>`, `--worktree <path>` once it has one (a later conversation of the session is told where it was last reported, as a hint to check), and finally `--resolved`. Hooks loaded only into these workers (Claude through `--settings`, Pi through `-e`) record every prompt, whether you sent it or the user typed it in the tab, along with each compaction and a `/clear`. A session the user starts by hand has none of this and is never touched.
+Every worker's tab carries `ORCHESTRATOR_DB`, `ORCHESTRATOR_SESSION`, `ORCHESTRATOR_LAUNCH`, and `ORCHESTRATOR_CLI`. Its first prompt tells it to keep its record current with `node "$ORCHESTRATOR_CLI" report --summary …`, adding `--ticket <id>`, `--worktree <path>` once it has one (a later conversation of the session is told where it was last reported, as a hint to check), and finally `--resolved`. Hooks loaded only into these workers (Claude through `--settings`, Pi through `-e`) record every prompt, whether you sent it or the user typed it in the tab, along with each compaction and a `/clear`. A session the user starts by hand has none of this and is never touched.
 
 A session keeps its conversation id for life; only `relaunch` replaces it, recording the old one in a `relaunch-staged` event, and `relaunched` follows once the new worker is placed. `resume` reopens the conversation by what is certain: Pi by its recorded session file, Claude by its id. It starts the same id fresh, with the brief, the summary, the ticket, the last prompts, and any held prompts, only when the recorded transcript is known to be gone. A session that never had a worker (its first launch failed) starts with its held brief: `orch resume S<id>` without `--request`.
 
@@ -142,4 +146,4 @@ When a launch fails and no worker started, the session is left exactly as it was
 ## Interaction with other skills
 
 - `herdr-fanout`: a working agent's parallel subagents for one task. The orchestrator starts long-lived workers instead, and those workers may fan out themselves.
-- `development-setup` DS1 and DS2: a worker makes its own worktree and reports it with `report --worktree`; its tab label is then `<worktree> (<persona>)`, and `<ticket> <scope> (<persona>)` until then, the scope carrying the session id. The report renames the tab at once; the harness's own session name follows at the session's next launch. The record does not track whether that worktree still exists or which session uses it: a later conversation gets it only as a hint to check.
+- `development-setup` DS1 and DS2: a worker makes its own worktree and reports it with `report --worktree`; its tab label is then `<worktree> (<persona>)`, and `<ticket> <scope> (<persona>)` until then, the scope carrying the session id. The report renames the tab at once for unresolved sessions; a resolved report only updates the record. The harness's own session name follows at the session's next launch. The record does not track whether that worktree still exists or which session uses it: a later conversation gets it only as a hint to check.

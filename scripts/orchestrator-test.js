@@ -11,7 +11,7 @@ const path = require('node:path');
 const SCRIPTS = path.join(__dirname, '..', 'skills', 'orchestrator', 'scripts');
 const CLI = path.join(SCRIPTS, 'orchestrator.js');
 const store = require(path.join(SCRIPTS, 'store.js'));
-const { score, tabLabel, harnessArgs, claudeSettings, projectRoot } = require(CLI);
+const { main, score, tabLabel, harnessArgs, claudeSettings, projectRoot } = require(CLI);
 
 // A fake `herdr` that keeps panes and agents in a JSON file. Read-only calls do
 // not write it, so concurrent orchestrators can share it. `promptPlan` scripts
@@ -26,15 +26,28 @@ const save = () => { s.calls.push(args); fs.writeFileSync(file, JSON.stringify(s
 const ok = result => { save(); process.stdout.write(JSON.stringify({ id: 'fake', result })); };
 const okRead = result => process.stdout.write(JSON.stringify({ id: 'fake', result }));
 const fail = (code, message) => { save(); process.stdout.write(JSON.stringify({ id: 'fake', error: { code, message } })); process.exit(1); };
-const [group, verb] = args;
-const agents = () => Object.values(s.panes).filter(p => p.agent);
+const [group, verb, paneId] = args;
+fs.appendFileSync(file + '.trace', JSON.stringify(args) + '\\n');
+const agents = () => Object.values(s.panes).filter(p => p.agent && p.pane_id !== s.hideAgentFromList);
 if (group === 'pane' && verb === 'get') {
-  if (s.failPaneGet && args[2] !== 'w1:p0') { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
-  const pane = s.panes[args[2]];
-  pane ? okRead({ pane }) : (process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'pane_not_found', message: 'pane ' + args[2] + ' not found' } })), process.exit(1));
-} else if (group === 'agent' && verb === 'wait') {
-  if (!s.allowWait) process.exit(1);
-  okRead({ status: 'done' });
+  if (s.holdPaneGet === paneId) {
+    fs.writeFileSync(file + '.looking', '');
+    const end = Date.now() + 10000;
+    while (!fs.existsSync(file + '.release') && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  if ((s.failPaneGet && paneId !== 'w1:p0') || s.failPaneGetFor === paneId) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
+  if (s.emptyPaneGetFor === paneId) { okRead({}); return; }
+  const pane = s.panes[paneId];
+  if (s.switchConversationOnGet === paneId && pane) {
+    // Herdr returns the old idle snapshot, but a new conversation is already working.
+    const snapshot = { ...pane };
+    pane.agent_status = 'working';
+    pane.agent_session = { kind: 'id', value: 'new-conversation' };
+    save();
+    okRead({ pane: snapshot });
+    return;
+  }
+  pane ? okRead({ pane }) : (process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'pane_not_found', message: 'pane ' + paneId + ' not found' } })), process.exit(1));
 } else if (group === 'agent' && verb === 'list') {
   if (s.failAgentList) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
   okRead({ agents: agents() });
@@ -128,6 +141,7 @@ function setup() {
     ORCHESTRATOR_HERDR: herdrBin, FAKE_HERDR_STATE: state, ORCHESTRATOR_DB: db,
   };
   delete env.ORCHESTRATOR_SESSION;
+  delete env.ORCHESTRATOR_LAUNCH;
   const run = (args, extra = {}, input, options = {}) => spawnSync(process.execPath, [CLI, ...args],
     { env: { ...env, ...extra }, encoding: 'utf8', input, cwd: dir, ...options });
   const runAsync = (args, extra = {}) => new Promise(resolve => {
@@ -142,7 +156,16 @@ function setup() {
   const row = id => { const d = open(); try { return store.getSession(d, id); } finally { d.close(); } };
   const patchRow = (id, fields) => { const d = open(); try { store.updateSession(d, id, fields); } finally { d.close(); } };
   const events = id => { const d = open(); try { return store.recentEvents(d, id, 50).map(e => e.kind); } finally { d.close(); } };
-  return { dir, db, env, run, runAsync, herdrState, patchHerdr, open, row, patchRow, events, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  const worker = id => {
+    const r = row(id);
+    return { ORCHESTRATOR_SESSION: String(id), ORCHESTRATOR_LAUNCH: r.launch_token, HERDR_PANE_ID: r.pane_id };
+  };
+  const workerCommand = (id, cmd) => Object.entries(worker(id)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ') +
+    ` "${process.execPath}" "${CLI}" ${cmd}`;
+  const trace = () => fs.existsSync(`${state}.trace`) ? fs.readFileSync(`${state}.trace`, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+  return { dir, db, env, run, runAsync, herdrState, patchHerdr, open, row, patchRow, events, worker, workerCommand, trace,
+    lookupStarted: () => fs.existsSync(`${state}.looking`), releaseLookup: () => fs.writeFileSync(`${state}.release`, ''),
+    cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 const ok = r => { assert.strictEqual(r.status, 0, `exit ${r.status}: ${r.stderr}${r.stdout}`); return r; };
@@ -687,7 +710,7 @@ test('a rolled-back first launch leaves a parent its own worker resolved meanwhi
     json(t.run(['new', '--json', '--title', 'Site', '--request', 'fix the login', '--reason', 'r']));
     // S1's worker reports itself done while S2's agent is starting, then S2's start fails.
     t.patchHerdr(s => {
-      s.onStart = `ORCHESTRATOR_SESSION=1 "${process.execPath}" "${CLI}" report --summary done --resolved`;
+      s.onStart = t.workerCommand(1, 'report --summary done --resolved');
       s.failStart = 'failed';
     });
     t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']);
@@ -756,10 +779,10 @@ test('a parent reopened by any route, even with its event lost, stays open when 
       ok(t.run(['start']));
       json(t.run(['new', '--json', '--title', 'Site', '--request', 'fix the login', '--reason', 'r']));
       json(t.run(['new', '--json', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']));
-      if (reopen === 'report --open') ok(t.run(['report', '--open'], { ORCHESTRATOR_SESSION: '1' }));
+      if (reopen === 'report --open') ok(t.run(['report', '--open'], t.worker(1)));
       if (reopen === 'resolve then report --open') {
-        ok(t.run(['report', '--resolved'], { ORCHESTRATOR_SESSION: '1' }));
-        ok(t.run(['report', '--open'], { ORCHESTRATOR_SESSION: '1' }));
+        ok(t.run(['report', '--resolved'], t.worker(1)));
+        ok(t.run(['report', '--open'], t.worker(1)));
       }
       if (reopen === 'reopen without its event') {
         failEvent(t, 'reopened');
@@ -815,7 +838,7 @@ test('a failed restore notes that the parent stays superseded only while it is',
       blockClear(t);
       t.patchHerdr(s => {
         s.failStart = 'failed';
-        if (resolvedMeanwhile) s.onStart = `ORCHESTRATOR_SESSION=1 "${process.execPath}" "${CLI}" report --summary done --resolved`;
+        if (resolvedMeanwhile) s.onStart = t.workerCommand(1, 'report --summary done --resolved');
       });
       const r = t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']);
       assert.match(r.stderr, /restoring the record failed/);
@@ -1284,50 +1307,153 @@ test('reconcile adopts a conversation resumed in another tab in the same pass; r
   } finally { t.cleanup(); }
 });
 
-test('automatic cleanup needs explicit completion, owned placement, exact identity and a settled worker', () => {
+test('ticketless completion preserves the answer, later turns, and sibling panes without any cleanup RPC', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
-    ok(t.run(['new', '--harness', 'pi', '--title', 'Compatibility', '--request', 'investigate', '--reason', 'r']));
-    const { pane_id: pane, tab_id: tab, launch_token: launch } = t.row(1);
-    const stop = (token = launch) => ok(t.run(['hook', 'pi'], { ORCHESTRATOR_SESSION: '1', ORCHESTRATOR_LAUNCH: token }, JSON.stringify({ kind: 'stop', launch: token })));
-    const native = t.herdrState().panes[pane].agent_session;
+    ok(t.run(['new', '--title', 'Compatibility', '--request', 'investigate', '--reason', 'r']));
+    const r = t.row(1);
+    const { pane_id: pane, tab_id: tab, launch_token: launch } = r;
+    assert.ok(t.events(1).includes('owned-placement'));
+    assert.match(t.herdrState().prompts.at(-1).text, /ticketless assignment is fully answered/);
+    t.patchHerdr(s => { s.panes.sibling = { pane_id: 'sibling', tab_id: tab }; });
+    const stop = () => ok(t.run(['hook', 'claude'], t.worker(1), JSON.stringify({ hook_event_name: 'Stop' })));
+    const before = t.trace();
     stop();
-    assert.ok(t.herdrState().panes[pane], 'idle assignment stays open');
-    ok(t.run(['report', '--resolved'], { ORCHESTRATOR_SESSION: '1' }));
-    for (const status of ['blocked', 'working']) {
-      t.patchHerdr(s => { s.panes[pane].agent_status = status; });
-      stop();
-      assert.ok(t.herdrState().panes[pane]);
-    }
-    t.patchHerdr(s => { Object.assign(s.panes[pane], { agent_status: 'done', agent_session: { kind: 'id', value: 'other' } }); });
+    assert.strictEqual(t.row(1).status, 'open', 'settlement is not completion');
+    t.patchHerdr(s => { s.panes[pane].agent_status = 'working'; });
+    const report = json(t.run(['report', '--resolved', '--summary', 'The answer is yes', '--title', 'Answered', '--json'], t.worker(1)));
+    assert.strictEqual(report.cleanup, 'deferred');
+    assert.strictEqual(t.row(1).summary, 'The answer is yes');
+    assert.strictEqual(t.row(1).ticket, null);
+    assert.ok(t.row(1).resolved_at);
+    t.patchHerdr(s => { s.panes[pane].agent_status = 'done'; });
     stop();
-    assert.ok(t.herdrState().panes[pane], 'reused pane survives');
-    t.patchHerdr(s => { s.panes[pane].agent_session = native; s.panes.sibling = { pane_id: 'sibling', tab_id: tab }; });
-    stop('previous-launch');
-    assert.ok(t.herdrState().panes[pane], 'stale settlement ignored');
-    stop(); stop();
-    assert.ok(!t.herdrState().panes[pane]);
+    ok(t.run(['hook', 'claude'], t.worker(1), JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'I have a follow-up here' })));
+    t.patchHerdr(s => { s.panes[pane].agent_status = 'idle'; });
+    stop();
+    ok(t.run(['hook', 'pi'], t.worker(1), JSON.stringify({ kind: 'stop', launch })));
+    for (const args of [[], ['--force']]) assert.match(t.run(['stop', 'S1', ...args]).stderr, /cleanup deferred.*close only its pane/);
+    assert.match(t.run(['cleanup-settled', '1', launch, pane]).stderr, /unknown command/);
+    assert.deepStrictEqual(t.trace(), before, 'no lookup, rename, waiter or close from resolution and Stop hooks');
+    assert.strictEqual(t.row(1).pane_id, pane);
+    const status = json(t.run(['status', 'S1', '--json']));
+    assert.strictEqual(status.cleanup, 'deferred');
+    assert.strictEqual(status.prompts.at(-1).text, 'I have a follow-up here');
+    assert.match(ok(t.run(['status', 'S1'])).stdout, /cleanup: deferred/);
+    assert.strictEqual(json(t.run(['find', '--all', '--json']))[0].cleanup, 'deferred');
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: [] });
+    assert.ok(t.herdrState().panes[pane]);
+    t.patchHerdr(s => { delete s.panes[pane]; }); // the user closes just the worker pane
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: [] });
+    assert.strictEqual(t.row(1).status, 'resolved');
+    assert.strictEqual(t.row(1).pane_id, null);
+    assert.strictEqual(json(t.run(['status', 'S1', '--json'])).cleanup, undefined);
     assert.ok(t.herdrState().panes.sibling && t.herdrState().panes['w1:p0']);
-    assert.equal(t.row(1).pane_id, null);
+    assert.ok(t.trace().every(([group, verb]) => verb !== 'close' && !(group === 'agent' && verb === 'wait')));
   } finally { t.cleanup(); }
 });
 
-test('settlement waiter repeats safely, including when the pane has already closed', () => {
+test('resolution leaves adopted, legacy and reused placements alone, even across a pane snapshot race', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
-    for (const gone of [false, true]) {
-      ok(t.run(['new', '--title', 'Review', '--request', 'inspect', '--reason', 'r']));
-      const r = t.row(gone ? 2 : 1);
-      t.patchRow(r.id, { status: 'resolved' });
-      t.patchHerdr(s => { s.allowWait = true; if (gone) delete s.panes[r.pane_id]; });
-      const wait = () => ok(t.run(['cleanup-settled', String(r.id), r.launch_token, r.pane_id]));
-      wait(); wait();
-      assert.equal(t.row(r.id).pane_id, null);
-      assert.ok(!t.herdrState().panes[r.pane_id] && t.herdrState().panes['w1:p0']);
-    }
+    for (const title of ['Legacy', 'Adopted', 'Reused']) ok(t.run(['new', '--title', title, '--request', 'inspect', '--reason', 'r']));
+    const [legacy, original, reused] = [1, 2, 3].map(t.row);
+    const db = t.open();
+    try { db.exec("DELETE FROM events WHERE session_id = 1 AND kind = 'owned-placement'"); } finally { db.close(); }
+    t.patchHerdr(s => {
+      const old = s.panes[original.pane_id];
+      delete s.panes[original.pane_id];
+      s.panes.adopted = { ...old, pane_id: 'adopted', tab_id: 'another-tab' };
+    });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S2'], adopted: ['S2'] });
+    assert.strictEqual(t.row(2).pane_id, 'adopted');
+    for (const id of [1, 2, 3]) assert.strictEqual(json(t.run(['resolve', `S${id}`, '--json'])).cleanup, 'deferred');
+    t.patchHerdr(s => {
+      s.emptyPaneGetFor = legacy.pane_id;
+      s.panes[legacy.pane_id].agent = null;
+      s.hideAgentFromList = reused.pane_id;
+      s.switchConversationOnGet = reused.pane_id;
+    });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: [] });
+    assert.strictEqual(t.herdrState().panes[reused.pane_id].agent_session.value, 'new-conversation', 'conversation changed after the snapshot');
+    t.patchHerdr(s => { Object.assign(s.panes[reused.pane_id], { tab_id: 'different-tab', agent: 'pi' }); });
+    ok(t.run(['start']));
+    assert.strictEqual(t.row(1).pane_id, legacy.pane_id, 'empty response is not proof of absence');
+    assert.strictEqual(t.row(2).pane_id, 'adopted');
+    assert.strictEqual(t.row(3).pane_id, reused.pane_id);
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close' && verb !== 'wait'));
   } finally { t.cleanup(); }
+});
+
+test('the current launch alone may change resolution through report', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    for (const title of ['Target', 'Other worker']) ok(t.run(['new', '--title', title, '--request', 'investigate', '--reason', 'r']));
+    const old = t.worker(1);
+    t.patchHerdr(s => { delete s.panes[old.HERDR_PANE_ID]; });
+    ok(t.run(['relaunch', 'S1', '--reason', 'new conversation', '--request', 'continue']));
+    const current = t.worker(1);
+    const before = t.row(1);
+    for (const env of [{}, t.worker(2), old, { ...current, ORCHESTRATOR_LAUNCH: old.ORCHESTRATOR_LAUNCH },
+      { ...current, HERDR_PANE_ID: 'w1:p0' }, { ...current, ORCHESTRATOR_LAUNCH: '' }]) {
+      const refused = t.run(['report', 'S1', '--resolved', '--summary', 'not mine'], env);
+      assert.strictEqual(refused.status, 3);
+      assert.match(refused.stderr, /current worker launch/);
+      assert.deepStrictEqual(t.row(1), before, 'no part of an unauthorized report lands');
+    }
+    assert.strictEqual(t.run(['resolve', 'S1'], t.worker(2)).status, 3);
+    ok(t.run(['report', '--resolved'], current));
+    assert.strictEqual(t.run(['report', 'S1', '--open'], old).status, 3);
+    assert.strictEqual(t.row(1).status, 'resolved');
+    ok(t.run(['report', '--open'], current));
+    assert.strictEqual(t.row(1).resolved_at, null);
+    assert.strictEqual(t.row(1).status, 'open');
+  } finally { t.cleanup(); }
+});
+
+test('lookup errors leave resolution durable and reconciliation continues without blocking another hook', async () => {
+  const t = setup();
+  let reconciling;
+  try {
+    ok(t.run(['start']));
+    for (const title of ['Uncertain', 'Manually closed']) ok(t.run(['new', '--title', title, '--request', 'inspect', '--reason', 'r']));
+    const [first, second] = [1, 2].map(t.row);
+    t.patchHerdr(s => {
+      s.failPaneGetFor = first.pane_id;
+      s.hideAgentFromList = first.pane_id;
+      delete s.panes[second.pane_id];
+    });
+    const before = t.trace();
+    assert.strictEqual(json(t.run(['resolve', 'S2', '--json'])).cleanup, 'deferred');
+    failEvent(t, 'resolved');
+    const done = ok(t.run(['resolve', 'S1']));
+    assert.match(done.stdout, /status: resolved\ncleanup: deferred/);
+    assert.match(done.stderr, /resolved event was not recorded/);
+    assert.deepStrictEqual(t.trace(), before);
+    assert.strictEqual(t.row(1).status, 'resolved');
+    assert.strictEqual(json(t.run(['status', 'S1', '--json'])).live, 'unknown');
+    t.patchRow(1, { last_active_at: '2099-01-01T00:00:00.000Z' }); // first in reconcile's snapshot
+    t.patchHerdr(s => { s.holdPaneGet = first.pane_id; });
+    reconciling = t.runAsync(['start']);
+    assert.ok(waitFor(t.lookupStarted), 'start entered the slow pane lookup');
+    ok(t.run(['hook', 'claude'], t.worker(2), JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'recorded during the lookup' })));
+    const d = t.open();
+    try { assert.strictEqual(store.recentPrompts(d, 2).at(-1)?.text, 'recorded during the lookup'); } finally { d.close(); }
+    t.releaseLookup();
+    assert.strictEqual((await reconciling).status, 0);
+    assert.strictEqual(t.row(1).pane_id, first.pane_id, 'failed lookup preserves the placement');
+    assert.strictEqual(t.row(2).pane_id, null, 'the next row still reconciles');
+    assert.strictEqual(t.row(2).status, 'resolved');
+    const retry = json(t.run(['reconcile', '--json']));
+    assert.match(retry.unchecked[0], /S1.*socket error/);
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close' && verb !== 'wait'));
+  } finally {
+    if (reconciling) { t.releaseLookup(); await reconciling; }
+    t.cleanup();
+  }
 });
 
 test('a resolved session is never resumed; new --from seeds a fresh one from it', () => {
@@ -1335,7 +1461,7 @@ test('a resolved session is never resumed; new --from seeds a fresh one from it'
   try {
     ok(t.run(['start']));
     ok(t.run(['new', '--title', 'Fix login', '--request', 'fix it', '--reason', 'r', '--ticket', 'FAC-31']));
-    ok(t.run(['report', '--summary', 'Done in PR 12', '--resolved'], { ORCHESTRATOR_SESSION: '1' }));
+    ok(t.run(['report', '--summary', 'Done in PR 12', '--resolved'], t.worker(1)));
     const refused = t.run(['resume', 'S1', '--request', 'login again', '--reason', 'r']);
     assert.strictEqual(refused.status, 1);
     assert.match(refused.stderr, /resolved; start a new session with --from S1/);
@@ -1683,6 +1809,48 @@ for (const [name, previous] of [['no owner', null], ['an owner that is gone', 'w
     } finally { d.close(); t.cleanup(); }
   });
 }
+
+async function inCliEnv(env, run) {
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try { return await run(); } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+}
+
+test('a status report checks the launch after it gets the write lock', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Current worker', '--request', 'inspect', '--reason', 'r']));
+    const status = await inCliEnv({ ...t.env, ...t.worker(1) }, () =>
+      raced(t, "UPDATE sessions SET launch_token = 'replacement' WHERE id = 1", 'report',
+        () => main(['report', '--resolved', '--summary', 'late report'])));
+    assert.strictEqual(status, 3);
+    assert.strictEqual(t.row(1).launch_token, 'replacement');
+    assert.strictEqual(t.row(1).status, 'open');
+    assert.strictEqual(t.row(1).summary, null);
+  } finally { t.cleanup(); }
+});
+
+test('reconcile cannot clear a placement changed since the missing-pane observation', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Old placement', '--request', 'inspect', '--reason', 'r']));
+    ok(t.run(['resolve', 'S1']));
+    t.patchHerdr(s => { delete s.panes[t.row(1).pane_id]; });
+    const status = await inCliEnv(t.env, () => raced(t,
+      "UPDATE sessions SET pane_id = 'w1:replacement', launch_token = 'replacement' WHERE id = 1", 'reconcile-resolved',
+      () => main(['reconcile', '--json'])));
+    assert.strictEqual(status, 0);
+    assert.strictEqual(t.row(1).pane_id, 'w1:replacement');
+    assert.strictEqual(t.row(1).status, 'resolved');
+    assert.ok(!t.events(1).includes('pane-gone'));
+  } finally { t.cleanup(); }
+});
 
 test('a compaction that waits on another writer counts both', async () => {
   const t = setup();

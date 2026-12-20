@@ -272,7 +272,7 @@
         <g class="tr"><path d="M180 54 L235 178" marker-end="url(#sa)"/><text x="214" y="100">child's first</text><text x="214" y="114">worker placed</text></g>
         <g class="tr"><path d="M245 180 L195 56" marker-end="url(#sa)"/><text x="150" y="160">rollback,</text><text x="128" y="174">no other claim</text></g>
       </svg>
-      <p class="sub" style="font-size:13px">A resolved session is never resumed. Related work starts new with <code>--from</code>. <code>resolve</code>, <code>reopen</code> and <code>report --resolved|--open</code> accept any status, superseded included. Setting a session open bumps its <code>succession</code>. A child supersedes only an open (or already superseded) parent, and records the <code>parent_generation</code> it superseded. A rollback reopens the parent only if no other child in that generation has, or may have, a worker.</p>
+      <p class="sub" style="font-size:13px">A resolved session is never resumed. Related work starts new with <code>--from</code>. <code>resolve</code> and <code>reopen</code> are owner commands; status-changing reports require the current worker launch. Both routes accept any status, superseded included. Setting a session open bumps its <code>succession</code>. A child supersedes only an open (or already superseded) parent, and records the <code>parent_generation</code> it superseded. A rollback reopens the parent only if no other child in that generation has, or may have, a worker.</p>
     </div>
     <div class="panel sm" id="sm-prompt">
       <h3>Held prompt</h3>
@@ -490,7 +490,7 @@
     launch: { label: 'Launch a worker', steps: [
       ['det', 'Preconditions: this pane owns the project, the session is open, no prompt has unknown delivery, and no live or uncertain tab exists. Resume and relaunch also need Herdr to list the running agents.', ['cli', 'db', 'herdr']],
       ['det', '<code>herdr tab create</code> with the DS2 label and the environment: <code>ORCHESTRATOR_DB</code>, <code>_SESSION</code>, <code>_LAUNCH</code> (a fresh token) and <code>_CLI</code>.', ['cli', 'herdr']],
-      ['det', 'One transaction: the placement (tab, pane, agent name, launch count, token), the prompts to hold, and, for the first worker of <code>new --from</code>, the parent marked superseded.', ['cli', 'db']],
+      ['det', 'One transaction: the placement (tab, pane, agent name, launch count, token), the original placement recorded in an <code>owned-placement</code> event, the prompts to hold, and, for the first worker of <code>new --from</code>, the parent marked superseded.', ['cli', 'db']],
       ['det', '<code>herdr agent start</code> with the harness arguments: Claude <code>--settings</code> hooks and a session id, or Pi <code>-e</code> extension and a session file. Resume reopens the recorded conversation.', ['herdr', 'worker', 'hooks']],
       ['human', 'The agent may ask about trust or login first. The launch returns <code>waiting: user</code>, and after the user answers, <code>orch deliver</code> sends the held prompts.', ['worker', 'user']],
       ['fail', 'Start fails: close the tab, then restore identity and undo the parent\'s supersession in one transaction. If the tab cannot be closed, it stays recorded as <b>uncertain</b> and blocks launches.', ['cli', 'herdr', 'db']],
@@ -501,13 +501,13 @@
       ['det', 'Claude runs <code>orch hook claude</code> directly, with a 10-second timeout. Pi\'s extension spawns <code>orch hook pi</code> detached. Neither prints anything or fails the session.', ['hooks']],
       ['det', 'The writer records a prompt (always kept, with its order), a compaction, or a start (conversation id and transcript path). A start or compaction from another launch, or a start older than one already applied, does not change the session. Every event updates its last activity.', ['hooks', 'db']],
       ['agent', 'The worker keeps its own record current: <code>orch report --summary … --ticket … --worktree …</code>.', ['worker', 'report', 'db']],
-      ['det', '<code>--worktree</code> is checked by git: a linked worktree only, never a main tree or the checkout <code>start</code> ran in. The tab is renamed to <code>&lt;worktree&gt; (&lt;persona&gt;)</code>.', ['report', 'db', 'herdr']],
+      ['det', '<code>--worktree</code> is checked by git: a linked worktree only, never a main tree or the checkout <code>start</code> ran in. For an unresolved session, the tab is renamed to <code>&lt;worktree&gt; (&lt;persona&gt;)</code>.', ['report', 'db', 'herdr']],
     ]},
     close: { label: 'Close and reconcile', steps: [
-      ['agent', 'The worker reports <code>--resolved</code> when its ticket is Done or its PR is merged.', ['worker', 'report', 'db']],
-      ['human', 'The user confirms the work is finished, or the orchestrator sees a resolved worker sitting idle.', ['user', 'agent']],
-      ['det', '<code>orch stop S&lt;id&gt;</code> closes the tab when the worker is idle or done, or the tab has no agent. A working or blocked worker needs <code>--force</code>, on the user\'s word. A tab now running another conversation is detached, not closed.', ['agent', 'cli', 'herdr', 'db']],
-      ['det', '<code>start</code> and <code>reconcile</code> match the record to live agents: clear tabs that are gone, and adopt a running agent by its conversation id.', ['cli', 'herdr', 'db']],
+      ['agent', 'The current worker launch reports <code>--resolved</code> when its ticket is Done, its PR is merged, or it fully answered a ticketless assignment. The owner uses <code>resolve</code> when the user says the work is done.', ['worker', 'report', 'db']],
+      ['det', 'Resolution records completion and reports <code>cleanup: deferred</code> for a recorded placement. Herdr 0.9.5 cannot atomically check conversation and settlement on close. No hook or waiter attempts one.', ['cli', 'db']],
+      ['human', 'The user reads the answer and may close just its pane in Herdr after verifying the conversation. <code>orch stop</code> closes tabs only for unresolved sessions; it is not a cleanup fallback.', ['user', 'herdr']],
+      ['det', '<code>start</code> and <code>reconcile</code> clear a resolved placement only when Herdr confirms its pane is gone. Failed lookups retain it and do not prevent later rows from reconciling.', ['cli', 'herdr', 'db']],
     ]},
   };
   const tabs = document.getElementById('flowtabs');
