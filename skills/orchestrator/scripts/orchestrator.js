@@ -523,7 +523,7 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
   let tab;
   try {
     tab = herdr(['tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', row.cwd,
-      `--label=${label}`, '--no-focus',
+      '--label', label, '--no-focus',
       '--env', `ORCHESTRATOR_DB=${dbFile}`, '--env', `ORCHESTRATOR_SESSION=${row.id}`, '--env', `ORCHESTRATOR_LAUNCH=${token}`,
       '--env', `ORCHESTRATOR_CLI=${CLI}`, '--env', `ORCHESTRATOR_NODE=${process.execPath}`]);
   } catch (err) {

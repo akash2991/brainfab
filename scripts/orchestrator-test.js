@@ -45,7 +45,7 @@ if (group === 'pane' && verb === 'get') {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--env') pane.env.push(args[i + 1]);
     if (args[i] === '--label') pane.label = args[i + 1];
-    if (args[i].startsWith('--label=')) pane.label = args[i].slice('--label='.length);
+    if (args[i].startsWith('--label=')) fail('unknown_option', 'use separate --label and value arguments');
     if (args[i] === '--cwd') pane.cwd = args[i + 1];
   }
   // As Herdr does: a tab cannot open in a directory that does not exist.
@@ -1236,6 +1236,9 @@ test('late metadata leaves a user-renamed live tab alone and labels the next tab
     t.patchHerdr(s => { delete s.panes[first.pane_id]; }); // manually closed
     const resumed = json(t.run(['resume', 'S1', '--json', '--request', 'more', '--reason', 'r']));
     const pane = t.herdrState().panes[resumed.pane_id];
+    const create = t.herdrState().calls.filter(c => c[0] === 'tab' && c[1] === 'create').at(-1);
+    const flag = create.indexOf('--label');
+    assert.deepStrictEqual(create.slice(flag, flag + 2), ['--label', 'FAC-57 · Telemetry · Build']);
     assert.strictEqual(resumed.label, 'FAC-57 · Telemetry · Build');
     assert.strictEqual(pane.label, resumed.label);
     assert.deepStrictEqual(pane.args.slice(0, 2), ['--resume', native]);
