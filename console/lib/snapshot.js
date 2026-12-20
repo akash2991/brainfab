@@ -78,6 +78,7 @@ async function build(now = Date.now()) {
   const factories = registry.load();
   const reviewed = decisions();
   const [live, spend, work] = await Promise.all([source(() => herdr.collect()), source(() => langfuse.collect(factories, now)), source(async () => telemetry.collect(factories, now))]);
+  require('./work-usage').attachUsage(work, spend, now);
   const out = await Promise.all(factories.map(async f => {
     const [roots, prs, tickets, orch, inventory] = await Promise.all([
       checkouts(f.root), source(() => github.collect(f, now)), source(() => linear.collect(f, now)), source(async () => orchestrator.collect(f, live.ok ? live : null)),

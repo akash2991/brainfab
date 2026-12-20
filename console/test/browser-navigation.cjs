@@ -16,18 +16,19 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
           const prompts=old.startsWith('runs')||old.startsWith('orchestrator');
           await p.goto(`${base}/${old}`);
           await p.waitForURL(`${base}/${prompts?'orchestrator':'work'}`);
-          await p.locator(prompts?'#prompt-stream':'.work-ledger').waitFor();
+          await p.locator(prompts?'#prompt-stream':'.work-coverage').waitFor();
           assert.equal(await p.locator('.session-entry,.session-filters,.work-views,.spark').count(),0);
           assert.equal(await p.locator('a').filter({hasText:/^(Sessions|Worker sessions|Spend|Cost breakdown)$/i}).count(),0);
           if(!prompts) {
-            const stats=await p.evaluate(()=>({shown:document.querySelectorAll('.work-row').length,expected:scoped().reduce((sum,f)=>sum+(f.spend.ledger?.length||0),0)}));
-            assert.equal(stats.shown,stats.expected);
+            assert.equal(await p.locator('#view .card').count(),4);
+            assert.deepEqual(await p.locator('#view h3').evaluateAll(nodes=>nodes.map(n=>n.firstChild.textContent.trim())),['Trouble','By harness','Sessions']);
+            assert.equal(await p.locator('.work-ledger,.work-row').count(),0);
           }
           assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
         }
       }
       assert.deepEqual(errors,[]);
-      console.log(`${width}px: legacy redirects, single ledger, project-scoped row counts and responsive layout passed`);
+      console.log(`${width}px: legacy redirects, single ledger, project-scoped Work layout and responsive layout passed`);
       await p.close();
     }
   } finally { await b.close(); }

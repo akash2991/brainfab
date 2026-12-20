@@ -31,7 +31,10 @@ function totals(sessions) {
 
 function collect(factories, now = Date.now(), env = process.env) {
   const { load, summarize } = reader();
-  const events = load({ days: DAYS, env, now });
+  const events = load({ days: DAYS, env, now }).filter(e => {
+    const at = Date.parse(e.t);
+    return at >= now - DAYS * 864e5 && at <= now;
+  });
   const sessions = summarize(events);
   const calls = new Map();
   for (const event of events) {

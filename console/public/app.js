@@ -117,21 +117,42 @@ function employees(fs) {
 }
 
 function work(fs) {
-  const rows = fs.flatMap(f => (f.spend.ledger || []).map(r => ({...r,f}))).sort((a,b)=>b.at-a.at);
-  const priced = rows.filter(r=>r.cost!=null);
-  const unknown = rows.filter(r=>r.cost==null || r.unpriced).length;
-  const price = n => n==null ? 'Unknown' : n>0 && n<0.01 ? '<$0.01' : money(n);
-  const missing = fs.filter(f=>!f.spend.ledger?.length).map(f=>f.name);
-  const hooked = fs.filter(f=>f.work.ok && f.work.sessions);
-  return `<section class="work-ledger"><h3>Last 7 days · ${rows.filter(r=>!r.unattributed).length} observed runs</h3>
-    <p><b>${esc(price(priced.length ? sum(priced,r=>r.cost) : null))}</b> measured cost across the rows below${unknown ? ` · ${unknown} with missing or partial prices` : ''}.</p>
-    <p class="note">Langfuse observations in this window. Each run appears once per project. Outcomes refer to agent work, not ticket closure. ${missing.length ? `No matching traces: ${esc(missing.join(', '))}.` : ''} ${fs.some(f=>f.spend.truncated)?'Partial source coverage.':''}</p>
-    ${hooked.length?`<p>Local hooks · ${sum(hooked,f=>f.work.commits)} commits · ${sum(hooked,f=>f.work.tests)} tests (${sum(hooked,f=>f.work.testFails)} failed) · ${dur(sum(hooked,f=>f.work.waitMs))} between turns. Hook events are not extra runs.</p>`:''}
-    <div class="list">${rows.map(r=>{
-      const issue=r.tickets.length===1 && [...(r.f.tickets.stages||[]),...(r.f.tickets.inFlight||[])].find(t=>t.id===r.tickets[0]);
-      const name=r.unattributed?'Unattributed calls · no run ID':r.tickets.join(', ') || 'No ticket linked';
-      return `<article class="work-row"><div><strong>${issue ? link(issue.url,`${name} · ${issue.title}`) : esc(name)}</strong><div class="note">${esc(r.f.name)} · ${esc(r.harnesses.join(', ') || 'Harness unknown')} · ${localTime(r.at)}</div></div><div>${esc(r.outcomes.join(' / ') || 'Outcome unknown')}<div class="note">${r.calls} observed model calls${r.tools ? ` · ${r.tools} tool calls (${r.failures} errors)` : ''}</div></div><strong>${esc(price(r.cost))}${r.unpriced && r.cost!=null?' · partial':''}</strong></article>`;
-    }).join('') || '<div class="empty">No matching run evidence.</div>'}</div></section>`;
+  const ok = fs.filter(f => f.work.ok);
+  const t = k => sum(ok, f => f.work[k]);
+  const can = k => sum(ok, f => f.work.can[k]);
+  const sessions = fs.flatMap(f => { const out = []; const walk = n => { if (n.work) out.push({ ...n, name: f.name }); n.children.forEach(walk); }; f.tree.forEach(walk); return out; })
+    .sort((a, b) => b.work.end - a.work.end);
+  const harness = {};
+  for (const f of ok) for (const [h, v] of Object.entries(f.work.byHarness)) { const e = harness[h] || (harness[h] = { sessions: 0, prompts: 0, last: 0 }); e.sessions += v.sessions; e.prompts += v.prompts; e.last = Math.max(e.last, v.last); }
+  const without = fs.filter(f => f.work.ok && !f.work.installed).map(f => f.name);
+  const opt = (k, n) => can(k) ? n : '–';
+  const usage = u => {
+    if (!u) return '';
+    const price = u.cost == null ? 'price unknown' : u.cost > 0 && u.cost < .01 ? '&lt;$0.01' : money(u.cost);
+    const tokens = u.tokens == null ? 'tokens unknown' : `${u.tokens.toLocaleString()} tokens`;
+    return `<div class="note work-usage">Langfuse · ${u.calls} model calls · ${tokens} · ${price}${u.unpriced ? ` (${u.unpriced} unpriced)` : ''}${u.partial || u.missingTokens ? ' · partial' : ''}</div>`;
+  };
+  return `
+  <div class="cards">
+    <div class="card"><label>Agents waited on a person</label><b>${dur(t('waitMs'))}</b><span>between a turn ending and the next prompt · ${dur(t('blockedMs'))} at permission prompts</span></div>
+    <div class="card"><label>Times a person stepped in</label><b>${t('prompts')}</b><span>prompts across ${t('sessions')} sessions</span></div>
+    <div class="card"><label>Shipped</label><b>${t('commits')}</b><span>commits · ${t('pushes')} pushes · ${t('prsOpened')} PRs opened · ${t('prsMerged')} merged</span></div>
+    <div class="card"><label>Test runs</label><b>${t('tests')}</b><span>${t('testFails')} failed · ${t('toolFails')} of ${t('tools')} tool calls failed</span></div>
+  </div>
+  <p class="note">Recorded by each agent's own hooks, last ${(ok[0] && ok[0].work.windowDays) || 7} days. Nothing here is reported by an agent.${without.length ? ` The hooks are not in the main checkout of ${esc(without.join(', '))} yet, so only sessions in a worktree that carries them report from there.` : ''}${t('sessions') ? '' : ' No session has reported yet.'}</p>
+  <div class="grid2"><div><h3>Trouble</h3><div class="list"><table>
+    <tr><td>Permission prompts</td><td class="r">${opt('permissions', t('permissions'))}</td></tr>
+    <tr><td>Context compactions</td><td class="r">${opt('compactions', t('compactions'))}</td></tr>
+    <tr><td>Turns that failed</td><td class="r">${opt('failedTurns', t('failedTurns'))}</td></tr>
+    <tr><td>Agents launched by agents</td><td class="r">${t('launches')}</td></tr></table></div>
+    <p class="note">A dash means no session in view ran on a harness that can report it.</p></div>
+  <div><h3>By harness</h3><div class="list"><table><tr><th></th><th class="r">Sessions</th><th class="r">Prompts</th><th class="r">Last event</th></tr>
+    ${Object.entries(harness).sort((a, b) => b[1].sessions - a[1].sessions).map(([h, v]) => `<tr><td>${esc(h)}</td><td class="r">${v.sessions}</td><td class="r">${v.prompts}</td><td class="r">${ago(new Date(v.last).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No harness has reported.</td></tr>'}</table></div></div></div>
+  <h3>Sessions <small>${sessions.length}</small></h3>
+  <p class="note work-coverage">${sessions.length > 60 ? 'Latest 60 shown. ' : ''}Langfuse matched ${sessions.filter(n=>n.work.usage).length} of ${sessions.length} by project, harness and session over the same 7 days. Missing cost is unknown, not zero.</p>
+  <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Prompts</th><th class="r">Waited</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
+  ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}${usage(n.work.usage)}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td>
+    <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
 }
 
 const VIEWS = { home, flow, employees, skills, work, sources };
