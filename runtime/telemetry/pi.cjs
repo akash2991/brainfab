@@ -37,7 +37,7 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
         try { session = ctx?.sessionManager?.getSessionId?.(); } catch { session = undefined; }
         const metadata = prepareRecord('pi', {
           event: native,
-          sessionId: typeof session === 'string' ? session.toLowerCase() : undefined,
+          sessionId: typeof session === 'string' ? session : undefined,
           cwd,
           model: ctx?.model?.id,
           text: typeof event?.text === 'string' ? event.text : undefined,

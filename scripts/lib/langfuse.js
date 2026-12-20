@@ -94,8 +94,11 @@ function assertSeparateBootstrapProfile(profile, others) {
   };
   const identity = observe(profile);
   for (const other of new Set(others)) {
+    const canonicalOther = canonicalPath(other).toLowerCase();
     const observed = observe(other);
-    if (canonicalPath(other).toLowerCase() === canonical ||
+    // Both paths are files by role, even if one or both are absent today.
+    // isWithin includes equality and compares whole path components.
+    if (isWithin(canonical, canonicalOther) || isWithin(canonicalOther, canonical) ||
         (identity?.isFile() && identity.ino !== 0n && observed?.isFile() && identity.dev === observed.dev && identity.ino === observed.ino)) {
       throw new Error('Pi bootstrap profile settings overlap another tracing or project settings role. Choose a separate PI_CODING_AGENT_DIR or omit --worktree-bootstrap.');
     }

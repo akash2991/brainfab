@@ -1164,7 +1164,7 @@
           ""
         ],
         [
-          "Reject shared Pi bootstrap settings roles during planning, including unchanged custom harness files and dry-run; recheck consent and settings inputs after version checks and cache preparation",
+          "Reject equal, aliased or nested Pi bootstrap settings-file paths during planning and dry-run, including absent paths and unchanged custom files; recheck consent and settings inputs after version checks and cache preparation",
           "det",
           "scripts/lib/langfuse.js",
           ""
@@ -1378,7 +1378,7 @@
           ""
         ],
         [
-          "Hand off minimized Pi events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
+          "Preserve validated native Pi session ID spelling and hand off minimized events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
           "det",
           "runtime/telemetry/pi-writer.cjs",
           ""

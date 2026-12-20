@@ -1260,7 +1260,7 @@ test('the hook command prints only what its harness expects, exits 0 whatever it
   assert.doesNotMatch(JSON.stringify(written), /private prompt/);
 });
 
-test('the Pi extension records through the same shape and returns nothing to Pi', () => {
+test('the Pi extension preserves case-distinct native IDs through the store and summary', () => {
   const store = tmpDir('pi');
   const saved = { ...process.env };
   Object.assign(process.env, { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' });
@@ -1277,14 +1277,24 @@ test('the Pi extension records through the same shape and returns nothing to Pi'
     assert.equal(handlers.agent_end, undefined);
     assert.equal(handlers.agent_settled({ aborted: false, messages: ['secret output'] }, ctx), undefined);
     assert.equal(handlers.session_shutdown({}, { cwd: ctx.cwd, sessionManager: { getSessionId: () => { throw new Error('gone'); } } }), undefined);
+    const lower = { ...ctx, sessionManager: { getSessionId: () => 'pi-session-1' } };
+    handlers.session_start({ reason: 'startup' }, lower);
+    handlers.input({}, lower);
+    handlers.input({}, lower);
+    handlers.agent_settled({ aborted: true }, lower);
   } finally {
     for (const key of ['AGENT_BRAIN_TELEMETRY_DIR', 'AGENT_BRAIN_TELEMETRY', 'HERDR_ENV']) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }
   const written = lines(store);
-  assert.deepEqual(written.map(event => event.event), ['session.start', 'prompt', 'tool', 'run.settled', 'session.end']);
+  assert.deepEqual(written.map(event => event.event), ['session.start', 'prompt', 'tool', 'run.settled', 'session.end', 'session.start', 'prompt', 'prompt', 'run.settled']);
   assert.equal(written[3].aborted, false);
-  assert.deepEqual([written[2].session, written[2].tool, written[2].acts, written[2].ok, written[2].model], ['pi-session-1', 'bash', ['test'], false, 'gpt-6.2-sol']);
+  assert.deepEqual([written[2].session, written[2].tool, written[2].acts, written[2].ok, written[2].model], ['PI-SESSION-1', 'bash', ['test'], false, 'gpt-6.2-sol']);
   assert.deepEqual([written[1].promptChars, written[1].source, written[1].inputIdle], [16, 'interactive', true]);
+  const rows = new Map(summarize(written).map(row => [row.session, row]));
+  assert.deepEqual([...rows.keys()].sort(), ['PI-SESSION-1', 'pi-session-1']);
+  const totals = session => ['prompts', 'tools', 'turns', 'toolFails', 'testFails'].map(key => rows.get(session)[key]);
+  assert.deepEqual(totals('PI-SESSION-1'), [1, 1, 1, 1, 1]);
+  assert.deepEqual(totals('pi-session-1'), [2, 0, 0, 0, 0]);
   assert.doesNotMatch(JSON.stringify(written), /hunter2|secret output|private prompt/);
 });
 
@@ -2465,23 +2475,9 @@ test('optional tracing settings are also bounded in dry-run and before a real pu
   for (const args of [['pull', '--langfuse', '--dry-run'], ['pull', '--langfuse']]) assertSettingsOverflow(target, args, env);
 });
 
-test('bootstrap refuses an overlapping unchanged custom hook path before native commands or target writes', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-custom-role-home');
-  const config = '.extra/settings.json', name = 'codex-like';
-  const { file, registry } = install.planHarnessDefinition(brain, name, { like: 'codex', config });
-  writeJson(file, registry);
-  const env = { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
-  const installed = cli(brain, ['pull', '--target', target], env);
-  assert.equal(installed.status, 0, installed.stderr);
-  const [unchanged] = install.planTelemetry(target, { registry, only: name });
-  assert.equal(unchanged.changed, false, 'the shared custom file must be absent from the projected write set');
-  const nativeSettings = path.join(target, config);
-  const bytes = fs.readFileSync(nativeSettings), mtime = fs.statSync(nativeSettings).mtimeMs;
+function bootstrapPullFixture(brain, target, home) {
   const stub = path.join(tmpDir('bootstrap-custom-role-stub'), 'preload.cjs');
-  const ledger = path.join(home, 'commands.jsonl'), distinct = path.join(home, 'profile');
-  const alias = path.join(home, 'aliased-profile');
-  fs.mkdirSync(alias);
-  fs.linkSync(nativeSettings, path.join(alias, 'settings.json'));
+  const ledger = path.join(home, 'commands.jsonl');
   fs.writeFileSync(stub, `const fs = require('node:fs');
 const path = require('node:path');
 const cp = require('node:child_process');
@@ -2499,9 +2495,28 @@ cp.spawnSync = (command, args, options) => {
   return { status: 0, stdout: command === 'pi' ? '1.10.0' : '2.1.304' };
 };\n`);
   const pull = (profile, flags, allow = '') => cli(brain, ['pull', '--langfuse', '--worktree-bootstrap', '--target', target, ...flags], {
-    ...env, PI_CODING_AGENT_DIR: profile, NODE_OPTIONS: `--require=${stub}`, FIXTURE_LEDGER: ledger,
-    FIXTURE_PROFILE: distinct, FIXTURE_ALLOW_STUBS: allow,
+    HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    PI_CODING_AGENT_DIR: profile, NODE_OPTIONS: `--require=${stub}`, FIXTURE_LEDGER: ledger,
+    FIXTURE_PROFILE: path.resolve(target, profile), FIXTURE_ALLOW_STUBS: allow,
   });
+  return { pull, ledger };
+}
+
+test('bootstrap refuses an overlapping unchanged custom hook path before native commands or target writes', () => {
+  const brain = brainFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-custom-role-home');
+  const config = '.extra/settings.json', name = 'codex-like';
+  const { file, registry } = install.planHarnessDefinition(brain, name, { like: 'codex', config });
+  writeJson(file, registry);
+  const installed = cli(brain, ['pull', '--target', target], { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') });
+  assert.equal(installed.status, 0, installed.stderr);
+  const [unchanged] = install.planTelemetry(target, { registry, only: name });
+  assert.equal(unchanged.changed, false, 'the shared custom file must be absent from the projected write set');
+  const nativeSettings = path.join(target, config);
+  const bytes = fs.readFileSync(nativeSettings), mtime = fs.statSync(nativeSettings).mtimeMs;
+  const distinct = path.join(home, 'profile'), alias = path.join(home, 'aliased-profile');
+  fs.mkdirSync(alias);
+  fs.linkSync(nativeSettings, path.join(alias, 'settings.json'));
+  const { pull, ledger } = bootstrapPullFixture(brain, target, home);
   const before = treeSnapshot(target);
   for (const profile of ['.extra', alias]) {
     for (const flags of [['--dry-run'], []]) {
@@ -2526,6 +2541,48 @@ cp.spawnSync = (command, args, options) => {
   assert.ok(readJson(path.join(distinct, 'settings.json')).packages.length);
   assert.deepEqual(fs.readFileSync(nativeSettings), bytes);
   assert.equal(fs.statSync(nativeSettings).mtimeMs, mtime);
+});
+
+test('bootstrap preflight rejects absent settings-file ancestors in either direction without rejecting prefix siblings', async t => {
+  for (const [label, config, profileDir] of [
+    ['Pi settings is the ancestor', '.extra/settings.json/nested/settings.json', '.extra'],
+    ['custom settings is the ancestor', '.extra/settings.json', '.extra/settings.json/nested'],
+    ['sibling components share a prefix', '.extra/settings.json', '.extra/settings.json-backup'],
+  ]) await t.test(label, () => {
+    const brain = brainFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-absent-role-home');
+    const { file, registry } = install.planHarnessDefinition(brain, 'codex-like', { like: 'codex', config });
+    writeJson(file, registry);
+    const siblings = label.startsWith('sibling');
+    const alias = path.join(home, 'target-alias');
+    if (!siblings) fs.symlinkSync(target, alias, 'junction');
+    const profile = siblings ? path.join(target, profileDir) : path.join(alias, profileDir);
+    const nativeSettings = path.join(target, config), piSettings = path.join(profile, 'settings.json');
+    const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+    const beforeTarget = treeSnapshot(target), beforeHome = treeSnapshot(home);
+    assert.equal(fs.existsSync(nativeSettings), false);
+    assert.equal(fs.existsSync(piSettings), false);
+    const dryRun = pull(profile, ['--dry-run']);
+    assert.equal(dryRun.status, siblings ? 0 : 2, dryRun.stderr);
+    if (siblings) assert.match(dryRun.stdout, /would explicitly register a project-gated Pi user bootstrap/);
+    else assert.match(dryRun.stderr, /Pi bootstrap profile settings overlap/);
+    assert.equal(fs.existsSync(ledger), false);
+    assert.deepEqual(treeSnapshot(target), beforeTarget);
+    assert.deepEqual(treeSnapshot(home), beforeHome);
+
+    const real = pull(profile, [], siblings ? '1' : '');
+    assert.equal(real.status, siblings ? 0 : 2, real.stderr);
+    if (siblings) {
+      assert.match(real.stdout, /Pi user bootstrap installed/);
+      assert.ok(readJson(nativeSettings).hooks);
+      assert.ok(readJson(piSettings).packages.length);
+    } else {
+      assert.match(real.stderr, /Pi bootstrap profile settings overlap/);
+      assert.doesNotMatch(real.stdout, /register|installed/);
+      assert.equal(fs.existsSync(ledger), false);
+      assert.deepEqual(treeSnapshot(target), beforeTarget);
+      assert.deepEqual(treeSnapshot(home), beforeHome);
+    }
+  });
 });
 
 test('protected tracing rechecks every input after version checks and cache preparation', () => {
