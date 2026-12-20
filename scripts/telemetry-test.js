@@ -3357,6 +3357,7 @@ test('target aliases share physical registration, source detection and delivery 
 for (const [pin, base] of [
   ['2.0.0', '1e51a0d46082fd8424dbdfae48b458f8e5da1722'],
   ['2.1.0', 'b028456f3a170a9ab2ec6fd39405ff7acb688b6d'],
+  ['2.1.1', 'd315137b7fc9e7cccde3a4a1380b07bbd34e7a30'],
 ]) test(`Git revert restores the separately committed telemetry upgrade for the pinned ${pin} CLI`, t => {
   if (spawnSync('git', ['cat-file', '-e', `${base}^{commit}`], { cwd: ROOT }).status !== 0) {
     return t.skip(`requires the pinned ${pin} Git object; run in a full checkout`);

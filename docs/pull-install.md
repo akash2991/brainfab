@@ -40,9 +40,9 @@ changes since 1.2.0:
 
 `pull` and `pull --dry-run` open with the same comparison (`brain: 1.2.0 → 1.4.1 (minor)`) and the changelog sections in between. If the older CLI can read the installed state, it reports `(downgrade)` and lists what it removes, as does `status`; the list comes from the installed changelog, so when that file was edited or deleted the command says it cannot list the removals instead. An install made before the brain had versions shows as `unversioned`; the next pull gives it one. A brain older than 1.0.0 does not know the installed changelog and refuses to pull over a 1.0.0 or later install; to go back that far, revert the pull in Git.
 
-**Upgrading from `brain-v2.0.0` or `brain-v2.1.0` to 3.0.0:** update CI and scheduled `agent-brain status --check` to the same 3.0.0 tag or reviewed commit used for `pull`. Both older readers reject the new `.agent-brain/telemetry/` paths before version comparison, even after a clean install. Changing the check pin is part of the upgrade, not a rollback.
+**Upgrading from `brain-v2.0.0`, `brain-v2.1.0`, or `brain-v2.1.1` to 3.0.0:** update CI and scheduled `agent-brain status --check` to the same reviewed 3.0.0 revision used for `pull`. All three older readers reject the new `.agent-brain/telemetry/` paths before version comparison, even after a clean install. Changing the check pin is part of the upgrade, not a rollback.
 
-**Rolling back is separate:** neither pinned CLI's `pull --dry-run` nor `pull` can downgrade a 3.0.0 install. Restore the original pre-upgrade installation in Git first.
+**Rolling back is separate:** `pull --dry-run` and `pull` from any of these three pins reject a 3.0.0 install instead of downgrading it. Restore the original pre-upgrade installation in Git first.
 
 1. Before upgrading, commit the pre-upgrade managed files, `.agent-brain/install-state.json`, and the existing native settings. Keep secrets and user-level trust data out of Git.
 2. Commit the upgrade on its own, including the managed assets, install state, and changes to `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, and `.pi/settings.json`. Review the commit before proceeding.

@@ -227,6 +227,20 @@ function addEvent(db, sessionId, kind, detail) {
     .run(Number(sessionId), now(), kind, detail == null ? null : String(detail));
 }
 
+// Written with the ticket update, not as best-effort launch history. Without
+// this evidence a --from session's ticket may only be context from its source.
+// Use the existing event table so older live workers can keep using the DB.
+function recordTabTicket(db, id, ticket) {
+  addEvent(db, id, 'tab-ticket-assigned', ticket);
+}
+
+function assignedTabTicket(db, row) {
+  if (!row.ticket || !row.parent_id) return row.ticket;
+  const assigned = db.prepare(`SELECT 1 FROM events WHERE session_id = ? AND kind = 'tab-ticket-assigned' AND detail = ? LIMIT 1`)
+    .get(row.id, row.ticket);
+  return assigned ? row.ticket : null;
+}
+
 // A time the recorder stamped when the user typed, or now when it gave none.
 function stampOf(at) {
   const ms = typeof at === 'string' ? Date.parse(at) : NaN;
@@ -398,6 +412,7 @@ function recordHookEvent(db, sessionId, event) {
 
 module.exports = {
   open, transaction, now, createSession, getSession, listSessions, updateSession,
-  addEvent, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor, recentPrompts, promptCount, recentEvents, recordHookEvent,
+  addEvent, recordTabTicket, assignedTabTicket, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor,
+  recentPrompts, promptCount, recentEvents, recordHookEvent,
   pendingOf, setPending, getOwner, claimOwner, releaseOwner, setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
 };

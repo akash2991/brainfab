@@ -5,7 +5,7 @@ Every version of the brain a project can install, newest first. The version is `
 ## 3.0.0 - 2026-12-16
 
 ### Changed
-- FAC-57 — **Upgrade:** move CI and scheduled `agent-brain status --check` invocations pinned to `brain-v2.0.0` or `brain-v2.1.0` to the same 3.0.0 revision used for `pull`. Both older readers reject the new managed telemetry paths before comparing versions. To **roll back** instead, revert the standalone upgrade commit containing managed files, install state, and all four native settings, then use the original pre-upgrade CLI pin. If plain `pull --langfuse` refuses a known legacy exporter in your personal Pi profile, remove it deliberately, select a clean profile, or explicitly opt into `--worktree-bootstrap`. If a real POSIX pull refuses a filesystem that cannot preserve executable bits, move the checkout to a filesystem that preserves them before retrying.
+- FAC-57 — **Upgrade:** move CI and scheduled `agent-brain status --check` invocations pinned to `brain-v2.0.0`, `brain-v2.1.0`, or `brain-v2.1.1` to the same 3.0.0 revision used for `pull`. All three older readers reject the new managed telemetry paths before comparing versions. To **roll back** instead, revert the standalone upgrade commit containing managed files, install state, and all four native settings, then use the original pre-upgrade CLI pin. If plain `pull --langfuse` refuses a known legacy exporter in your personal Pi profile, remove it deliberately, select a clean profile, or explicitly opt into `--worktree-bootstrap`. If a real POSIX pull refuses a filesystem that cannot preserve executable bits, move the checkout to a filesystem that preserves them before retrying.
 
 ### Added
 - FAC-57 — `agent-brain pull` installs factory telemetry for Claude Code, Codex, Antigravity and Pi without replacing project-owned settings. Pull and dry-run skip telemetry registration when the platform lacks safe file-open or ownership checks, leaving the base install available. They reject settings that would exceed the read limit after successive merges, before changing any managed files or settings. Hooks record session activity as metadata in a private local store without keeping prompts, commands or tool output. Failure counts require a reported outcome, and prompt gaps do not imply human input. Codex launchers travel with Git checkouts and verify collector bytes against the pins in the approved command before reading hook input. The session directory is for attribution, not authorization. Pinned launchers omit unverified Herdr label lookups. A POSIX-compatible Codex session shell and native hook trust are required. Antigravity continuations do not count as new turns, prompts, or idle gaps. Set `AGENT_BRAIN_TELEMETRY=off` to disable recording. Pane and timing matches are unconfirmed launch candidates, never proof of parentage.
@@ -21,6 +21,11 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Codex telemetry validates the registry's `sessionEndTimeout` and the generated native handler before writing. The Pi bootstrap checks the refreshed personal profile before another removal and stops if removals make no progress or reach the attempt limit.
 - FAC-57 — Preflight refuses differently cased spellings of a shared settings parent before a partial pull. Onboarding skips adapters without a compatible local probe fixture, leaves delivery unverified, and still fails when a supported probe is broken.
 - FAC-57 — Pull refuses a staged telemetry registry or pinned runtime that disagrees with its registration plan. Onboarding probes compatible tool-failure mappings without changing target-code consent or its independent release-pin check.
+
+## 2.1.1 - 2026-12-21
+
+### Fixed
+- FAC-72 — `/orchestrator` labels newly created worker tabs with the confirmed ticket, short assignment, and known role. Later reports update the record for the next creation without relabeling live tabs or changing DS2 native names and child headers.
 
 ## 2.1.0 - 2026-12-16
 
