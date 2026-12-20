@@ -5,10 +5,9 @@
 // worker (no ORCHESTRATOR_DB / ORCHESTRATOR_SESSION in the environment) it does
 // nothing.
 //
-// Pi runs extensions on its own event loop, so nothing here waits on the
-// record: each event goes to a detached writer process (`orchestrator.js hook
-// pi`) that waits for the database itself, fails silently, and leaves the next
-// event unaffected. Nothing is printed into Pi's screen.
+// Recording events goes to a detached writer (`orchestrator.js hook pi`),
+// without waiting or printing. On a natural user turn, the separate check-in
+// mailbox has a short lock budget and fails open so the worker can continue.
 
 const { spawn } = require('node:child_process');
 const path = require('node:path');

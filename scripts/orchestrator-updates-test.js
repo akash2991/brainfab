@@ -17,6 +17,7 @@ function fixture(t) {
   t.after(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const owner = { pane_id: 'owner-pane', agent_session: session };
   store.claimOwner(db, owner, () => false);
+  store.setProjectRoot(db, root);
   function add(title, harness = 'pi', parent_id = null) {
     const id = store.createSession(db, { title, intent: 'fixture', cwd: root, harness, parent_id, native_session_id: `session-${title}` });
     const identity = { id, launch: `launch-${title}`, native: `session-${title}` };
@@ -69,7 +70,16 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   assert.match(ask, /already received caller reports/);
   assert.equal(updates.worker(f.file, piWorker), null, 'offered exactly once');
   assert.equal(updates.worker(f.file, piWorker, { token: 'wrong', summary: 'bad' }), null);
-  assert.equal(updates.worker(f.file, piWorker, { token, summary: 'Changes: A; Done: delegated review; Remaining: B; Blockers: none; Decisions: C' }, tickAt + 10), true);
+  const ordinary = store.getSession(f.db, piWorker.id);
+  const report = () => spawnSync(process.execPath, [CLI, 'report', '--check-in', token, '--summary',
+    'Changes: A; Done: delegated review; Remaining: B; Blockers: none; Decisions: C'], {
+    env: { ...process.env, ORCHESTRATOR_DB: f.file, ORCHESTRATOR_SESSION: String(piWorker.id),
+      ORCHESTRATOR_LAUNCH: piWorker.launch, PI_SESSION_ID: piWorker.native }, encoding: 'utf8',
+  });
+  const reply = report();
+  assert.equal(reply.status, 0, reply.stderr);
+  assert.match(reply.stdout, /scheduled check-in only/);
+  assert.deepEqual(store.getSession(f.db, piWorker.id), ordinary, 'check-ins cannot affect routing');
   const hook = () => spawnSync(process.execPath, [CLI, 'hook', 'claude'], {
     env: { ...process.env, ORCHESTRATOR_DB: f.file, ORCHESTRATOR_SESSION: String(child.id), ORCHESTRATOR_LAUNCH: child.launch },
     encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: child.native, prompt: 'fixture normal work' }),
@@ -81,9 +91,16 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   const next = consume(tickAt + 600_000);
   assert.match(next.text, /Done: delegated review/);
   assert.match(next.text, /missing reply; asked on a natural turn/);
+  const stale = report();
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /check-in is no longer active/);
+  assert.deepEqual(store.getSession(f.db, piWorker.id), ordinary, 'obsolete tokens cannot fall through to routing state');
   assert.equal(updates.worker(f.file, child), null, 'unanswered requests are not duplicated on the next tick');
   assert.equal(updates.tick(f.file, tickAt + 1_800_000), 'queued');
   assert.match(consume(tickAt + 1_800_000).text, /stale reply/);
+  store.updateSession(f.db, piWorker.id, { summary: 'latest ordinary summary', summary_at: new Date(tickAt + 1_800_000).toISOString() });
+  assert.equal(updates.tick(f.file, tickAt + 2_400_000), 'queued');
+  assert.match(consume(tickAt + 2_400_000).text, /newer ordinary report.*latest ordinary summary/);
 });
 
 test('pause, persist interval, no overlap, expiry and exact owner/worker identity', t => {
@@ -112,6 +129,84 @@ test('pause, persist interval, no overlap, expiry and exact owner/worker identit
   assert.equal(consume(now + 480_000), null);
   assert.equal(updates.configure(f.file, 'status').outcome, 'owner identity changed');
   assert.throws(() => updates.configure(f.file, 'resume'), /bind an accepting/);
+});
+
+test('same owner reclaim stays bound; releasing ownership cannot interleave with publishing', t => {
+  const f = fixture(t);
+  f.db.exec("UPDATE owner SET at = '2026-01-01T00:00:00.000Z'");
+  const generation = store.getOwner(f.db).at;
+  const binding = updates.bind(f.file, f.owner.pane_id, f.session);
+  updates.configure(f.file, 'resume');
+  store.claimOwner(f.db, f.owner, () => false);
+  assert.equal(store.getOwner(f.db).at, generation);
+  const now = Date.now();
+  assert.equal(updates.tick(f.file, now), 'queued');
+  const contender = store.open(f.file, { busyTimeout: 10 });
+  try {
+    const digest = updates.consume(f.file, binding, f.owner.pane_id, f.session, now, () => {
+      assert.throws(() => store.releaseOwner(contender, f.owner.pane_id), /locked|busy/i);
+    });
+    assert.ok(digest);
+    assert.equal(updates.configure(f.file, 'status').delivered, now);
+    assert.equal(store.releaseOwner(contender, f.owner.pane_id), true);
+  } finally { contender.close(); }
+});
+
+test('a dead receiver cannot queue pulses or offer requests, even without shutdown', t => {
+  const f = fixture(t);
+  const worker = f.add('worker');
+  const code = `const u = require(${JSON.stringify(require.resolve('../skills/orchestrator/scripts/updates'))});
+    const [file, session] = process.argv.slice(1); const b = u.bind(file, 'owner-pane', session);
+    u.configure(file, 'resume'); u.tick(file); u.consume(file, b, 'owner-pane', session);`;
+  const processFixture = spawnSync(process.execPath, ['-e', code, f.file, f.session], { encoding: 'utf8' });
+  assert.equal(processFixture.status, 0, processFixture.stderr);
+  assert.equal(updates.tick(f.file, Date.now() + 600_000), 'paused or unbound');
+  assert.equal(updates.worker(f.file, worker), null);
+  assert.match(updates.configure(f.file, 'status').outcome, /receiver process exited/);
+  assert.throws(() => updates.configure(f.file, 'resume'), /bind an accepting/);
+  updates.bind(f.file, f.owner.pane_id, f.session);
+  assert.equal(updates.configure(f.file, 'status').paused, true);
+});
+
+test('a symlink cannot stand in for the private wake signal; anyone can pause', t => {
+  const f = fixture(t);
+  updates.bind(f.file, f.owner.pane_id, f.session);
+  updates.configure(f.file, 'resume');
+  const target = path.join(f.root, 'keep-me');
+  fs.writeFileSync(target, 'untouched');
+  fs.unlinkSync(updates.signal(f.file));
+  fs.symlinkSync(target, updates.signal(f.file));
+  assert.throws(() => updates.tick(f.file));
+  assert.equal(fs.readFileSync(target, 'utf8'), 'untouched');
+  assert.equal(updates.configure(f.file, 'status').pending, null);
+  const pause = spawnSync(process.execPath, [CLI, 'updates', 'pause', '--db', f.file, '--json'], {
+    env: { ...process.env, HERDR_ENV: '', HERDR_PANE_ID: '' }, encoding: 'utf8',
+  });
+  assert.equal(pause.status, 0, pause.stderr);
+  assert.equal(JSON.parse(pause.stdout).paused, true);
+});
+
+test('the owner CLI persists the interval, verifies exact ownership and excludes its local plan', t => {
+  const f = fixture(t);
+  assert.equal(spawnSync('git', ['init', '-q', f.root]).status, 0);
+  const herdr = path.join(f.root, 'fake-herdr');
+  fs.writeFileSync(herdr, `#!/usr/bin/env node\nconsole.log(JSON.stringify({pane:{agent_session:{value:process.env.PANE_SESSION}}}));\n`, { mode: 0o700 });
+  const cli = (args, extra = {}) => spawnSync(process.execPath, [CLI, 'updates', ...args, '--db', f.file, '--json'], {
+    cwd: f.root, encoding: 'utf8', env: { ...process.env, ORCHESTRATOR_HERDR: herdr, PANE_SESSION: f.session,
+      HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'fixture', HERDR_PANE_ID: f.owner.pane_id, ...extra },
+  });
+  assert.equal(cli(['interval', '15'], { PANE_SESSION: '/replacement.jsonl' }).status, 1);
+  const interval = cli(['interval', '15']);
+  assert.equal(interval.status, 0, interval.stderr);
+  assert.equal(JSON.parse(interval.stdout).interval_minutes, 15);
+  assert.equal(cli(['resume']).status, 1, 'not bound');
+  updates.bind(f.file, f.owner.pane_id, f.session);
+  assert.equal(JSON.parse(cli(['resume']).stdout).paused, false);
+  const planned = cli(['plan']);
+  assert.equal(planned.status, 0, planned.stderr);
+  const { plan } = JSON.parse(planned.stdout);
+  assert.equal(spawnSync('git', ['check-ignore', '-q', plan], { cwd: f.root }).status, 0);
+  assert.equal(JSON.parse(cli(['status']).stdout).interval_minutes, 15);
 });
 
 test('plan has one token-free heartbeat and does not configure or activate anything', t => {

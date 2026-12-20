@@ -20,11 +20,9 @@ export default function (pi: ExtensionAPI) {
   function drain(ctx: ExtensionContext) {
     if (!receiver || !ctx.isIdle() || ctx.hasPendingMessages()) return;
     const { file, binding } = receiver;
-    const entry = updates.consume(file, binding, process.env.HERDR_PANE_ID, ctx.sessionManager.getSessionFile());
-    if (!entry) return;
     // Durable TUI chat only: not editor input, not model context, not a turn.
-    pi.appendEntry(updates.ENTRY, entry);
-    updates.delivered(file, binding, entry.pulse);
+    updates.consume(file, binding, process.env.HERDR_PANE_ID, ctx.sessionManager.getSessionFile(),
+      Date.now(), (entry: { pulse: number; text: string }) => pi.appendEntry(updates.ENTRY, entry));
   }
 
   function tryDrain(ctx: ExtensionContext) {

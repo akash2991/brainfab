@@ -846,15 +846,20 @@ const commands = {
       if (!opts.db) throw usageError('the automation tick requires an explicit --db');
       return print(updates.tick(file), opts);
     }
-    if (action === 'status') return print(updates.configure(file, action), opts);
-    if (!['plan', 'interval', 'pause', 'resume'].includes(action)) throw usageError('use updates plan|status|pause|resume|interval MINUTES');
+    if (action === 'status' || action === 'pause') return print(updates.configure(file, action), opts);
+    if (!['plan', 'interval', 'resume'].includes(action)) throw usageError('use updates plan|status|pause|resume|interval MINUTES');
     return withDb(opts, db => {
       requireOwner(db);
       const owner = store.getOwner(db);
       if (!owner.agent_session || paneInfo(owner.pane_id)?.agent_session?.value !== owner.agent_session) {
         throw new CliError('orchestrator conversation changed; start and bind it again');
       }
-      if (action === 'plan') return print({ plan: updates.plan(store.getProjectRoot(db), file, CLI) }, opts);
+      if (action === 'plan') {
+        const root = store.getProjectRoot(db);
+        const plan = updates.plan(root, file, CLI);
+        excludeFromGit(root, plan);
+        return print({ plan }, opts);
+      }
       const result = updates.configure(file, action, Number(minutes), owner);
       if (result.receiver === 'not bound' && action === 'resume') throw new CliError(result.outcome);
       print(result, opts);
@@ -1218,11 +1223,14 @@ const commands = {
       if (opts['check-in'] && (!fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket)) {
         throw usageError('--check-in requires --summary alone');
       }
-      if (opts['check-in'] && !updates.worker(file, {
-        id: process.env.ORCHESTRATOR_SESSION === String(id) ? id : null,
-        launch: process.env.ORCHESTRATOR_LAUNCH, native: process.env.PI_SESSION_ID || row.native_session_id,
-      }, { token: opts['check-in'], summary: fields.summary })) {
-        throw new CliError('scheduled check-in is no longer active; use report --summary to update the ordinary record');
+      if (opts['check-in']) {
+        if (!updates.worker(file, {
+          id: process.env.ORCHESTRATOR_SESSION === String(id) ? id : null,
+          launch: process.env.ORCHESTRATOR_LAUNCH, native: process.env.PI_SESSION_ID || row.native_session_id,
+        }, { token: opts['check-in'], summary: fields.summary })) {
+          throw new CliError('scheduled check-in is no longer active; use report --summary to update the ordinary record');
+        }
+        return print({ session: `S${id}`, recorded: 'scheduled check-in only' }, opts);
       }
       if (opts.title) fields.title = opts.title.trim();
       if (opts.ticket) fields.ticket = opts.ticket.trim();
@@ -1265,8 +1273,8 @@ const commands = {
 
   // A worker's recorder: the Claude hook (registered only through the settings
   // file the orchestrator passes its workers) and the Pi extension's detached
-  // writer. Opens only an existing record, waits a bounded time for it, prints
-  // nothing, and never fails; errors go to the record's hook log.
+  // writer. Only opens an existing record and waits a bounded time. Claude
+  // may get passive check-in context on UserPromptSubmit; failures never stop a worker.
   hook(argv) {
     const harness = argv[0];
     const file = process.env.ORCHESTRATOR_DB;
