@@ -18,6 +18,16 @@ function verifiedDispatches(turn, note, observed) {
 // Pi entry IDs identify entries inside one transcript (not content hashes).
 function promptId(parent,id){if(!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(parent)||!/^[-\w]{1,64}$/.test(id))throw Error('Unusable source identity');return `BF:${parent}:${id}`;}
 function ownerOfEntry(owners,e){if(!e.id)return null;if(owners.has(e.id))throw Error('Ambiguous transcript entry ID');const user=e.type==='message'&&e.message?.role==='user'?e.id:owners.get(e.parentId)||null;owners.set(e.id,user);return user;}
+// Only a digest-matched, explicitly reviewed projection is publishable. Reasons
+// describe what is known about the source; none contains the unreviewed text.
+function reviewedText(source,note){
+  if(!source)return {text:null,visibility:'no-public-text'};
+  if(!note)return {text:null,visibility:'pending'};
+  if(note.digest!==digest(source))return {text:null,visibility:'changed'};
+  if(note.text===null)return {text:null,visibility:'withheld'};
+  if(typeof note.text!=='string'||!note.text.trim())return {text:null,visibility:'incomplete-review'};
+  return {text:note.text,visibility:'reviewed'};
+}
 function capture(config, scopedRoot) {
   const st=fs.lstatSync(config);
   if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
@@ -43,11 +53,11 @@ function capture(config, scopedRoot) {
       const m=e.message;
       if (!(m.role==='user' || m.role==='assistant')) continue;
       const text=(Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
-      if (!text) continue;
+      if (!text && m.role!=='user') continue;
       seen.add(e.id);
-      const note=c.turns[e.id], verified=note && note.digest===digest(text);
-      turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,text:verified?note.text:null,topics:verified?note.topics:[]});
-      if (!verified) gaps.push(`${e.id}: text and routing await privacy review`);
+      const note=c.turns[e.id],projection=reviewedText(text,note);
+      turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,...projection,topics:projection.text?(note.topics||[]):[]});
+      if (!projection.text) gaps.push(`${e.id}: ${projection.visibility}`);
     }
     if (!started) gaps.push('First handoff missing');
     for(const id of Object.keys(c.turns)) if(!seen.has(id)) gaps.push(`${id}: expected public turn missing`);
@@ -73,4 +83,4 @@ function capture(config, scopedRoot) {
     return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps, brief};
   } finally {db.close();}
 }
-module.exports={capture,digest,verifiedDispatches,promptId,ownerOfEntry};
+module.exports={capture,digest,verifiedDispatches,promptId,ownerOfEntry,reviewedText};

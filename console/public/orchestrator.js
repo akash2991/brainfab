@@ -4,31 +4,41 @@ const brainfabTimeline=(()=>{
   const states=new WeakMap(),titles=['ID','Prompt','Status','Response','Intent ID'];
   function add(p,tag,text='',cls=''){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;p.append(e);return e;}
   function excerpt(text,max){const flat=text.replace(/\s+/g,' ').trim();return flat.length>max?(flat.slice(0,max).replace(/\s+\S*$/,'')||flat.slice(0,max))+'…':flat;}
-  function expandable(p,parts,max,key){const first=parts[0],short=excerpt(first,max);if(parts.length===1&&first.length<=max&&first.split('\n').length<=3){add(p,'span',first,'ledger-text');return;}
-    const details=add(p,'details');details.dataset.key=key;const summary=add(details,'summary');add(summary,'span',short,'ledger-preview');const text=parts.length>1?`Read ${parts.length} replies`:'Read more',more=add(summary,'small',text,'ledger-more');details.ontoggle=()=>{more.textContent=details.open?'Collapse':text;};for(const text of parts)add(details,'p',text,'ledger-text');}
+  function display(t){return t.text??({pending:'No reviewed copy yet. Ask the local project reviewer to check this ID.',changed:'The source changed after review. Ask for a fresh local review of this ID.',withheld:'Text withheld by the local privacy review.','incomplete-review':'The local review has no usable display copy. Ask the reviewer to check this ID.','no-public-text':'No public text in this message (attachments are not displayed).'})[t.visibility]??'Source text unavailable.';}
+  function openReader(s,key){const entry=s.readers.get(key);if(!entry)return;const x=scrollX,y=scrollY,dialog=add(s.host,'dialog','','ledger-dialog');dialog.setAttribute('aria-labelledby','ledger-reader-title');
+    const head=add(dialog,'div','','reader-head'),title=add(head,'h3',entry.title);title.id='ledger-reader-title';const close=add(head,'button','Close');close.type='button';close.autofocus=true;
+    const body=add(dialog,'div','','reader-content');body.tabIndex=0;body.setAttribute('role','region');body.setAttribute('aria-label',entry.title+' text');
+    let signature;const dismiss=()=>{if(!dialog.isConnected)return;s.reader=null;dialog.close();dialog.remove();(s.readers.get(key)?.button||s.host.querySelector('input'))?.focus({preventScroll:true});window.scrollTo({left:x,top:y,behavior:'instant'});};
+    const sync=()=>{const current=s.readers.get(key);if(!current||current.parent!==entry.parent){dismiss();return;}const next=JSON.stringify(current.parts);if(signature===next)return;signature=next;body.replaceChildren();for(const [i,text] of current.parts.entries()){if(current.parts.length>1)add(body,'h4',`Reply ${i+1}`);add(body,'p',text,'ledger-text');}};
+    close.onclick=dismiss;dialog.oncancel=e=>{e.preventDefault();dismiss();};dialog.onkeydown=e=>{if(e.key==='Tab'){e.preventDefault();(document.activeElement===close?body:close).focus();}};
+    s.reader={sync};sync();dialog.showModal();close.focus({preventScroll:true});}
+  function expandable(s,p,parts,max,key,title){const first=parts[0],short=excerpt(first,max);if(parts.length===1&&first.length<=max&&first.split('\n').length<=3){add(p,'span',first,'ledger-text');return;}
+    add(p,'span',short,'ledger-preview');const more=add(p,'button',parts.length>1?`Read ${parts.length} replies`:'Read more','ledger-more');more.type='button';more.setAttribute('aria-haspopup','dialog');more.setAttribute('aria-label','Read '+title);s.readers.set(key,{button:more,parts,title,parent:s.d.parent});more.onclick=()=>openReader(s,key);}
   function intentFromHash(){const segment=location.hash.split('/')[3]||'';if(!segment.startsWith('ask-'))return '';try{return decodeURIComponent(segment.slice(4));}catch{return '';}}
-  function draw(s){const {host,scope,d}=s;host.replaceChildren();const topics=d.topics||{},all=(d.turns||[]).filter(t=>t.role==='user').sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));const replies=new Map();for(const r of d.turns||[])if(r.role==='assistant'&&r.replyTo){if(!replies.has(r.replyTo))replies.set(r.replyTo,[]);replies.get(r.replyTo).push(r.text??'Reply awaiting privacy review.');}
+  function draw(s){const {scope,d}=s;if(!s.surface){s.host.replaceChildren();s.surface=add(s.host,'div');}const host=s.surface;host.replaceChildren();const topics=d.topics||{},all=(d.turns||[]).filter(t=>t.role==='user').sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));const replies=new Map();for(const r of d.turns||[])if(r.role==='assistant'&&r.replyTo){if(!replies.has(r.replyTo))replies.set(r.replyTo,[]);replies.get(r.replyTo).push(display(r));}
     const bar=add(host,'div','','ledger-tools');const label=add(bar,'label','Search prompts'),input=add(label,'input');input.type='search';input.autocomplete='off';input.placeholder='Words or exact prompt ID';input.value=s.query;
     const clear=add(bar,'button','Clear search');clear.type='button';
     function select(title,choices,selected,change){const l=add(bar,'label',title),e=add(l,'select');e.setAttribute('aria-label',title);for(const [v,txt] of choices)add(e,'option',txt).value=v;e.value=selected;e.onchange=()=>change(e.value);return e;}
-    select('Status',[['','All statuses'],...['Not resolved','Resolved by agent','Resolved by human'].map(x=>[x,x])],s.status,v=>{s.status=v;rows();});
+    select('Status',[['','All statuses'],...['Not assessed','Not resolved','Resolved by agent','Resolved by human'].map(x=>[x,x])],s.status,v=>{s.status=v;rows();});
     const intent=intentFromHash(),base=`#/${scope}/orchestrator`;
     select('Intent',[['','All intents'],...Object.entries(topics).map(([k,v])=>[k,v[0]])],intent,v=>{location.hash=base+(v?'/ask-'+encodeURIComponent(v):'');});
     select('Visibility',[['active','Active prompts'],['archived','Archived prompts']],s.visibility,v=>{s.visibility=v;rows();});
     if(intent){add(host,'h3',topics[intent]?.[0]||'Unknown intent');add(host,'p',`Parent goal · intent:${intent}. These prompts share a reviewed goal, not necessarily a ticket or worker.`,'note');}
+    if(d.gaps?.some(g=>g.includes('expected public turn missing')||g.includes('Incomplete transcript')))add(host,'p','Some original messages are missing from the pinned conversation. Their saved text is not a substitute. Check the local source.','note');
     const msg=add(host,'p','','note');msg.setAttribute('role','status');const table=add(host,'table','','prompt-ledger');table.setAttribute('aria-label','Prompts');const head=add(add(table,'thead'),'tr');for(const title of titles)add(head,'th',title).scope='col';const body=add(table,'tbody');
-    function rows(){const open=new Set([...body.querySelectorAll('details[open]')].map(n=>n.dataset.key));body.replaceChildren();const q=s.query.trim().toLowerCase(),fullId=/^(bf:|prompt:)/.test(q);const out=all.filter(t=>{
+    function rows(){s.readers=new Map();const open=new Set([...body.querySelectorAll('details[open]')].map(n=>n.dataset.key));body.replaceChildren();const q=s.query.trim().toLowerCase(),fullId=/^(bf:|prompt:)/.test(q);const out=all.filter(t=>{
       if((s.visibility==='archived')!==!!t.state?.archived||s.status&&promptActions.label(t)!==s.status||intent&&!t.topics.includes(intent))return false;
       if(!q)return true;if([t.id,'prompt:'+t.id,t.promptId].some(id=>id?.toLowerCase()===q))return true;return !fullId&&typeof t.text==='string'&&t.text.toLowerCase().includes(q);
-    });msg.textContent=out.length?`${out.length} ${out.length===1?'prompt':'prompts'}`:!all.length?'Private prompt history unavailable.':s.query.trim()?'No matching prompts. Clear the search or change the filters.':'No prompts match these filters.';
+    });msg.textContent=out.length?`${out.length} ${out.length===1?'prompt':'prompts'}${out.some(t=>promptActions.label(t)==='Not assessed')?' · Not assessed means no decision has been recorded.':''}`:!all.length?'No prompt history is available for this private conversation. Check the local parent configuration.':s.query.trim()?'No matching prompts. Clear the search or change the filters.':'No prompts match these filters.';
       for(const t of out){const tr=add(body,'tr');tr.dataset.turn=t.id;const cells=titles.map(title=>{const td=add(tr,'td');td.dataset.column=title;return td;});
         const id=add(cells[0],'button','prompt:'+t.id,'ledger-id');id.type='button';id.title='Copy full prompt ID';id.onclick=async()=>{try{await navigator.clipboard.writeText(t.promptId);msg.textContent='Prompt ID copied.';}catch{msg.textContent=`Full prompt ID: ${t.promptId}`;}};
-        expandable(cells[1],[t.text??'Prompt awaiting privacy review.'],175,'prompt-'+t.id);
+        expandable(s,cells[1],[display(t)],175,'prompt-'+t.id,`full prompt · prompt:${t.id}`);
         promptActions.controls(cells[2],t,scope,rows);
-        expandable(cells[3],replies.get(t.id)||['No verified response.'],115,'response-'+t.id);
+        expandable(s,cells[3],replies.get(t.id)||['No verified public response for this prompt.'],115,'response-'+t.id,`orchestrator response · prompt:${t.id}`);
         const intents=t.topics.filter(k=>Object.hasOwn(topics,k));if(!intents.length)add(cells[4],'span','Not linked','note');for(const k of intents){const a=add(cells[4],'a','intent:'+k);a.href=base+'/ask-'+encodeURIComponent(k);a.title=topics[k][0];}
       }
       for(const detail of body.querySelectorAll('details'))if(open.has(detail.dataset.key))detail.open=true;
+      s.reader?.sync();
     }
     input.oninput=()=>{s.query=input.value;rows();};clear.onclick=()=>{s.query=input.value='';rows();input.focus();};rows();
   }
