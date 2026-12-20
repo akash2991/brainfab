@@ -186,8 +186,8 @@ function observePiRun(session, event, at) {
   } else if (event.event === 'prompt') {
     if (event.inputIdle !== true) session.idleSince = null;
     countPrompt(session, at);
-  } else if (['run.start', 'session.start', 'session.end', 'turn.end'].includes(event.event)) {
-    // Legacy Pi `turn.end` came from agent_end. It can invalidate idle, never establish it.
+  } else if (['run.start', 'session.start', 'session.end', 'turn.end', 'compact'].includes(event.event)) {
+    // Manual compaction can run without agent_start. Legacy agent_end can also invalidate idle, never establish it.
     session.idleSince = null;
   }
 }

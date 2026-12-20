@@ -29,6 +29,9 @@ function projectSettingsScope(root) {
   const identity = directoryIdentity(root, root);
   if (identity === null) throw new Error(`Missing native settings project root: ${root}`);
   const expected = new Map([[root, identity]]);
+  // An initial read participates even when its stage plans no write. Keep raw bytes so a
+  // later stage can apply its own parser to the same input, not adopt an intervening save.
+  const initial = new Map();
   function parents(file) {
     if (path.resolve(file) !== file || !isWithin(root, file) || file === root) throw new Error(`Native settings path must be inside the project: ${file}`);
     const chain = [root];
@@ -61,14 +64,32 @@ function projectSettingsScope(root) {
       } catch (error) { throw conflict(dir, error); }
     }
   }
+  function bind(file) {
+    const chain = parents(file);
+    for (const dir of chain) {
+      if (expected.has(dir)) check(dir);
+      else expected.set(dir, directoryIdentity(dir, root));
+    }
+    return { check: () => chain.forEach(check), ensure: () => ensure(chain) };
+  }
   return {
-    bind(file) {
-      const chain = parents(file);
-      for (const dir of chain) {
-        if (expected.has(dir)) check(dir);
-        else expected.set(dir, directoryIdentity(dir, root));
-      }
-      return { check: () => chain.forEach(check), ensure: () => ensure(chain) };
+    bind,
+    readInitial(file) {
+      let snapshot = initial.get(file);
+      if (!snapshot) {
+        const binding = bind(file);
+        const bytes = readSettingsBytes(file);
+        snapshot = { bytes, fingerprint: fingerprint(bytes), binding };
+        binding.check();
+        initial.set(file, snapshot);
+      } else snapshot.binding.check();
+      return snapshot;
+    },
+    settingsInputs(projected) {
+      return Array.from(initial, ([file, snapshot]) => ({
+        file, expected: projected?.has(file) ? projected.get(file).fingerprint : snapshot.fingerprint,
+        binding: snapshot.binding,
+      }));
     },
     // Managed files may need a directory that settings have already observed as absent.
     ensureManagedParents(file) { ensure(parents(file).filter(dir => expected.has(dir))); },
@@ -107,16 +128,15 @@ function readSettingsBytes(file) {
 
 const fingerprint = bytes => bytes === null ? null : crypto.createHash('sha256').update(bytes).digest('hex');
 
-function readSettingsSnapshot(file, missingValue = {}, parse = parseSettings) {
-  const bytes = readSettingsBytes(file);
-  if (bytes === null) return { value: missingValue, fingerprint: null };
+function settingsValue(bytes, missingValue = {}, parse = parseSettings) {
+  if (bytes === null) return missingValue;
   const value = parse(bytes);
   if (!value || typeof value !== 'object' || Array.isArray(value) || JSON.isRawJSON(value)) throw new Error('Native settings must be an object');
-  return { value, fingerprint: fingerprint(bytes) };
+  return value;
 }
 
 function readSettings(file, missingValue, parse) {
-  return readSettingsSnapshot(file, missingValue, parse).value;
+  return settingsValue(readSettingsBytes(file), missingValue, parse);
 }
 
 function settingsBytes(file, value) {
@@ -143,10 +163,12 @@ function readProjectedSettings(scope, projected, file, missingValue, parse) {
     predecessor.binding?.check();
     return predecessor;
   }
-  const binding = scope?.bind(file);
-  const snapshot = readSettingsSnapshot(file, missingValue, parse);
-  binding?.check();
-  return { ...snapshot, binding };
+  if (scope) {
+    const { bytes, fingerprint: digest, binding } = scope.readInitial(file);
+    return { value: settingsValue(bytes, missingValue, parse), fingerprint: digest, binding };
+  }
+  const bytes = readSettingsBytes(file);
+  return { value: settingsValue(bytes, missingValue, parse), fingerprint: fingerprint(bytes) };
 }
 
 function assertSettingsUnchanged(file, expected, readBytes = readSettingsBytes) {
@@ -156,9 +178,9 @@ function assertSettingsUnchanged(file, expected, readBytes = readSettingsBytes) 
   throw settingsConflict(file, 'native settings changed since planning or could not be verified; retry without overwriting the current file', cause);
 }
 
-function assertInitialSettings(writes) {
+function assertInitialSettings(inputs) {
   const seen = new Set();
-  for (const { file, expected, binding } of writes) {
+  for (const { file, expected, binding } of inputs) {
     binding?.check();
     if (seen.has(file)) continue; // Later stages expect the previous planned stage, not the initial disk bytes.
     seen.add(file);

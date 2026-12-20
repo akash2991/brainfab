@@ -1637,6 +1637,20 @@ test('Pi measures final settlement, not retry or recovery attempts; older stream
   assert.deepEqual([aborted.prompts, aborted.turns, aborted.promptGapMs], [1, 0, 2_000]);
 });
 
+test('manual Pi compaction discards only the pending idle gap', () => {
+  const settle = ['agent_settled', { aborted: false }];
+  const input = ['input', { inputIdle: true }];
+  const events = [settle, input, settle, ['session_compact', {}], input, settle, input]
+    .map(([event, fields], index) => ({
+      t: new Date(index * 1000).toISOString(),
+      ...core.normalize('pi', { event, sessionId: 'manual-compact', ...fields }),
+    }));
+  const [afterCompact] = summarize(events.slice(0, 5));
+  assert.deepEqual([afterCompact.prompts, afterCompact.compactions, afterCompact.turns, afterCompact.promptGapMs], [2, 1, 2, 1000]);
+  const [afterNextSettledRun] = summarize(events);
+  assert.deepEqual([afterNextSettledRun.prompts, afterNextSettledRun.compactions, afterNextSettledRun.turns, afterNextSettledRun.promptGapMs], [3, 1, 3, 2000]);
+});
+
 test('a session summary counts what happened, times the waits, and leaves out what its harness cannot report', () => {
   const at = seconds => new Date(Date.parse('2026-12-06T10:00:00Z') + seconds * 1000).toISOString();
   const parent = { harness: 'claude', session: 'parent', pane: 'w1:p1', tab: 'w1:t1', project: '/p', ticket: 'FAC-1' };
@@ -2741,7 +2755,7 @@ cp.spawnSync = (command, args, options) => {
       const conflicted = out.stderr.includes('settings directory') ? path.dirname(editedFile) : editedFile;
       assert.ok(out.stderr.includes(`${conflicted}:`));
       assert.equal(fs.readFileSync(editedFile, 'utf8'), bytes);
-      assert.doesNotMatch(out.stdout, /Brain tracing:|Legacy project exporters are disabled/);
+      assert.doesNotMatch(out.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
       assert.equal(fs.existsSync(path.join(target, '.agent-brain/install-state.json')), initialState || phase === 'cache');
       if (change !== 'marker' && phase === 'cache') assert.deepEqual(readJson(marker), enabled);
     }
@@ -2795,6 +2809,39 @@ test('settings directory identity drift refuses before staging and again before 
       const allowed = mutation ? ['writeFileSync', ...(mutation === 'chmodSync' ? ['chmodSync'] : [])] : [];
       assert.deepEqual(operations, allowed, 'no mutation through the changed path, including cleanup');
     });
+  }
+});
+
+test('pull preserves the artifact no-op snapshot across stages and refuses a changed predecessor', () => {
+  const { pullInstall } = require('./lib/pull-install');
+  const target = projectFixture();
+  pullInstall({ target }); // Establish artifact hooks without any CLI-stage guard changes.
+  const file = path.join(target, '.pi/settings.json');
+  const initial = fs.readFileSync(file);
+  const content = JSON.parse(initial);
+  const edited = Buffer.from(JSON.stringify({ ...content, extensions: [], theme: 'kept fixture edit' }));
+  const beforeNoOp = fs.statSync(file, { bigint: true });
+  pullInstall({ target });
+  const afterNoOp = fs.statSync(file, { bigint: true });
+  assert.deepEqual([afterNoOp.ino, afterNoOp.mtimeNs], [beforeNoOp.ino, beforeNoOp.mtimeNs]);
+  assert.deepEqual(fs.readFileSync(file), initial);
+
+  for (const dryRun of [true, false]) {
+    fs.writeFileSync(file, initial);
+    let afterEdit;
+    assert.throws(() => pullInstall({ target, dryRun, planAdditionalSettings(root, artifacts, scope) {
+      assert.deepEqual(artifacts, [], 'artifact stage observes existing registrations and has no writes');
+      const captured = scope.settingsInputs().find(input => input.file === file);
+      fs.writeFileSync(file, edited); // Inert fixture save after the first stage; later stages must not adopt it.
+      afterEdit = treeSnapshot(target);
+      const guard = planGuardSettings(root, new Map(), scope).find(write => write.file === file);
+      assert.ok(guard, 'the later stage would write this file');
+      assert.equal(guard.expected, createHash('sha256').update(initial).digest('hex'));
+      assert.equal(guard.binding, captured.binding);
+      assert.deepEqual(guard.value.extensions.slice(0, content.extensions.length), content.extensions);
+    } }), error => error.code === 'NATIVE_SETTINGS_CONFLICT' && /native settings changed since planning/.test(error.message));
+    assert.deepEqual(treeSnapshot(target), afterEdit, 'only the fixture edit remains');
+    assert.deepEqual(fs.readFileSync(file), edited);
   }
 });
 
@@ -3138,13 +3185,14 @@ for (const [pin, base] of [
   const snapshot = () => [state, ...Object.keys(settings)].map(rel => fs.readFileSync(path.join(target, rel)));
   const bytesBefore = snapshot();
 
+  const upgradeVersion = readJson(path.join(ROOT, 'package.json')).version;
   const upgradeOutput = ok(ROOT, 'pull');
-  assert.ok(upgradeOutput.includes(`brain: ${pin} → 3.0.0 (major)`), upgradeOutput);
-  assert.equal(readJson(path.join(target, state)).brain.version, '3.0.0');
+  assert.ok(upgradeOutput.includes(`brain: ${pin} → ${upgradeVersion} (major)`), upgradeOutput);
+  assert.equal(readJson(path.join(target, state)).brain.version, upgradeVersion);
   assert.ok(fs.existsSync(path.join(target, install.TELEMETRY_PATH, 'collect.cjs')));
   for (const [i, bytes] of snapshot().entries()) assert.notDeepEqual(bytes, bytesBefore[i], 'upgrade should change state and each settings file');
-  const upgrade = commit('Upgrade the brain to 3.0.0');
-  assert.match(ok(ROOT, 'status', '--check'), /installed: 3\.0\.0/);
+  const upgrade = commit(`Upgrade the brain to ${upgradeVersion}`);
+  assert.ok(ok(ROOT, 'status', '--check').includes(`installed: ${upgradeVersion}\n`));
   clean();
   for (const args of [['status', '--check'], ['pull', '--dry-run'], ['pull']]) {
     const result = cliIn(source, ...args);

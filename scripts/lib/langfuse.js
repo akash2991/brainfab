@@ -136,6 +136,11 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
     throw new Error('Legacy Claude Langfuse is enabled by a local override. Disable that exporter before tracing setup.');
   }
   for (const settings of [pi, globalPi]) validatePiSettings(settings);
+  // Pi retains a personal package alongside an autoload:false project delta. Empty
+  // delta lists are no overrides, so a project placeholder cannot prove suppression.
+  if (!options.worktreeBootstrap && (globalPi.packages || []).some(entry => OLD_PI.test(sourceOf(entry)))) {
+    throw new Error('Cannot verify suppression of the legacy Pi Langfuse exporter from the selected user profile. Disable or remove it explicitly, use a clean profile, or opt into --worktree-bootstrap. No user settings were changed.');
+  }
   for (const settings of [claude, local, globalClaude]) {
     for (const entries of Object.values(settings.hooks || {})) {
       if (!Array.isArray(entries)) throw new Error('Invalid native hook collection');
@@ -174,7 +179,10 @@ function planLangfuseMarker(target, options = {}) {
   return langfuseMarker(readSettings(path.join(target, '.agent-brain/tracing.json'), null), options);
 }
 
-function preflightLangfuse(target, run = spawnSync, options = {}, plan = planLangfuseSettings(target, options), priorWrites = []) {
+function preflightLangfuse(target, run = spawnSync, options = {}, plan = planLangfuseSettings(target, options), initialInputs = []) {
+  // Verify original disk snapshots, not projected bytes of writes that have not happened yet.
+  const revalidate = () => assertInitialSettings([...initialInputs, ...plan.inputs]);
+  revalidate();
   for (const [command, label] of [['pi', 'Pi'], ['claude', 'Claude Code']]) {
     const result = run(command, ['--version'], { cwd: target, encoding: 'utf8', timeout: 10000,
       ...(command === 'pi' ? { env: piEnvironment(plan.settings.agentDir) } : {}) });
@@ -186,9 +194,7 @@ function preflightLangfuse(target, run = spawnSync, options = {}, plan = planLan
       throw new Error(`Protected tracing requires ${label} ${minimum.join('.')} or newer. No brain files were changed.`);
     }
   }
-  // Project inputs can include projected artifact, guard or telemetry writes. Before applying
-  // those writes, verify their initial disk predecessors instead of their projected bytes.
-  assertInitialSettings([...priorWrites, ...plan.inputs]);
+  revalidate(); // Tool version checks may overlap a settings save.
   return plan;
 }
 
@@ -257,9 +263,6 @@ function planLangfuseSettings(target, options = {}, projected, scope = projectSe
     const source = sourceOf(entry);
     return !(typeof source === 'string' && (OLD_PI.test(source) || source === runtimeSource || source === './.agent-brain/observability'));
   });
-  if ((settings.globalPi.packages || []).some(entry => OLD_PI.test(sourceOf(entry)))) {
-    packages.push({ source: LEGACY_PI_PACKAGE, autoload: false, extensions: [], skills: [], prompts: [], themes: [] });
-  }
   const extension = '../.agent-brain/observability/pi.js';
   const extensions = mergeOwnedEntries(settings.pi.extensions || [], value => value === extension || value === './.agent-brain/observability/pi.js', extension);
   // Register a native extension file, not the SDK package directory: Pi's
@@ -276,10 +279,10 @@ function planLangfuseSettings(target, options = {}, projected, scope = projectSe
   }
   const claude = { ...settings.claude, enabledPlugins: disabled, hooks };
   const file = path.resolve(target, '.agent-brain/tracing.json');
-  const before = readProjectedSettings(scope, null, file, null);
+  const before = readProjectedSettings(scope, projected, file, null);
   const markerPolicy = langfuseMarker(before.value, options);
-  const inputs = [{ ...before, file }, ...Object.values(settings.snapshots)]
-    .map(({ file, fingerprint, binding }) => ({ file, expected: fingerprint, binding }));
+  const inputs = [...scope.settingsInputs(projected), ...Object.values(settings.snapshots)
+    .map(({ file, fingerprint, binding }) => ({ file, expected: fingerprint, binding }))];
   const writes = [
     planSettingsWrite(settings.snapshots.pi.file, settings.snapshots.pi, pi),
     planSettingsWrite(settings.snapshots.claude.file, settings.snapshots.claude, claude),
@@ -322,7 +325,7 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
   const policyNotice = markerPolicy.captureMode === 'full-content'
     ? 'Full-content consent: available prompt/response/tool JSON includes PII. Credential redaction is best effort, not a guarantee. Private durable content may retry after marker removal/downgrade; kill switches stop delivery. Limits and unavailable native fields apply.'
     : 'Metadata-only policy: new prompt/response/tool bodies are not captured. Previously consented content may still retry; kill switches stop delivery.';
-  return `Brain tracing: first-party Pi extension and Claude hooks registered; ${markerPolicy.enabled ? markerPolicy.captureMode : `disabled (configured ${markerPolicy.captureMode}; existing refusal preserved)`}.\n${policyNotice}\nLegacy project exporters are disabled; no credentials were copied.\n${options.worktreeBootstrap ? 'Explicit project-gated Pi user bootstrap installed for old worktree bases; known legacy user package removed if present.' : 'For old worktree bases without the adapter, explicitly add --worktree-bootstrap (changes native Pi user package registration).'}\nConfigure shared private credentials and restart both harnesses. Registration/transport acceptance is not proof of Langfuse ingestion.\nDisable both adapters for a run with BRAIN_TRACING_ENABLED=false.`;
+  return `Brain tracing: first-party Pi extension and Claude hooks registered; ${markerPolicy.enabled ? markerPolicy.captureMode : `disabled (configured ${markerPolicy.captureMode}; existing refusal preserved)`}.\n${policyNotice}\nKnown legacy project exporter declarations were reconciled; no credentials were copied.\n${options.worktreeBootstrap ? 'Explicit project-gated Pi user bootstrap installed for old worktree bases; known legacy user package removed if present.' : 'For old worktree bases without the adapter, explicitly add --worktree-bootstrap (changes native Pi user package registration).'}\nConfigure shared private credentials and restart both harnesses. Registration/transport acceptance is not proof of Langfuse ingestion.\nDisable both adapters for a run with BRAIN_TRACING_ENABLED=false.`;
 }
 
 module.exports = { RUNTIME_PATH, LEGACY_PI_PACKAGE, LEGACY_CLAUDE_PLUGIN, CLAUDE_HOOK_COMMAND, HOOK_EVENTS, checkNativeSettings, planLangfuseMarker, planLangfuseSettings, preflightLangfuse, installLangfuse };

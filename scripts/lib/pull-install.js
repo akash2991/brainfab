@@ -487,12 +487,13 @@ function pullInstall(options = {}) {
   const dryRun = !!options.dryRun;
   assertExistingTarget(targetRoot);
   assertNoSourceTargetOverlap(sourceRoot, targetRoot);
+  const settingsScope = projectSettingsScope(targetRoot);
+  options.checkSettings?.(targetRoot, settingsScope);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-brain-build-'));
   try {
     const buildDir = path.join(tmp, 'build');
     buildBrain({ root: sourceRoot, out: buildDir });
-    const settingsScope = projectSettingsScope(targetRoot);
     let settings, settingsConflict;
     try { settings = planArtifactSyncSettings(targetRoot, settingsScope); }
     catch (err) {
@@ -510,13 +511,18 @@ function pullInstall(options = {}) {
       err.code = 'PULL_CONFLICT';
       throw err;
     }
+    const initialSettings = settingsScope.settingsInputs();
+    assertInitialSettings(initialSettings);
     if (!dryRun) {
-      assertInitialSettings(plan.settings);
       preflightManagedModes(targetRoot, plan);
+      assertInitialSettings(initialSettings);
       applyPlan(targetRoot, plan, settingsScope);
+      assertInitialSettings(initialSettings);
       applyArtifactSyncSettings(plan.settings);
+      const applied = new Map(plan.settings.map(write => [write.file, write]));
+      assertInitialSettings(settingsScope.settingsInputs(applied));
     }
-    return { targetRoot, dryRun, plan, additionalSettings, message: formatPlan(plan, dryRun) };
+    return { targetRoot, dryRun, plan, additionalSettings, settingsScope, message: formatPlan(plan, dryRun) };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -6,7 +6,7 @@ const { pullInstall, installStatus } = require('./lib/pull-install');
 const { RUNTIME_PATH, planLangfuseSettings, preflightLangfuse, installLangfuse } = require('./lib/langfuse');
 const { GUARD_PATH, checkGuardSettings, planGuardSettings, installGuard } = require('./lib/guard-install');
 const { assertInitialSettings, projectSettingsScope } = require('./lib/native-settings');
-const { canonicalPath, isWithin } = require('./lib/install-paths');
+const { isWithin } = require('./lib/install-paths');
 
 const SOURCE_ROOT = path.resolve(__dirname, '..');
 
@@ -213,11 +213,11 @@ if (parsed.command === 'onboard') {
 try {
   const telemetry = require('./lib/telemetry-install');
   const tracingOptions = { worktreeBootstrap: parsed.worktreeBootstrap, captureMode: parsed.captureMode };
-  checkGuardSettings(canonicalPath(parsed.target)); // Keep native-settings validation before the base pull plan.
   const telemetryUnsupported = telemetry.unsupportedReason();
   const registry = telemetryUnsupported ? null : telemetry.readRegistry(SOURCE_ROOT).registry;
   const result = pullInstall({
     target: parsed.target, dryRun: parsed.dryRun,
+    checkSettings: (target, scope) => checkGuardSettings(target, null, scope),
     planAdditionalSettings(target, artifacts, scope) {
       const projected = new Map(artifacts.map(write => [write.file, write]));
       const guard = planGuardSettings(target, projected, scope);
@@ -229,28 +229,28 @@ try {
       const tracing = parsed.langfuse ? planLangfuseSettings(target, {
         ...tracingOptions, settingsRolePaths: telemetryPlan.map(({ file }) => file),
       }, projected, scope) : null;
-      if (!parsed.dryRun) {
-        const priorWrites = [...artifacts, ...guard, ...telemetryPlan];
-        if (tracing) preflightLangfuse(target, undefined, tracingOptions, tracing, priorWrites);
-        else assertInitialSettings(priorWrites);
-      }
-      return { guard, telemetryPlan, tracing };
+      if (tracing && !parsed.dryRun) preflightLangfuse(target, undefined, tracingOptions, tracing, scope.settingsInputs());
+      return { guard, telemetryPlan, tracing, projected };
     },
   });
-  const { guard, telemetryPlan, tracing } = result.additionalSettings;
+  const { guard, telemetryPlan, tracing, projected } = result.additionalSettings;
+  const guardReport = parsed.dryRun
+    ? `would register the branch guard from ${GUARD_PATH} in .claude/settings.json, .pi/settings.json, and .agents/hooks.json`
+    : installGuard(result.targetRoot, guard);
+  const telemetryReport = telemetryUnsupported
+    ? `Factory telemetry: ${parsed.dryRun ? 'would skip' : 'skipped'} registration (${telemetryUnsupported}).`
+    : parsed.dryRun
+      ? `would register factory telemetry from ${telemetry.TELEMETRY_PATH} for ${telemetryPlan.map(item => item.harness).join(', ')}`
+      : telemetry.applyTelemetry(telemetryPlan);
+  if (!parsed.dryRun) assertInitialSettings(result.settingsScope.settingsInputs(projected));
   console.log(result.message);
   console.log(`target: ${result.targetRoot}`);
-  console.log(parsed.dryRun
-    ? `would register the branch guard from ${GUARD_PATH} in .claude/settings.json, .pi/settings.json, and .agents/hooks.json`
-    : installGuard(result.targetRoot, guard));
-  if (telemetryUnsupported) console.log(`Factory telemetry: ${parsed.dryRun ? 'would skip' : 'skipped'} registration (${telemetryUnsupported}).`);
-  else console.log(parsed.dryRun
-    ? `would register factory telemetry from ${telemetry.TELEMETRY_PATH} for ${telemetryPlan.map(item => item.harness).join(', ')}`
-    : telemetry.applyTelemetry(telemetryPlan));
+  console.log(guardReport);
+  console.log(telemetryReport);
   if (tracing) {
     const policy = tracing.markerPolicy;
     console.log(parsed.dryRun
-      ? `would register Pi/Claude adapters from ${RUNTIME_PATH}; ${policy.enabled ? policy.captureMode : `disabled (configured ${policy.captureMode}; refusal preserved)`}; disable known legacy project exporters; no credentials copied${policy.captureMode === 'full-content' ? '\nfull-content consent retains PII; best-effort credential redaction, private durable retries and bounded available native content' : ''}${parsed.worktreeBootstrap ? '\nwould explicitly register a project-gated Pi user bootstrap for old worktrees and remove known legacy user package' : ''}`
+      ? `would register Pi/Claude adapters from ${RUNTIME_PATH}; ${policy.enabled ? policy.captureMode : `disabled (configured ${policy.captureMode}; refusal preserved)`}; reconcile known legacy project exporter declarations; no credentials copied${policy.captureMode === 'full-content' ? '\nfull-content consent retains PII; best-effort credential redaction, private durable retries and bounded available native content' : ''}${parsed.worktreeBootstrap ? '\nwould explicitly register a project-gated Pi user bootstrap for old worktrees and remove known legacy user package' : ''}`
       : installLangfuse(result.targetRoot, undefined, tracingOptions, tracing));
   }
 } catch (err) {

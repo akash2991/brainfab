@@ -1164,6 +1164,12 @@
           ""
         ],
         [
+          "Refuse plain tracing and dry-run when a known legacy Pi exporter remains in the effective personal profile; do not write an ineffective project package delta",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
           "Reject equal, aliased or nested Pi bootstrap settings-file paths during planning and dry-run, including absent paths and unchanged custom files; recheck consent and settings inputs after version checks and cache preparation",
           "det",
           "scripts/lib/langfuse.js",
@@ -1426,7 +1432,7 @@
           ""
         ],
         [
-          "Count Pi completions only from final settlement, time gaps only to idle input, and never promote historical attempt ends to settlement",
+          "Count Pi completions only from final settlement and time gaps only to idle input; compaction discards the pending idle gap without resetting measured totals",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1453,6 +1459,12 @@
           "Preflight the serialized UTF-8 bytes of each successive settings write, including optional tracing, before mutating the target",
           "det",
           "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Keep the first bounded settings bytes and binding even for no-op stages, project only actual writes, and recheck expected settings before and after applying stages",
+          "det",
+          "scripts/lib/native-settings.js",
           ""
         ],
         [

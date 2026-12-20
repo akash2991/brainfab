@@ -117,6 +117,52 @@ test('cache preparation uses release manifests and bootstrap bytes, never the di
   assert.equal(fs.existsSync(markerPath(second.target)), false);
 });
 
+test('plain tracing refuses a legacy user exporter that remains selected under an empty project delta', t => {
+  const f = fixture(t), calls = [], run = runner(calls);
+  const profile = path.join(f.options.agentDir, 'settings.json');
+  const project = path.join(f.target, '.pi/settings.json');
+  const delta = { source: LEGACY_PI_PACKAGE, autoload: false, extensions: [], skills: [], prompts: [], themes: [] };
+  const extension = 'extensions/inert-fixture.js';
+  // Narrow in-memory Pi 1.10 selection fixture: for this one known identity, a full project entry
+  // replaces the user entry, an autoload:false entry is a delta, and its empty list overrides nothing.
+  const selectFixtureExtensions = (user, local) => {
+    const source = entry => typeof entry === 'string' ? entry : entry.source;
+    const userEntry = user.packages.find(entry => source(entry) === LEGACY_PI_PACKAGE);
+    const localEntry = local.packages.find(entry => source(entry) === LEGACY_PI_PACKAGE);
+    if (localEntry?.autoload === false) {
+      assert.deepEqual(localEntry.extensions, []);
+      return userEntry ? [extension] : [];
+    }
+    return localEntry || userEntry ? [extension] : [];
+  };
+  write(profile, { theme: 'unchanged', packages: [LEGACY_PI_PACKAGE] });
+  write(project, { packages: [delta] });
+  assert.deepEqual(selectFixtureExtensions(json(profile), json(project)), [extension]);
+  const originalProfile = fs.readFileSync(profile), originalProject = fs.readFileSync(project);
+  const failure = /Cannot verify suppression of the legacy Pi Langfuse exporter/;
+  assert.throws(() => preflightLangfuse(f.target, run, f.options), failure);
+  assert.throws(() => installLangfuse(f.target, run, f.options), failure);
+  assert.deepEqual(calls, [], 'before native commands or dependency setup');
+  assert.equal(fs.existsSync(markerPath(f.target)), false);
+  assert.deepEqual(fs.readFileSync(profile), originalProfile);
+  assert.deepEqual(fs.readFileSync(project), originalProject);
+
+  // A clean profile is sufficient. Even if the old legacy delta is still in project settings,
+  // this setup removes it rather than synthesizing a replacement or editing either user profile.
+  const clean = path.join(f.home, 'clean-pi');
+  const cleanSettings = path.join(clean, 'settings.json');
+  write(cleanSettings, { packages: ['npm:keep'] });
+  const cleanBytes = fs.readFileSync(cleanSettings);
+  runtime(f.target);
+  const options = { ...f.options, agentDir: clean };
+  preflightLangfuse(f.target, run, options);
+  assert.match(installLangfuse(f.target, run, options), /metadata-only/);
+  assert.deepEqual(selectFixtureExtensions(json(cleanSettings), json(project)), []);
+  assert.deepEqual(json(project).packages, []);
+  assert.deepEqual(fs.readFileSync(cleanSettings), cleanBytes);
+  assert.deepEqual(fs.readFileSync(profile), originalProfile);
+});
+
 test('user bootstrap and legacy-user-package removal require explicit option', t => {
   const f = fixture(t); runtime(f.target); const calls = []; const native = runner(calls);
   const profile = path.join(f.options.agentDir, 'settings.json');
@@ -132,8 +178,7 @@ test('user bootstrap and legacy-user-package removal require explicit option', t
     return result;
   };
   assert.match(installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }), /user bootstrap installed/);
-  const guard = json(path.join(f.target, '.pi/settings.json')).packages.find(entry => entry.source === LEGACY_PI_PACKAGE);
-  assert.equal(guard.autoload, false); assert.deepEqual(guard.extensions, []);
+  assert.deepEqual(json(path.join(f.target, '.pi/settings.json')).packages, [], 'no ineffective project shadow');
   assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'remove' && args[1] === LEGACY_PI_PACKAGE && !args.includes('--local')));
   assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'install' && args[1].endsWith('/bootstrap') && !args.includes('--local')));
   assert.deepEqual(json(profile), { theme: 'updated concurrently', packages: ['npm:keep', bootstrap] }, 'post-verification preserves unrelated edits');
@@ -364,8 +409,8 @@ cp.spawnSync = (command, args, options) => {
   if (['npm', 'npm.cmd'].includes(command)) return { status: 0, stdout: '' };
   return run(command, args, options);
 };\n`);
-    const pull = (profileOverride = override, badResult = '') => spawnSync(process.execPath,
-      [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse', '--worktree-bootstrap'], {
+    const pull = (profileOverride = override, badResult = '', flags = ['--worktree-bootstrap']) => spawnSync(process.execPath,
+      [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse', ...flags], {
         cwd: installer, encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home,
           CLAUDE_CONFIG_DIR: f.options.claudeDir, PI_CODING_AGENT_DIR: profileOverride,
           NODE_OPTIONS: `--require=${preload}`, FIXTURE_OTHER: other, FIXTURE_LOG: log, FIXTURE_BAD_RESULT: badResult },
@@ -374,7 +419,7 @@ cp.spawnSync = (command, args, options) => {
     const conflict = pull();
     assert.equal(conflict.status, 2, `${override}: ${conflict.stderr}`);
     assert.match(conflict.stderr, /direct legacy Pi Langfuse extension conflicts/);
-    assert.doesNotMatch(conflict.stdout, /Brain tracing:|Legacy project exporters are disabled/);
+    assert.doesNotMatch(conflict.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
     assert.equal(fs.existsSync(markerPath(f.target)), false);
     assert.equal(fs.existsSync(log), false, 'the effective profile is validated before the version probe');
 
@@ -384,10 +429,20 @@ cp.spawnSync = (command, args, options) => {
     assert.equal(fs.existsSync(markerPath(f.target)), false);
 
     write(profile, { packages: [LEGACY_PI_PACKAGE] });
+    const profileBefore = fs.readFileSync(profile);
+    for (const flags of [['--dry-run'], []]) {
+      const plain = pull(override, '', flags);
+      assert.equal(plain.status, 2, plain.stderr);
+      assert.match(plain.stderr, /Cannot verify suppression of the legacy Pi Langfuse exporter/);
+      assert.equal(fs.existsSync(log), false);
+      assert.equal(fs.existsSync(path.join(f.target, '.agent-brain')), false);
+      assert.equal(fs.existsSync(path.join(f.target, '.pi/settings.json')), false);
+      assert.deepEqual(fs.readFileSync(profile), profileBefore);
+    }
     const inconsistent = pull(override, '1');
     assert.equal(inconsistent.status, 2, inconsistent.stderr);
     assert.match(inconsistent.stderr, /Pi profile did not verify an enabled tracing bootstrap/);
-    assert.doesNotMatch(inconsistent.stdout, /Brain tracing:|Legacy project exporters are disabled/);
+    assert.doesNotMatch(inconsistent.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
     assert.deepEqual(json(profile), { packages: [LEGACY_PI_PACKAGE] });
     fs.unlinkSync(log);
     const stable = pull();
@@ -404,7 +459,7 @@ cp.spawnSync = (command, args, options) => {
     assert.equal(calls[0][2], calls[1][2]);
     assert.equal(calls[1][2], calls[2][2]);
     assert.equal(calls[1][3], LEGACY_PI_PACKAGE);
-    assert.equal(json(path.join(f.target, '.pi/settings.json')).packages.find(entry => entry.source === LEGACY_PI_PACKAGE).autoload, false);
+    assert.deepEqual(json(path.join(f.target, '.pi/settings.json')).packages, []);
     assert.deepEqual(json(path.join(wrong, 'settings.json')), { theme: 'decoy' });
     assert.deepEqual(json(path.join(other, 'settings.json')), { theme: 'unselected' });
   }
