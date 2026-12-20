@@ -76,8 +76,12 @@ orch new --title "<short, distinct name>" --intent "<one sentence: what this ses
 - **Title and intent** are what later requests are matched against. Make them name the line of work, such as "Login page layout bugs", not just this one request.
 - **Persona**: pick one from the persona table in `AGENTS.md`. The worker opens with `/brain <persona>` and follows the project's rules, including ticket-first.
 - **Harness, model, effort**: leave them to the script's defaults (`orch --help` prints them). Pass `--harness pi`, `--model`, or `--effort` only when the user names them. Claude and Pi are tracked; any other Herdr agent kind launches untracked, with no prompt record and no resume.
-- **Ticket**: pass `--ticket` when the user gave one. Otherwise the worker files it and reports it back.
+- **Ticket**: pass `--ticket` only when the issue is confirmed for this assignment. Otherwise have the worker verify the issue or file one when required, then report it back. A `--from` session's ticket is context, not confirmation for the new assignment.
 - **Worktree**: the worker starts in the project root and makes its own worktree under the project's rules. Pass `--cwd` only to start it elsewhere. A worker reports its worktree by any path inside it; the checkout the orchestrator started in (which `start` prints as `protected_checkout`) and any main working tree are refused.
+
+**Worker tab header.** When creating a tab, the CLI labels it `FAC-57 · Telemetry · Build`: the confirmed ticket, a shortened `--title`, and the role for the recorded persona. It omits a missing ticket or unrecognized role; it never guesses either from the title, directory, harness, or previous session. A role is a display alias for a known persona, not another assignment. The session ID is the fallback if there is nothing to display, and remains the separate routing handle. For a session seeded by `--from`, explicitly pass or report its confirmed ticket before expecting it on a newly created tab; older records without that evidence follow the same rule.
+
+The label is set only at `herdr tab create`. `report --ticket` or `--title` updates the record now and can affect the next tab actually created for that session on resume or relaunch, not the current one. Never rename or close a live tab to refresh its header. This preserves user renames and manually opened tabs even when the orchestrator adopts their sessions.
 
 If `new`, `resume`, or `relaunch` answers `action: waiting`, its `note` says why some prompts are still held:
 
@@ -96,7 +100,7 @@ Once `send` has written its request, a failure keeps it in the record: when the 
 
 ### 5. Answer the user
 
-Reply in one or two lines: what you did, the session id, and the tab label (`S12, tab FAC-31 S12 login-page-layout (web-engineer)`; once the worker reports its worktree, `S12, tab FAC-31-login-page-layout (web-engineer)`). Do not wait for the worker; the user can keep giving you work.
+Reply in one or two lines: what you did, the session ID, and the tab label if known (for a new tab, use the launch's `label`, e.g. `S12, tab FAC-31 · Login page layout · Build`). For an existing tab, do not recompute its label from the record; use its pane or tab ID if you do not know its current label. Do not wait for the worker.
 
 For an update, `orch status S<id>` shows the record: its summary and how long ago it was reported, recent prompts, and compactions. `--ask` asks an idle worker to update its summary and waits for that turn; it is a request, not a guarantee. Relay the summary with its age ("as of 3h ago"), and say so when the worker did not update it. The user may also ask the worker directly in its tab; the hooks record that conversation too.
 
@@ -136,10 +140,10 @@ When a launch fails and no worker started, the session is left exactly as it was
 
 - [ ] `orch start` succeeded in this session, or you told the user it is read-only.
 - [ ] Every work request ran `find` first, and its route has a decision with a reason (`orch status` shows the session's prompts, events, and recent decisions with their outcomes).
-- [ ] Each reply names the session id and tab label.
+- [ ] Each reply names the session ID and the known tab label or placement ID.
 - [ ] You changed no project file, ticket, or PR yourself.
 
 ## Interaction with other skills
 
-- `herdr-fanout`: a working agent's parallel subagents for one task. The orchestrator starts long-lived workers instead, and those workers may fan out themselves.
-- `development-setup` DS1 and DS2: a worker makes its own worktree and reports it with `report --worktree`; its tab label is then `<worktree> (<persona>)`, and `<ticket> <scope> (<persona>)` until then, the scope carrying the session id. The report renames the tab at once; the harness's own session name follows at the session's next launch. The record does not track whether that worktree still exists or which session uses it: a later conversation gets it only as a hint to check.
+- `herdr-fanout`: a working agent's parallel subagents for one task. The worker tab header above applies only to the orchestrator's own worker tabs, not to any child-agent name, child header, or fanout tab.
+- `development-setup` DS1 and DS2: a worker makes its own worktree and reports it with `report --worktree`. The native Claude/Pi session name still follows DS2 on launch: `<worktree> (<persona>)` when reported, otherwise `<ticket> <scope> (<persona>)` when those fields are known, with the session ID in the scope. It is independent of the Herdr tab header. The worktree is only a hint to verify in a later conversation.

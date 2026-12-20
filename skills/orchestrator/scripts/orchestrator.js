@@ -272,13 +272,30 @@ const oneLine = (text, max = 160) => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
-// DS2: a worker with a worktree is named after it, `<worktree> (<persona>)`;
-// until it reports one, `<ticket> <scope> (<persona>)`, its scope carrying the
-// session id.
-function tabLabel(row) {
+// The native name still follows DS2. The worker's Herdr tab is a separate,
+// creation-only display surface, not a harness or child-agent name.
+function runtimeName(row) {
   const persona = row.persona ? ` (${row.persona})` : '';
   if (row.worktree) return `${path.basename(row.worktree)}${persona}`;
   return `${row.ticket ? `${row.ticket} ` : ''}S${row.id} ${slug(row.title)}${persona}`;
+}
+
+const TAB_ROLES = new Map([
+  ['backend-engineer', 'Build'], ['mobile-engineer', 'Build'], ['web-engineer', 'Build'],
+  ['code-reviewer', 'Review'], ['product-manager', 'Plan'], ['scout', 'Scout'],
+  ['test-engineer', 'Test'], ['security-auditor', 'Audit'], ['web-performance-auditor', 'Audit'],
+]);
+
+function tabLabel(row, assignedTicket) {
+  const ticket = String(assignedTicket || '').trim();
+  const ticketId = /^[a-z][a-z0-9]{1,15}-[1-9][0-9]{0,11}$/i.test(ticket) ? ticket.toUpperCase() : null;
+  // Keep the title readable, but single-line, bounded, and not able to add
+  // another display field or reorder the surrounding label with bidi controls.
+  const title = String(row.title || '').replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069·]+/gu, ' ')
+    .replace(/\s+/g, ' ').trim();
+  const chars = [...title];
+  const assignment = chars.length > 36 ? `${chars.slice(0, 35).join('').trimEnd()}…` : title;
+  return [ticketId, assignment, TAB_ROLES.get(row.persona)].filter(Boolean).join(' · ') || `S${row.id}`;
 }
 
 // ─── Matching ─────────────────────────────────────────────────────────────────
@@ -369,13 +386,13 @@ function claudeSettingsFile(dbFile) {
 // `resume` reopens the recorded conversation; otherwise it starts under the
 // session's id.
 function harnessArgs(row, resume, { settingsFile } = {}) {
-  const label = tabLabel(row);
+  const name = runtimeName(row);
   if (row.harness === 'claude') {
     if (!settingsFile) throw new Error('a Claude worker needs its hook settings file');
     return [
       resume ? '--resume' : '--session-id', row.native_session_id,
       '--settings', settingsFile,
-      '--name', label,
+      '--name', name,
       ...(row.model ? ['--model', row.model] : []),
       ...(row.effort ? ['--effort', row.effort] : []),
     ];
@@ -386,7 +403,7 @@ function harnessArgs(row, resume, { settingsFile } = {}) {
     return [
       ...(resume ? ['--session', row.transcript_path] : ['--session-id', row.native_session_id]),
       '-e', PI_EXTENSION,
-      '--name', label,
+      '--name', name,
       ...(row.model ? ['--model', row.model] : []),
       ...(row.effort ? ['--thinking', row.effort] : []),
     ];
@@ -400,9 +417,9 @@ function brief(row, request, { context } = {}) {
     '',
     `The orchestrator started you as the worker for session S${row.id}: "${row.title}".`,
     'Keep its record current: run `node "$ORCHESTRATOR_CLI" report --summary "<what this session is for, what is done, what remains>"` ' +
-      'when that changes and before you stop for the user. Add `--ticket <id>` once the work has a ticket, ' +
+      'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
       '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
-      'its ticket is Done or its PR is merged. Never close this tab yourself.',
+      'its ticket is Done or its PR is merged. A ticket or title report can affect the next tab created, not this one. Never close this tab yourself.',
   ];
   // Only a hint: the record cannot know whether that worktree still exists or
   // whether another session uses it now.
@@ -502,10 +519,11 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
   const restore = Object.fromEntries(IDENTITY.map(k => [k, before[k]]));
   const generation = before.launches + 1;
   const token = crypto.randomUUID();
+  const label = tabLabel(before, store.assignedTabTicket(db, before));
   let tab;
   try {
     tab = herdr(['tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', row.cwd,
-      '--label', tabLabel(row), '--no-focus',
+      `--label=${label}`, '--no-focus',
       '--env', `ORCHESTRATOR_DB=${dbFile}`, '--env', `ORCHESTRATOR_SESSION=${row.id}`, '--env', `ORCHESTRATOR_LAUNCH=${token}`,
       '--env', `ORCHESTRATOR_CLI=${CLI}`, '--env', `ORCHESTRATOR_NODE=${process.execPath}`]);
   } catch (err) {
@@ -551,7 +569,7 @@ function launch(db, dbFile, row, { resume, prompts, commitEvent }) {
     throw Object.assign(new CliError(`recording S${row.id}'s new tab failed: ${err.message}` +
       `${closed ? '' : `; its empty tab ${tabId} could not be closed`}`), { startFailed: true, confirmed: closed, tabRecorded: false, emptyTab: !closed });
   }
-  const placed = { tab_id: tabId, pane_id: pane, label: tabLabel(row) };
+  const placed = { tab_id: tabId, pane_id: pane, label };
   try {
     const args = harnessArgs(row, resume, { settingsFile: row.harness === 'claude' ? claudeSettingsFile(dbFile) : undefined });
     herdr(['agent', 'start', agentName, '--kind', row.harness, '--pane', pane, '--timeout', '120000', '--', ...args]);
@@ -837,7 +855,7 @@ const commands = {
     return withDb(opts, (db, file) => {
       requireOwner(db);
       const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
-      const id = store.createSession(db, {
+      const fields = {
         title,
         intent: (opts.intent || request).trim(),
         harness,
@@ -848,6 +866,11 @@ const commands = {
         native_session_id: TRACKED.has(harness) ? crypto.randomUUID() : null,
         cwd: path.resolve(opts.cwd || projectRoot()),
         parent_id: parent ? parent.id : null,
+      };
+      const id = store.transaction(db, () => {
+        const id = store.createSession(db, fields);
+        if (parent && opts.ticket) store.recordTabTicket(db, id, opts.ticket);
+        return id;
       });
       const row = store.getSession(db, id);
       const context = parent ? priorContext(db, parent, 'Related earlier session', { related: true }) : null;
@@ -1164,7 +1187,7 @@ const commands = {
     const id = sessionArg(opts, { fromEnv: true });
     if (opts.resolved && opts.open) throw usageError('--resolved and --open are exclusive');
     return withDb(opts, db => {
-      getRow(db, id);
+      const row = getRow(db, id);
       const fields = {};
       if (opts.summary) Object.assign(fields, { summary: opts.summary.trim(), summary_at: store.now() });
       if (opts.title) fields.title = opts.title.trim();
@@ -1186,13 +1209,15 @@ const commands = {
       if (opts.resolved) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
       if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null });
       if (!Object.keys(fields).length) throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
-      store.updateSession(db, id, { ...fields, last_active_at: store.now() });
-      logEvent(db, id, 'report', Object.keys(fields).filter(k => k !== 'summary_at').join(','));
-      const updated = store.getSession(db, id);
-      if ((fields.ticket || fields.title || fields.worktree) && updated.tab_id && process.env.HERDR_ENV === '1') {
-        try { herdr(['tab', 'rename', updated.tab_id, tabLabel(updated)]); } catch { /* the label is cosmetic */ }
-      }
-      print({ session: `S${id}`, status: updated.status, recorded: Object.keys(fields).filter(k => k !== 'summary_at').join(', ') }, opts);
+      // Metadata changes may affect the next tab created for this session.
+      // Never write to a live tab: it could have been renamed or adopted.
+      store.transaction(db, () => {
+        store.updateSession(db, id, { ...fields, last_active_at: store.now() });
+        if (row.parent_id && fields.ticket) store.recordTabTicket(db, id, fields.ticket);
+      });
+      const recorded = Object.keys(fields).filter(k => k !== 'summary_at');
+      logEvent(db, id, 'report', recorded.join(','));
+      print({ session: `S${id}`, status: store.getSession(db, id).status, recorded: recorded.join(', ') }, opts);
     });
   },
 
