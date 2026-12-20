@@ -926,7 +926,7 @@
           ""
         ],
         [
-          "Prepare Claude settings before staging; record the original pane binding, launch token, held brief and any parent supersession only on the same owner claim and routing snapshot, then issue agent start outside the lock",
+          "Prepare Claude settings before staging; stage a same-ID Pi restart with no transcript path, retaining the old path for rollback. Record the new launch and any parent supersession on the same owner claim and route, then issue agent start outside the lock",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -962,7 +962,7 @@
           ""
         ],
         [
-          "Distinguish a running status probe from an interrupted or unconfirmed one; refuse another claim and let only the current owner discard the abandoned probe without modifying work prompts",
+          "Validate the status probe timeout before contacting Herdr or claiming; wait for the turn and report it ended only on success. Refuse another claim while the probe is live or unconfirmed; let only the current owner discard an abandoned probe without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

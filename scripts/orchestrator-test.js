@@ -126,7 +126,7 @@ if (group === 'pane' && verb === 'get') {
     return okRead({ status: 'idle' });
   }
   if (wait && s.onPromptWait) { save(); execSync(s.onPromptWait, { stdio: 'ignore' }); return process.stdout.write(JSON.stringify({ id: 'fake', result: { status: 'idle' } })); }
-  ok({ submitted: true });
+  ok(wait ? { status: 'idle' } : { submitted: true });
 } else if (verb === 'close') {
   fail('unexpected', 'no orchestrator command should close a pane or tab');
 } else if (group === 'tab' && verb === 'rename') {
@@ -1155,7 +1155,7 @@ test('a version-1 record is migrated on open and keeps its rows', () => {
   } finally { t.cleanup(); }
 });
 
-test('a Pi resume opens its exact recorded file, and restarts with the full brief when that file is gone', () => {
+test('a Pi resume opens its exact recorded file even when the session directory moves', () => {
   const t = setup();
   try {
     const sessions = path.join(t.dir, 'pi-sessions');
@@ -1174,13 +1174,75 @@ test('a Pi resume opens its exact recorded file, and restarts with the full brie
     assert.deepStrictEqual(t.herdrState().panes[resumed.pane_id].args.slice(0, 2), ['--session', row.transcript_path],
       'the exact file, wherever Pi now keeps new sessions');
     assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] add retries');
+  } finally { t.cleanup(); }
+});
 
-    fs.rmSync(row.transcript_path);
-    t.patchRow(1, { transcript_path: row.transcript_path });
-    t.patchHerdr(s => { delete s.panes[resumed.pane_id]; });
-    const restarted = json(t.run(['resume', 'S1', '--json', '--request', 'add backoff', '--reason', 'r']));
-    assert.strictEqual(restarted.action, 'restarted');
-    assert.match(t.herdrState().prompts.at(-1).text, /add backoff[\s\S]*report --summary[\s\S]*This continues the work of session S1/);
+for (const source of ['hook', 'Herdr fallback']) {
+  test(`a same-ID Pi restart records the replacement path via ${source} and delivers its brief once`, () => {
+    const t = setup();
+    try {
+      t.patchHerdr(s => { s.piSessionDir = t.dir; });
+      ok(t.run(['start']));
+      const first = json(t.run(['new', '--json', '--harness', 'pi', '--persona', 'scout', '--title', 'Queue work', '--request', 'build the queue', '--reason', 'r']));
+      const { native_session_id: id, transcript_path: previous } = t.row(1);
+      fs.writeFileSync(previous, '{}\n');
+      fs.rmSync(previous);
+      const replacement = path.join(t.dir, `replacement_${id}.jsonl`);
+      t.patchHerdr(s => {
+        delete s.panes[first.pane_id];
+        s.piReportedPath = replacement;
+        if (source === 'hook') s.onStart = startupHook(t, 1, { transcriptPath: replacement });
+      });
+      const restarted = json(t.run(['resume', 'S1', '--json', '--request', 'add backoff', '--reason', 'r']));
+      assert.strictEqual(restarted.action, 'restarted');
+      assert.deepStrictEqual(t.herdrState().panes[restarted.pane_id].args.slice(0, 2), ['--session-id', id]);
+      assert.strictEqual(t.row(1).identity_seq, source === 'hook' ? 1 : 0);
+      assert.strictEqual(t.row(1).transcript_path, replacement);
+      assert.strictEqual(t.row(1).pending, null);
+      const prompts = t.herdrState().prompts.filter(p => p.pane === restarted.pane_id);
+      assert.strictEqual(prompts.length, 2, 'persona and brief were delivered without manual deliver');
+      assert.match(prompts[0].text, /^\/brain scout/);
+      assert.match(prompts[1].text, /^\[orchestrator S1\] add backoff[\s\S]*report --summary[\s\S]*This continues the work of session S1/);
+
+      fs.writeFileSync(replacement, '{}\n');
+      t.patchHerdr(s => { delete s.panes[restarted.pane_id]; delete s.piReportedPath; });
+      const resumed = json(t.run(['resume', 'S1', '--json', '--request', 'add a test', '--reason', 'r']));
+      assert.strictEqual(resumed.action, 'resumed');
+      assert.deepStrictEqual(t.herdrState().panes[resumed.pane_id].args.slice(0, 2), ['--session', replacement]);
+      assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] add a test');
+      assert.strictEqual(t.herdrState().prompts.filter(p => p.text.includes('add backoff')).length, 1);
+    } finally { t.cleanup(); }
+  });
+}
+
+test('a failed same-ID Pi restart restores the deleted path and prior queue after its startup hook', () => {
+  const t = setup();
+  try {
+    t.patchHerdr(s => { s.piSessionDir = t.dir; });
+    ok(t.run(['start']));
+    const first = json(t.run(['new', '--json', '--harness', 'pi', '--title', 'Site', '--request', 'Initial', '--reason', 'r']));
+    t.patchRow(1, { pending: JSON.stringify([held('[orchestrator S1] Previously held')]) });
+    const before = t.row(1);
+    fs.writeFileSync(before.transcript_path, '{}\n');
+    fs.rmSync(before.transcript_path);
+    t.patchHerdr(s => {
+      delete s.panes[first.pane_id];
+      s.failStart = 'failed';
+      s.onStart = startupHook(t, 1, { transcriptPath: path.join(t.dir, `replacement_${before.native_session_id}.jsonl`) });
+    });
+
+    const failed = t.run(['resume', 'S1', '--request', 'Unique restart request', '--reason', 'r']);
+    assert.strictEqual(failed.status, 1);
+    assert.match(failed.stderr, /Nothing changed: its conversation and held prompts are as they were/);
+    assert.ok(t.events(1).includes('start'), 'the replacement hook committed inside agent start');
+    assert.deepStrictEqual(Object.keys(t.herdrState().panes), ['w1:p0'], 'the attempted pane is gone');
+    const after = t.row(1);
+    for (const key of ['native_session_id', 'transcript_path', 'launch_token', 'launch_pane_id', 'launches', 'identity_seq', 'pending']) {
+      assert.strictEqual(after[key], before[key], key);
+    }
+    assert.strictEqual(after.pane_id, null);
+    assert.strictEqual(t.herdrState().prompts.length, 1, 'no new prompt was submitted');
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
   } finally { t.cleanup(); }
 });
 
@@ -2682,7 +2744,7 @@ test('status --ask is a best-effort request that never claims the summary is fre
     let out = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(out, /^asked: yes, and its turn ended\nsummary last reported: 3h ago/, 'a turn that did not report leaves the old age');
     assert.doesNotMatch(out, /refreshed/);
-    assert.ok(t.herdrState().prompts.at(-1).wait);
+    assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '300000']);
 
     const report = `ORCHESTRATOR_SESSION=1 ORCHESTRATOR_DB='${t.db}' '${process.execPath}' '${CLI}' report --summary 'footer done'`;
     t.patchHerdr(s => { s.onPromptWait = report; });
@@ -2690,7 +2752,9 @@ test('status --ask is a best-effort request that never claims the summary is fre
     assert.match(out, /summary last reported: just now[\s\S]*summary: footer done/);
 
     t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['timeout']; });
-    assert.match(ok(t.run(['status', 'S1', '--ask'])).stdout, /^asked: yes, but .*timed out/);
+    const timedOut = ok(t.run(['status', 'S1', '--ask'])).stdout;
+    assert.match(timedOut, /^asked: yes, but .*timed out/);
+    assert.doesNotMatch(timedOut, /its turn ended/);
 
     t.patchHerdr(s => { s.promptPlan = ['unknown']; });
     const unclear = json(t.run(['status', 'S1', '--ask', '--json']));
@@ -2706,17 +2770,37 @@ test('status --ask is a best-effort request that never claims the summary is fre
   } finally { t.cleanup(); }
 });
 
+test('status --ask rejects invalid timeouts before any claim or Herdr call', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const before = t.row(1);
+    const trace = t.trace();
+    for (const timeout of ['0', 'bogus', '-1', '1.5', 'Infinity']) {
+      const result = t.run(['status', 'S1', '--ask', '--timeout', timeout]);
+      assert.strictEqual(result.status, 2, `${timeout}: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /--timeout must be a positive integer in milliseconds/);
+      assert.strictEqual(result.stdout, '');
+      assert.deepStrictEqual(t.trace(), trace, 'no Herdr call was made');
+      assert.deepStrictEqual(t.row(1), before, 'no queue or claim revision changed');
+    }
+  } finally { t.cleanup(); }
+});
+
 test('a live status probe does not block reads or invite settlement, resend, or work loss', async () => {
   const t = setup();
   try {
     ok(t.run(['start']));
     ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
     t.patchHerdr(s => { s.holdPromptWait = true; });
-    const { result } = t.startCommand(['status', 'S1', '--ask']);
+    const { result } = t.startCommand(['status', 'S1', '--ask', '--timeout', '12345']);
     const send = ['send', 'S1', '--request', 'real work', '--reason', 'r'];
     const quick = { timeout: 2000 }; // A concurrent CLI must not wait on the paused Herdr call.
     try {
       assert.ok(waitFor(t.lookupStarted), 'the probe reached Herdr and is waiting');
+      assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '12345']);
+      assert.strictEqual(store.probeOf(t.row(1)).state, 'sending');
       const read = ok(t.run(['status', 'S1'], {}, undefined, quick)).stdout;
       assert.match(read, /status probe in progress[\s\S]*without --ask[\s\S]*do not settle or repeat it/);
       assert.doesNotMatch(read, /interrupted|of unknown delivery/);
@@ -2748,6 +2832,8 @@ test('after a killed status caller, drop only the probe and deliver held work on
     const work = held('[orchestrator S1] real work');
     try {
       assert.ok(waitFor(t.lookupStarted));
+      assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '300000']);
+      assert.strictEqual(store.probeOf(t.row(1)).state, 'sending');
       assert.ok(child.kill('SIGKILL'));
       assert.strictEqual((await result).signal, 'SIGKILL');
       assert.strictEqual(t.waitFinished(), false, 'the prompt RPC outlives the caller');

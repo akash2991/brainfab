@@ -576,8 +576,8 @@ function parentDisposition(db, before) {
   return parent ? ` Parent S${parent.id} ${parent.status === 'superseded' ? 'stays superseded' : `is ${parent.status}`}.` : '';
 }
 
-// `before` is the checked snapshot. `row` can propose a replacement conversation
-// for relaunch, but only the snapshot and original owner authorize placement.
+// `before` is the checked snapshot for authorization and rollback. `row` can
+// propose a replacement conversation or a fresh start with the same id.
 function launch(db, dbFile, row, { before = row, owner, resume, prompts, request, commitEvent }) {
   requireOpen(before, 'launching');
   const restore = Object.fromEntries(RESTORE.map(k => [k, before[k]]));
@@ -1070,11 +1070,12 @@ const commands = {
           return launchResult(id, 'started', launched);
         }
         if (needsBrief) {
-          // Its recorded transcript is gone: start the same id fresh, with the
-          // brief and everything the record knows.
+          // Start the same id fresh. For Pi, let startup fill the new path;
+          // keep the deleted path only in the snapshot for fencing and rollback.
+          const restart = row.harness === 'pi' ? { ...row, transcript_path: null } : row;
           let launched;
           try {
-            launched = launch(db, file, row, { owner, resume: false, request, prompts: brief(row, alreadyHeld ? 'Continue from the held messages below.' : request,
+            launched = launch(db, file, restart, { before: row, owner, resume: false, request, prompts: brief(row, alreadyHeld ? 'Continue from the held messages below.' : request,
               { context: priorContext(db, row, 'This continues the work of session') }) });
           } catch (err) { throw fail(err, 'restarting'); }
           return launchResult(id, 'restarted', launched, { why: `its transcript ${row.transcript_path} is gone` });
@@ -1239,6 +1240,10 @@ const commands = {
   status(argv) {
     const opts = parseArgs(argv, ['ask', 'json']);
     const id = sessionArg(opts);
+    const wait = opts.ask ? Number(opts.timeout ?? PROMPT_WAIT_MS) : null;
+    if (opts.ask && (!Number.isSafeInteger(wait) || wait <= 0)) {
+      throw usageError('--timeout must be a positive integer in milliseconds');
+    }
     return withDb(opts, db => {
       let row = getRow(db, id);
       const owner = opts.ask ? requireOwner(db) : null;
@@ -1266,7 +1271,7 @@ const commands = {
               '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
           if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
           else {
-            const sent = submitClaim(db, claim, { wait: Number(opts.timeout || PROMPT_WAIT_MS), discardIfRefused: true });
+            const sent = submitClaim(db, claim, { wait, discardIfRefused: true });
             asked = !sent.settled ? 'check the record: the status probe claim changed'
               : sent.state === 'pending' ? `no: ${sent.error}`
                 : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
@@ -1456,7 +1461,7 @@ Orchestrator (needs ownership; run inside Herdr):
       Verify the conversation and close only its pane manually in Herdr if wanted, then run reconcile.
   resolve S<id>              record completion without closing anything
   reopen S<id>               mark a session open again
-  status S<id> [--ask]       the record, its prompts, events, and recent decisions with outcomes; --ask asks an idle worker to update it first (best effort)
+  status S<id> [--ask [--timeout MS]]  show the record; --ask asks an idle worker for an update and waits for its turn (best effort)
   reconcile                  update recorded placements from Herdr without closing anything
 
 Anyone:
@@ -1468,7 +1473,8 @@ Current worker launch in its original recorded pane only:
 
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
 new, resume, relaunch, deliver, and status --ask can wait minutes; give them a ten-minute tool timeout.
-status --ask waits up to five minutes by default in Herdr. While a probe is running, read status without --ask; don't settle or repeat the probe.
+status --ask waits up to five minutes by default in Herdr; --timeout takes a positive integer in milliseconds.
+While a probe is running, read status without --ask; don't settle or repeat the probe.
 A value of - reads it from stdin. --json prints JSON. --db overrides the record path.`;
 
 function main(argv) {
