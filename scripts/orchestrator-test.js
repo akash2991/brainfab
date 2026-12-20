@@ -3024,15 +3024,18 @@ test('status --ask is a best-effort request that never claims the summary is fre
     ok(t.run(['report', '--summary', 'old summary'], { ORCHESTRATOR_SESSION: '1' }));
     t.patchRow(1, { summary_at: new Date(Date.now() - 3 * 3600e3).toISOString() });
 
-    let out = ok(t.run(['status', 'S1', '--ask'])).stdout;
+    const out = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(out, /^asked: yes, Herdr observed the worker idle\nsummary last reported: 3h ago/, 'a turn that did not report leaves the old age');
     assert.doesNotMatch(out, /refreshed/);
     assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '300000']);
 
-    const report = `ORCHESTRATOR_SESSION=1 ORCHESTRATOR_DB='${t.db}' '${process.execPath}' '${CLI}' report --summary 'footer done'`;
-    t.patchHerdr(s => { s.onPromptWait = report; });
-    out = ok(t.run(['status', 'S1', '--ask'])).stdout;
-    assert.match(out, /summary last reported: just now[\s\S]*summary: footer done/);
+    const report = t.workerCommand(1, "report --summary 'footer done'");
+    t.patchHerdr(s => { s.onPromptWait = report; s.waitStatus = 'done'; });
+    const updated = json(t.run(['status', 'S1', '--ask', '--json']));
+    assert.match(updated.asked, /Herdr observed the worker done/);
+    assert.strictEqual(updated.live, 'done');
+    assert.strictEqual(updated.summary, 'footer done');
+    assert.notStrictEqual(updated.summary_at, null);
 
     t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject', 'timeout', 'stall']; });
     const refused = ok(t.run(['status', 'S1', '--ask'])).stdout;
@@ -3060,8 +3063,8 @@ test('status --ask is a best-effort request that never claims the summary is fre
 
 // Model work appearing behind the probe while its RPC is outstanding. Compare
 // the raw queue to prove that success or owner recovery touches only that claim.
-async function askWithHeldWork(t) {
-  const { result } = t.startCommand(['status', 'S1', '--ask', '--json']);
+async function askWithHeldWork(t, { text = false, during } = {}) {
+  const { result } = t.startCommand(['status', 'S1', '--ask', ...(text ? [] : ['--json'])]);
   const work = { ...held('[orchestrator S1] real work'), request: 'real work' };
   let probe;
   try {
@@ -3069,15 +3072,42 @@ async function askWithHeldWork(t) {
     probe = store.probeOf(t.row(1));
     assert.strictEqual(probe.state, 'sending');
     t.patchRow(1, { pending: JSON.stringify([probe, work]) });
+    during?.();
   } finally {
     t.releaseLookup();
     await result;
   }
-  return { probe, work, status: json(await result) };
+  return { probe, work, status: text ? ok(await result).stdout : json(await result) };
 }
 
 const promptReply = result => JSON.stringify({ id: 'cli:agent:prompt', result });
-for (const [name, reply] of [
+const doneReply = (pane_id, agent_session) => promptReply({ type: 'agent_prompted',
+  agent: { pane_id, agent_status: 'done', agent_session } });
+const wrongPiPaths = [
+  ['an unrelated file under a directory containing the ID', id => `/tmp/${id}/unrelated.jsonl`],
+  ['a longer filename ID containing the expected ID', id => `/tmp/2026-12-20_${id}-other.jsonl`],
+];
+
+for (const [name, value] of wrongPiPaths) {
+  test(`status --ask refuses ${name} before claiming or sending`, () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id } = json(t.run(['new', '--json', '--harness', 'pi', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      const before = t.row(1);
+      const calls = promptCalls(t);
+      t.patchHerdr(s => { s.panes[pane_id].agent_session = { kind: 'path', value: value(before.native_session_id) }; });
+      const result = t.run(['status', 'S1', '--ask']);
+      assert.strictEqual(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stderr, /no live worker/);
+      assert.deepStrictEqual(t.row(1), before, 'no claim or queue revision changed');
+      assert.deepStrictEqual(promptCalls(t), calls, 'nothing was sent to the other conversation');
+    } finally { t.cleanup(); }
+  });
+}
+for (const [name, reply, harness = 'claude'] of [
+  ...wrongPiPaths.map(([name, value]) => [name, (pane_id, _s, row) =>
+    doneReply(pane_id, { kind: 'path', value: value(row.native_session_id) }), 'pi']),
   ['empty stdout', () => ''],
   ['non-JSON stdout', () => 'connection reset'],
   ['a null envelope', () => 'null'],
@@ -3103,8 +3133,9 @@ for (const [name, reply] of [
     const t = setup();
     try {
       ok(t.run(['start']));
-      const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
-      t.patchHerdr(s => { s.holdPromptWait = true; s.waitReply = reply(pane_id, s); });
+      const { pane_id } = json(t.run(['new', '--json', '--harness', harness, '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      const row = t.row(1);
+      t.patchHerdr(s => { s.holdPromptWait = true; s.waitReply = reply(pane_id, s, row); });
       const { probe, work, status } = await askWithHeldWork(t);
       assert.match(status.asked, /^unconfirmed: no valid Herdr wait reply/);
       assert.strictEqual(status.live, 'idle', 'report only the preflight state, not the unconfirmed wait state');
@@ -3127,18 +3158,28 @@ for (const [name, reply] of [
   });
 }
 
-for (const [observed, harness, omitIdentity] of [
-  ['done', 'claude'], ['blocked', 'claude'], ['done', 'pi'], ['done', 'codex', true],
+for (const [observed, harness, identity] of [
+  ['done', 'claude'], ['blocked', 'claude'], ['done', 'codex', 'omitted'],
+  ['done', 'pi', 'omitted'], ['done', 'pi', 'native ID'], ['done', 'pi', 'bare basename'],
+  ['done', 'pi', 'prefixed basename'], ['done', 'pi', 'recorded path'],
 ]) {
-  test(`a real-shaped ${harness} status wait reporting ${observed}${omitIdentity ? ' without identity' : ''} clears only its claim`, async () => {
+  test(`a real-shaped ${harness} status wait reporting ${observed}${identity ? ` (${identity})` : ''} clears only its claim`, async () => {
     const t = setup();
     try {
       ok(t.run(['start']));
       const { pane_id } = json(t.run(['new', '--json', '--harness', harness, '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      const { native_session_id: id } = t.row(1);
+      const recorded = '/tmp/worker-transcript.jsonl'; // Exact recorded path, without the ID in its name.
+      if (identity === 'recorded path') t.patchRow(1, { transcript_path: recorded });
       t.patchHerdr(s => {
         s.holdPromptWait = true;
         s.waitStatus = observed;
-        if (omitIdentity) delete s.panes[pane_id].agent_session;
+        const pane = s.panes[pane_id];
+        if (identity === 'omitted') s.waitReply = doneReply(pane_id);
+        if (identity === 'native ID') pane.agent_session = { kind: 'id', value: id };
+        if (identity === 'bare basename') pane.agent_session = { kind: 'path', value: `/tmp/${id}.jsonl` };
+        if (identity === 'prefixed basename') pane.agent_session = { kind: 'path', value: `/tmp/2026-12-20_${id}.jsonl` };
+        if (identity === 'recorded path') pane.agent_session = { kind: 'path', value: recorded };
       });
       const { work, status } = await askWithHeldWork(t);
       assert.match(status.asked, new RegExp(`Herdr observed the worker ${observed}`));
@@ -3148,8 +3189,60 @@ for (const [observed, harness, omitIdentity] of [
       assert.strictEqual(status.summary_at, null);
       assert.strictEqual(status.status_probe, undefined);
       assert.deepStrictEqual(JSON.parse(t.row(1).pending), [work]);
+      assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
     } finally { t.cleanup(); }
   });
+}
+
+for (const change of ['reconciled pane', 'new conversation in the same pane']) {
+  for (const text of [false, true]) {
+    test(`status --ask does not attribute the original wait to a ${change} in ${text ? 'text' : 'JSON'}`, async () => {
+      const t = setup();
+      try {
+        ok(t.run(['start']));
+        const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+        const worker = t.worker(1);
+        const owner = t.owner();
+        const id = t.row(1).native_session_id;
+        const moved = change === 'reconciled pane';
+        const currentPane = moved ? 'w1:p9' : pane_id;
+        const currentId = moved ? id : 'new-conversation';
+        t.patchHerdr(s => {
+          s.holdPromptWait = true;
+          s.waitReply = doneReply(pane_id, { kind: 'id', value: id });
+        });
+        const { work, status } = await askWithHeldWork(t, { text, during: () => {
+          t.patchHerdr(s => {
+            const pane = s.panes[pane_id];
+            delete s.panes[pane_id];
+            s.panes[currentPane] = { ...pane, pane_id: currentPane, tab_id: moved ? 'w1:t9' : pane.tab_id,
+              agent_status: 'working', agent_session: { kind: 'id', value: currentId } };
+          });
+          if (moved) assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: ['S1'] });
+          else ok(t.run(['hook', 'claude'], worker, JSON.stringify({ hook_event_name: 'SessionStart', session_id: currentId })));
+          assert.strictEqual(t.row(1).pane_id, currentPane);
+          assert.strictEqual(t.row(1).native_session_id, currentId);
+        } });
+        if (text) {
+          assert.match(status, /^asked: .*recorded route changed.*status S1 without --ask/m);
+          assert.match(status, /S1 · open · live state unverified/);
+          assert.doesNotMatch(status, /observed the worker done|tab live \(done\)/);
+        } else {
+          assert.strictEqual(status.pane_id, currentPane);
+          assert.strictEqual(status.native_session_id, currentId);
+          assert.strictEqual(status.live, 'unknown');
+          assert.match(status.asked, /recorded route changed.*status S1 without --ask/);
+          assert.doesNotMatch(status.asked, /observed the worker done/);
+          assert.strictEqual(status.status_probe, undefined);
+        }
+        assert.deepStrictEqual(JSON.parse(t.row(1).pending), [work], 'only the original claim settled');
+        assert.deepStrictEqual(t.owner(), owner);
+        assert.strictEqual(json(t.run(['status', 'S1', '--json'])).live, 'working', 'a separate read sees the current worker');
+        assert.deepStrictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).map(call => call[2]), [pane_id]);
+        assert.ok(!t.trace().some(call => call[1] === 'close'), 'cleanup is manual');
+      } finally { t.cleanup(); }
+    });
+  }
 }
 
 test('status --ask rejects invalid timeouts before any claim or Herdr call', () => {

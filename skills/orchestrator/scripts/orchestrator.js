@@ -222,6 +222,23 @@ function liveAgents() {
 // whose name ends with the id; either names the same session.
 const sameId = (reported, id) => !!reported && !!id && String(reported).toLowerCase().includes(String(id).toLowerCase());
 
+function piTranscriptNamesSession(session, id) {
+  if (!id || session?.kind !== 'path' || typeof session.value !== 'string') return false;
+  const base = path.basename(session.value).toLowerCase();
+  const name = `${id.toLowerCase()}.jsonl`;
+  return base === name || base.endsWith(`_${name}`);
+}
+
+// Probe preflight and wait replies use the same identity rule. A missing
+// identity is not a contradiction, but a directory or partial ID isn't a match.
+function matchesProbeConversation(row, session) {
+  const reported = session?.value;
+  const piPath = row.harness === 'pi' ? row.transcript_path : null;
+  if (reported == null || (!row.native_session_id && !piPath)) return true;
+  return reported === row.native_session_id || (row.harness === 'pi' &&
+    ((session.kind === 'path' && reported === piPath) || piTranscriptNamesSession(session, row.native_session_id)));
+}
+
 // A worker is live when its pane still runs an agent on this session.
 function isLive(row, pane) {
   if (!pane || !pane.agent) return false;
@@ -512,13 +529,9 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
       // Herdr 0.9.5's default wait settles at idle, done, or blocked.
       const agent = reply?.agent;
       const status = agent?.agent_status;
-      const native = agent?.agent_session?.value;
-      const expected = claim.queue.native_session_id;
       // A pane can switch conversations after preflight. Don't apply a status
       // that Herdr explicitly attributes to another tracked conversation.
-      const mismatch = expected && native != null && !(native === expected ||
-        (claim.queue.harness === 'pi' && agent.agent_session.kind === 'path' && typeof native === 'string' &&
-          path.basename(native).endsWith(`_${expected}.jsonl`)));
+      const mismatch = !matchesProbeConversation(claim.queue, agent?.agent_session);
       if (reply?.type === 'agent_prompted' && agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status) && !mismatch) {
         observed = status;
       } else {
@@ -759,9 +772,7 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
       } catch (err) {
         logEvent(db, row.id, 'transcript-unknown', err.message);
       }
-      const file = session?.kind === 'path' && typeof session.value === 'string' ? path.basename(session.value).toLowerCase() : '';
-      const name = row.native_session_id && `${row.native_session_id.toLowerCase()}.jsonl`;
-      if (name && (file === name || file.endsWith(`_${name}`))) {
+      if (piTranscriptNamesSession(session, row.native_session_id)) {
         store.withRoutingSnapshot(db, staged, 'launch-transcript', current => {
           if (!current.transcript_path) store.updateSession(db, row.id, { transcript_path: session.value });
         }, { startup: true });
@@ -1330,11 +1341,12 @@ const commands = {
       if (row.pane_id && process.env.HERDR_ENV === '1') {
         try { pane = paneInfo(row.pane_id); gone = !pane; } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
       }
-      const live = isLive(row, pane);
+      const live = opts.ask ? !!pane?.agent && matchesProbeConversation(row, pane.agent_session) : isLive(row, pane);
       // --ask is a best-effort request: the summary below is whatever the record
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
       let observed;
+      let routeChanged = false;
       if (opts.ask) {
         if (!live) throw new CliError(`S${id} has no live worker; read status without --ask or check whether it can be resumed`);
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
@@ -1366,12 +1378,20 @@ const commands = {
             if (finished) store.removeProbeCaller(file, caller.id);
           }
         }
-        row = getRow(db, id);
+        const current = getRow(db, id);
+        // The result may settle its own claim across a route change, but
+        // neither the wait nor preflight describes the newly recorded worker.
+        routeChanged = !store.routingMatches(current, row);
+        if (routeChanged) {
+          asked = `the recorded route changed while checking the worker; read status S${id} without --ask`;
+          gone = false;
+        }
+        row = current;
       }
       const prompts = store.recentPrompts(db, id, 5);
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
-      const liveState = live ? (observed || pane.agent_status || 'live')
+      const liveState = routeChanged ? 'unknown' : live ? (observed || pane.agent_status || 'live')
         : tabOnly(row) || (cleanupDeferred(row) && !gone) ? 'unknown' : 'closed';
       const probe = store.probeOf(row);
       const note = tabOnly(row) ? tabOnlyNote(row) : cleanupDeferred(row) && gone ? cleanupNote(row, true) : null;
