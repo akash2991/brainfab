@@ -6,6 +6,24 @@ function assignment(f, n) {
   const ticket = n.ticket && f.tickets.inFlight?.find(t => t.id === n.ticket);
   return ticket ? `${ticket.id} · ${ticket.title}` : n.ticket || 'Assignment not reported';
 }
+// One placement can occur more than once in a daemon response. Never merge
+// different panes, sessions or factories merely because their labels match.
+function uniquePlacements(agents) {
+  const seen = new Map();
+  for (const a of agents) {
+    const id = a.pane ? JSON.stringify([a.workspace,a.tab,a.pane,a.session]) : Symbol();
+    const old = seen.get(id);
+    if (!old || (a.activityAt || '') >= (old.activityAt || '')) seen.set(id,a);
+  }
+  return [...seen.values()];
+}
+function placement(f,a) {
+  const checkout = a.cwd && a.cwd !== f.root ? a.cwd.split('/').filter(Boolean).pop() : f.name;
+  return `${checkout} · ${a.tab || 'tab unknown'} / ${a.pane || 'pane unknown'}`;
+}
+function aliasOf(a) {
+  return a.fixedName || `${a.persona || 'Worker'} ${a.workerRef || a.pane || 'unidentified'}`;
+}
 function roster(f) {
   if (f.sources.herdr) return '<p>Live tab inventory unavailable.</p>';
   const rows = f.agents.map(a => {
@@ -16,15 +34,15 @@ function roster(f) {
     if (ticket && f.tickets.blocked?.some(t=>t.id===ticket)) reasons.push('Ticket blocked');
     if (a.status==='blocked') reasons.push('Waiting for input');
     const state = ({done:'Turn finished',recent:'Recent activity',unknown:'Activity unknown',blocked:'Waiting for input',idle:'Idle'})[a.status] || 'Runtime unknown';
-    const label = s ? workerName(a) : a.persona || 'Worker not identified';
-    const task = s?.title || issue?.title || 'Assignment not reported';
+    const label = s ? workerName(a) : aliasOf(a);
+    const task = s?.title || issue?.title || `Checkout: ${placement(f,a).split(' · ')[0]}`;
     const evidence = issue ? `Linear: ${esc(issue.state)} · ticket updated ${ago(issue.updatedAt)}` : 'No verified progress available';
-    const row = `<article class="duty"><div><strong><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(task)}</a></strong><div class="note">${esc(label)}${ticket?' · '+esc(ticket):''}${s?' · work '+esc(s.status):''}</div></div><div><b>${state}</b>${reasons.length?`<p class="hold">${esc([...new Set(reasons)].join(' · '))}</p>`:''}</div><div ${s?`data-report="${esc(f.id)}:${s.id}"`:''}>${evidence}</div></article>`;
-    return {row,rank:reasons.length?0:a.status==='recent'?1:s?2:3};
+    const row = `<article class="duty"><div><strong><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(task)}</a></strong><div class="note">${esc(label)}${ticket?' · '+esc(ticket):''}${s?' · work '+esc(s.status):''}</div></div><div><b>${state}</b><div class="note">${esc(placement(f,a))}<br>Pi write: ${localTime(a.activityAt)}</div>${reasons.length?`<p class="hold">${esc([...new Set(reasons)].join(' · '))}</p>`:''}</div><div ${s?`data-report="${esc(f.id)}:${s.id}"`:''}>${evidence}</div></article>`;
+    return {row,rank:reasons.length?0:a.status==='recent'?1:s || a.status==='unknown'?2:3};
   }).sort((a,b)=>a.rank-b.rank);
   const tabs=new Set(f.agents.map(a=>a.tab).filter(Boolean));
   const group = rank => rows.filter(r=>r.rank===rank).map(r=>r.row).join('');
-  return `<p>${tabs.size} attached tabs · ${f.agents.filter(a=>a.status==='recent').length} with recent activity · ${rows.filter(r=>r.rank===0).length} with reported holds</p>${['Needs attention','Recently active','Other assigned sessions'].map((label,i)=>group(i)?`<h4>${label}</h4><div class="list">${group(i)}</div>`:'').join('')}${group(3)?`<details><summary>Other attached sessions without assignment data (${rows.filter(r=>r.rank===3).length})</summary>${group(3)}</details>`:''}`;
+  return `<p>${tabs.size} attached tabs · ${f.agents.filter(a=>a.status==='recent').length} with recent activity · ${rows.filter(r=>r.rank===0).length} with reported holds</p>${['Needs attention','Recently active','Attached · idle, turn finished or unconfirmed'].map((label,i)=>group(i)?`<h4>${label}</h4><div class="list">${group(i)}</div>`:'').join('')}${group(3)?`<details><summary>Other attached sessions without assignment data (${rows.filter(r=>r.rank===3).length})</summary>${group(3)}</details>`:''}`;
 }
 async function refreshReports(f) {
   if (!f.orchestrator.present) return;
@@ -46,19 +64,20 @@ async function refreshReports(f) {
   } catch { /* Keep the public metadata fallback when private coverage is unavailable. */ }
 }
 function onShift(fs) {
-  const rows = fs.flatMap(f => {
-    const seen = new Set();
-    return f.agents.filter(a => {
-      const id = a.workerId ?? a.session;
-      if (!id || seen.has(id) || a.status !== 'recent') return false;
-      seen.add(id); return true;
-    }).map(a => {
-      const s = f.orchestrator.sessions?.find(s => s.workerPane === a.pane);
-      const alias = a.fixedName || a.persona || `Worker ${a.workerRef || 'unidentified'}`;
-      return `<div class="shift"><span><b>${esc(alias)}</b> · ${esc(f.name)}<br><small>Last write ${localTime(a.activityAt)}</small></span><a href="${esc(agentHref(f.id,a))}">${esc(s?.title || 'Inspect worker assignment')}</a>${s?`<a href="#/${encodeURIComponent(f.id)}/runs/S${s.id}">Session S${s.id} →</a>`:'<span>Session not linked</span>'}</div>`;
-    });
-  });
-  return `<h3>On shift <small>Recent worker activity</small></h3><p class="note">Herdr working signal plus a local Pi session file update since the previous check, at most 90 seconds old. First check: activity unknown. This shows recent activity, not proof of an ongoing turn. Worker aliases are session-scoped unless a fixed name is recorded.</p><div class="list">${rows.join('') || '<div class="empty">No worker has a confirmed recent signal.</div>'}</div>`;
+  const placements = fs.flatMap(f=>f.agents.map(a=>({f,a})));
+  function row({f,a}) {
+    const s = f.orchestrator.sessions?.find(s=>a.pane && s.workerPane===a.pane);
+    const state = ({recent:'Recent activity',unknown:'Activity unknown',done:'Turn finished',idle:'Idle',blocked:'Waiting for input'})[a.status] || 'Activity unknown';
+    return `<div class="shift"><span><b>${esc(aliasOf(a))}</b> · ${esc(f.name)}<br><small>${esc(placement(f,a))}</small></span><span><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(s?.title || 'Inspect worker')}</a>${s?` · <a href="#/${encodeURIComponent(f.id)}/runs/S${s.id}">S${s.id}</a>`:' · no linked assignment'}</span><span>${state}<br><small>Pi write: ${localTime(a.activityAt)}</small></span></div>`;
+  }
+  const recent=placements.filter(({a})=>a.status==='recent');
+  const unknown=placements.filter(({a})=>!['recent','idle','done'].includes(a.status));
+  const rest=placements.filter(({a})=>['idle','done'].includes(a.status));
+  return `<h3>On shift <small>Recent worker activity</small></h3><p class="note">Herdr working signal plus a Pi session file update since the prior check, at most 90 seconds old. Not proof of an ongoing turn. First sample or no new write: activity unknown. Aliases are session-scoped.</p>
+    <div class="list">${recent.map(row).join('') || '<div class="empty">No confirmed recent signal.</div>'}</div>
+    ${unknown.length?`<h4>Attached · waiting or activity unconfirmed</h4><div class="list">${unknown.map(row).join('')}</div>`:''}
+    ${rest.length?`<details><summary>Idle or turn finished · ${rest.length} placements</summary>${rest.map(row).join('')}</details>`:''}
+    ${route().scope!=='all'?'<p class="note">This project only. <a href="#/all/home">Compare all registered factories →</a></p>':''}`;
 }
 function evidence(n) {
   if (!n.trace && n.turns == null) return '<h3>Trace evidence</h3><p>No matching Langfuse agent observation in this snapshot. This is not a measurement of zero activity.</p>';

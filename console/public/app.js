@@ -44,11 +44,11 @@ function home(fs) {
     <div class="card"><label>Spent today</label><b>${money(sum(fs, f => f.spend.ok && f.spend.today))}</b><span>${money(sum(fs, f => f.spend.ok && f.spend.d7))} in 7 days</span></div>
   </div>
   ${projectOverview(fs)}
-  <section class="floor"><div class="floor-heading"><span class="eyebrow">Live operations</span><h3>Factory floor</h3><p>Select a station to inspect its agents.</p></div><div class="stations">${fs.map(f => {
+  <section class="floor"><div class="floor-heading"><span class="eyebrow">Live operations</span><h3>Factory floor</h3><p>Herdr placements by project. Select a station for worker details.</p></div><div class="stations">${fs.map(f => {
     const active = f.agents.filter(a => a.status === 'recent').length;
     return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} recent · ${f.agents.length} attached`}</span></a>`;
-  }).join('') || '<p>No registered stations.</p>'}</div></section>
-  ${onShift(fs)}
+  }).join('') || '<p>No registered stations.</p>'}</div>
+  <div class="floor-workers">${onShift(fs)}</div></section>
   <details class="note"><summary>In progress tickets · Linear</summary>
   ${fs.map(f => `<p>${esc(f.name)} · ${f.tickets.ok ? `${f.tickets.inFlight.length} started · ${link(linearBoard(f),'Open in Linear ↗')}` : 'Linear unavailable'}</p>`).join('')}</details>`;
 }
@@ -191,7 +191,19 @@ const VIEWS = { home, flow, employees, skills, work, spend, runs, sources };
 
 function render() {
   const { scope, page } = route();
-  if (!snap && page!=='orchestrator') { document.getElementById('view').textContent='Loading the factories…'; return; }
+  if (!snap && (page!=='orchestrator' || scope!=='all')) { document.getElementById('view').textContent='Resolving factory scope…'; return; }
+  if (snap && scope!=='all' && !snap.factories.some(f=>f.id===scope)) {
+    const brain = snap.factories.find(f=>f.brain && f.id==='agent-skills');
+    if (brain && /^brainfab$/i.test(scope)) {
+      location.replace(location.hash.replace(/^#\/[^/]+/, '#/'+brain.id));
+      return;
+    }
+    document.getElementById('side').replaceChildren();
+    document.getElementById('tabs').replaceChildren();
+    document.title='Factory not registered · brainfab';
+    document.getElementById('view').innerHTML=`<h2>Factory not registered</h2><p>No registered factory matches <code>${esc(scope)}</code>.</p><a href="#/all/home">Choose a registered factory</a>`;
+    return;
+  }
   const frame=snap||{totals:{},factories:[]};
   document.getElementById('side').innerHTML = `<h1><a class="brand" href="#/all/home" aria-label="brainfab home"><i aria-hidden="true"></i>brainfab</a></h1>
     <a href="#/all/${page}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${frame.totals.needsYou ? `<span class="badge">${frame.totals.needsYou}</span>` : ''}</a>
@@ -206,7 +218,7 @@ function render() {
   document.title = `${title} · brainfab`;
   const host=document.getElementById('view');
   if (page==='orchestrator' && host.querySelector('#prompt-stream')?.dataset.scope===scope) { brainfabTimeline(host.lastElementChild,scope); return; }
-  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(fs[0]?.name || 'Unknown factory')}</div><h2>${esc(title)}</h2></div>` + (page==='orchestrator' ? '<section id="prompt-stream" aria-label="Private prompt timeline"></section>' : (VIEWS[page] || home)(fs) + sourceNotes(fs));
+  document.getElementById('view').innerHTML = `<div class="page-heading"><div class="eyebrow">brainfab console <span>/</span> ${scope === 'all' ? 'All factories' : esc(selected.name)}</div><h2>${esc(title)}</h2></div>` + (page==='orchestrator' ? '<section id="prompt-stream" aria-label="Private prompt timeline"></section>' : (VIEWS[page] || home)(fs) + sourceNotes(fs));
   if (page==='orchestrator') brainfabTimeline(host.lastElementChild,scope);
   if (page==='employees') fs.forEach(refreshReports);
 }
@@ -238,6 +250,7 @@ async function load(fresh) {
     if (body.error) throw new Error(body.error);
     const state = snap ? viewState() : JSON.parse(sessionStorage.getItem('brainfab:view') || 'null');
     sessionStorage.removeItem('brainfab:view');
+    for (const f of body.factories) f.agents = uniquePlacements(f.agents);
     snap = body; render();
     if (state?.hash === location.hash) {
       if(route().page!=='orchestrator') document.querySelectorAll('#view details').forEach((el,i) => { el.open = Boolean(state.open[i]); });

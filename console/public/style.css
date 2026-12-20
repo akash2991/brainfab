@@ -102,6 +102,10 @@ h3 { font-size: 18px; letter-spacing: -.025em; } h3 small { font-size: 12px; }
 .tree .node { min-width: 800px; } .grid2 { grid-template-columns: repeat(2,minmax(0,1fr)); }
 aside .brand { align-items:center; color:inherit; padding:0; font-size:22px; }
 .floor { margin:20px 0; padding:20px; border-radius:14px; color:#f2f8e9; background-color:#18382f; background-image:radial-gradient(#527262 1px, transparent 1px); background-size:16px 16px; }
+.floor-workers { margin-top:16px; padding:16px; background:var(--panel); color:var(--text); border-radius:10px; }
+.floor-workers h3 {margin:0} .floor .floor-workers p {color:var(--muted);margin:8px 0} .floor-workers summary {cursor:pointer;margin-top:12px}
+.floor-workers .shift {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr)}
+@media(max-width:700px){.floor-workers .shift{grid-template-columns:1fr}.floor:has(.floor-workers){padding:10px}.floor-workers{padding:10px}}
 .floor-heading { background:#18382f; width:fit-content; padding:4px 10px 8px 0; }
 .floor .eyebrow,.floor p { color:#c1d7c4; } .floor h3 { font: 32px Georgia,serif; margin:3px 0; } .floor p { margin:0; }
 .stations { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); gap:12px; margin-top:12px; }
