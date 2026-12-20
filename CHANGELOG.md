@@ -2,7 +2,7 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 3.0.0 - 2026-12-20
+## 3.0.0 - 2026-12-21
 
 ### Changed
 - PR-55 — **Node upgrade for `/orchestrator`:** use Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+ with `node:sqlite` enabled before switching CLI and recorder copies. Older releases lack SQLite URI opens needed to inspect a probe lock without creating a missing marker; they are refused before record or Herdr access.
@@ -17,6 +17,11 @@ Every version of the brain a project can install, newest first. The version is `
 - PR-55 — `status --ask` uses the same exact conversation match before sending and on reply, accepting Pi’s recorded transcript path and both supported filename forms. If the route changes during the check, the original claim can still settle, but liveness on the current route is unverified; read `status` without `--ask`.
 - PR-55 — When `/orchestrator` cannot confirm tab creation, it reports that this command did not start an agent. The current owner checks status and the recorded conversation before resubmitting, even if the pane is gone; a competing launch may already have delivered the request.
 - PR-55 — `/orchestrator reconcile` can clear a migrated v3 placement that records a tab but no pane. It requires Herdr to confirm the exact tab is gone and the owner claim and route to still match. It closes nothing and preserves held work, conversation identity, and resolution status.
+
+## 2.1.1 - 2026-12-21
+
+### Fixed
+- FAC-72 — `/orchestrator` labels newly created worker tabs with the confirmed ticket, short assignment, and known role. Later reports update the record for the next creation without relabeling live tabs or changing DS2 native names and child headers.
 
 ## 2.1.0 - 2026-12-16
 

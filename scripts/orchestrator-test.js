@@ -91,6 +91,7 @@ if (group === 'pane' && verb === 'get') {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--env') pane.env.push(args[i + 1]);
     if (args[i] === '--label') pane.label = args[i + 1];
+    if (args[i].startsWith('--label=')) fail('unknown_option', 'use separate --label and value arguments');
     if (args[i] === '--cwd') pane.cwd = args[i + 1];
   }
   // As Herdr does: a tab cannot open in a directory that does not exist.
@@ -174,7 +175,7 @@ if (group === 'pane' && verb === 'get') {
 } else if (verb === 'close') {
   fail('unexpected', 'no orchestrator command should close a pane or tab');
 } else if (group === 'tab' && verb === 'rename') {
-  s.renames.push(args.slice(2));
+  for (const p of Object.values(s.panes)) if (p.tab_id === args[2]) p.label = args.slice(3).join(' ');
   ok({ renamed: true });
 } else {
   fail('unknown', 'fake herdr: unsupported ' + args.join(' '));
@@ -187,7 +188,7 @@ function setup() {
   fs.writeFileSync(herdrBin, FAKE_HERDR, { mode: 0o755 });
   const state = path.join(dir, 'herdr.json');
   const orchestratorPane = { pane_id: 'w1:p0', tab_id: 'w1:t0', agent: 'claude', agent_status: 'working', agent_session: { kind: 'id', value: 'orch-session' } };
-  fs.writeFileSync(state, JSON.stringify({ seq: 0, calls: [], prompts: [], renames: [], panes: { 'w1:p0': orchestratorPane } }));
+  fs.writeFileSync(state, JSON.stringify({ seq: 0, calls: [], prompts: [], panes: { 'w1:p0': orchestratorPane } }));
   const db = path.join(dir, 'project', '.agent-brain', 'orchestrator.db');
   const env = {
     ...process.env, HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p0', HERDR_TAB_ID: 'w1:t0', HERDR_WORKSPACE_ID: 'w1',
@@ -255,11 +256,18 @@ test('a related request outranks an unrelated one', () => {
   assert.strictEqual(score('', doc), 0);
 });
 
-test('a tab label follows DS2: <worktree> (<persona>) once reported, <ticket> <scope> (<persona>) until then', () => {
-  assert.strictEqual(tabLabel({ id: 3, title: 'Fix login button', ticket: 'FAC-31', persona: 'web-engineer' }), 'FAC-31 S3 fix-login-button (web-engineer)');
-  assert.strictEqual(tabLabel({ id: 4, title: 'Spike: queues?' }), 'S4 spike-queues');
-  assert.strictEqual(tabLabel({ id: 3, title: 'Fix login button', ticket: 'FAC-31', persona: 'web-engineer', worktree: '/w/FAC-31-login-fix' }), 'FAC-31-login-fix (web-engineer)');
-  assert.strictEqual(tabLabel({ id: 3, title: 'x', worktree: '/w/FAC-31-login-fix/' }), 'FAC-31-login-fix');
+test('a worker tab uses assignment metadata, never cwd, worktree, unverified tickets, or made-up roles', () => {
+  const row = { id: 3, title: 'Telemetry', ticket: 'FAC-57', persona: 'backend-engineer',
+    cwd: '/w/FAC-42-main', worktree: '/w/FAC-43-other/' };
+  assert.strictEqual(tabLabel(row, 'fac-57'), 'FAC-57 · Telemetry · Build');
+  assert.strictEqual(tabLabel(row), 'Telemetry · Build');
+  assert.strictEqual(tabLabel(row, 'FAC-57-telemetry'), 'Telemetry · Build');
+  assert.strictEqual(tabLabel({ ...row, persona: 'other' }, 'FAC-57'), 'FAC-57 · Telemetry');
+  assert.strictEqual(tabLabel({ ...row, persona: 'toString' }), 'Telemetry');
+  assert.strictEqual(tabLabel({ ...row, persona: null }), 'Telemetry');
+  assert.strictEqual(tabLabel({ ...row, title: '  Fix\nlogin\u0007· button  ', persona: 'code-reviewer' }), 'Fix login button · Review');
+  assert.strictEqual(tabLabel({ ...row, title: '💡'.repeat(37) }), `${'💡'.repeat(35)}… · Build`);
+  assert.strictEqual(tabLabel({ id: 4, title: '   ' }), 'S4');
 });
 
 test('workers get a resumable session id and the recording hooks; other kinds get nothing', () => {
@@ -267,12 +275,15 @@ test('workers get a resumable session id and the recording hooks; other kinds ge
   const fresh = harnessArgs(row, false, { settingsFile: '/p/.agent-brain/orchestrator.db.claude-settings.json' });
   assert.deepStrictEqual(fresh.slice(0, 2), ['--session-id', 'u-1']);
   assert.strictEqual(fresh[fresh.indexOf('--settings') + 1], '/p/.agent-brain/orchestrator.db.claude-settings.json');
+  assert.strictEqual(fresh[fresh.indexOf('--name') + 1], 'S1 t');
   assert.ok(fresh.join(' ').length < 400, 'Herdr types the launch line into a shell limited to 1024 bytes');
   assert.deepStrictEqual(Object.keys(claudeSettings().hooks).sort(), ['PreCompact', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
   assert.deepStrictEqual(harnessArgs(row, true, { settingsFile: 'f' }).slice(0, 2), ['--resume', 'u-1']);
   assert.throws(() => harnessArgs(row, false), /hook settings file/);
-  const pi = harnessArgs({ ...row, harness: 'pi', model: null, transcript_path: '/s/x_u-1.jsonl' }, true);
+  const pi = harnessArgs({ ...row, harness: 'pi', model: null, transcript_path: '/s/x_u-1.jsonl',
+    worktree: '/w/FAC-57-telemetry', persona: 'backend-engineer' }, true);
   assert.deepStrictEqual(pi.slice(0, 2), ['--session', '/s/x_u-1.jsonl'], 'a Pi resume names its exact file');
+  assert.strictEqual(pi[pi.indexOf('--name') + 1], 'FAC-57-telemetry (backend-engineer)');
   assert.deepStrictEqual(harnessArgs({ ...row, harness: 'pi' }, false).slice(0, 2), ['--session-id', 'u-1']);
   assert.ok(pi.includes('-e') && pi.includes('--thinking'));
   assert.deepStrictEqual(harnessArgs({ ...row, harness: 'codex' }, false), []);
@@ -342,7 +353,9 @@ test('new launches a tracked worker in its own tab, adopts the persona with its 
     assert.strictEqual(pane.agent, 'claude');
     assert.ok(pane.env.includes(`ORCHESTRATOR_DB=${t.db}`) && pane.env.includes('ORCHESTRATOR_SESSION=1'));
     assert.ok(pane.env.some(e => e.startsWith('ORCHESTRATOR_NODE=')));
-    assert.strictEqual(pane.label, 'S1 fix-login-button (web-engineer)');
+    assert.strictEqual(pane.label, 'Fix login button · Build');
+    assert.strictEqual(out.label, pane.label);
+    assert.strictEqual(pane.args[pane.args.indexOf('--name') + 1], 'S1 fix-login-button (web-engineer)');
     assert.ok(pane.args.includes('claude-opus-5-5') && pane.args.includes('medium'));
     // A multi-line paste does not run a slash command, so /brain goes alone, on one line, and is waited for.
     assert.match(h.prompts[0].text, /^\/brain web-engineer \[orchestrator S1\] Adopt this persona[^\n]*$/);
@@ -1218,7 +1231,9 @@ test('a Pi resume opens its exact recorded file even when the session directory 
     fs.mkdirSync(sessions);
     t.patchHerdr(s => { s.piSessionDir = sessions; });
     ok(t.run(['start']));
-    const first = json(t.run(['new', '--json', '--title', 'Queue work', '--request', 'build the queue', '--reason', 'r', '--harness', 'pi']));
+    const first = json(t.run(['new', '--json', '--title', 'Queue work', '--request', 'build the queue', '--reason', 'r', '--harness', 'pi',
+      '--ticket', 'FAC-57', '--persona', 'backend-engineer']));
+    assert.strictEqual(first.label, 'FAC-57 · Queue work · Build');
     const row = t.row(1);
     assert.match(row.transcript_path, new RegExp(`${row.native_session_id}\\.jsonl$`), 'the session file is recorded at launch');
     assert.match(t.run(['resume', 'S1', '--request', 'x', '--reason', 'r']).stderr, /already running/, 'a path-form session is live');
@@ -1227,8 +1242,10 @@ test('a Pi resume opens its exact recorded file even when the session directory 
     t.patchHerdr(s => { delete s.panes[first.pane_id]; s.piSessionDir = path.join(t.dir, 'moved'); });
     const resumed = json(t.run(['resume', 'S1', '--json', '--request', 'add retries', '--reason', 'r']));
     assert.strictEqual(resumed.action, 'resumed');
-    assert.deepStrictEqual(t.herdrState().panes[resumed.pane_id].args.slice(0, 2), ['--session', row.transcript_path],
-      'the exact file, wherever Pi now keeps new sessions');
+    const pane = t.herdrState().panes[resumed.pane_id];
+    assert.deepStrictEqual(pane.args.slice(0, 2), ['--session', row.transcript_path], 'the exact file, wherever Pi now keeps new sessions');
+    assert.strictEqual(pane.label, first.label);
+    assert.strictEqual(pane.args[pane.args.indexOf('--name') + 1], 'FAC-57 S1 queue-work (backend-engineer)');
     assert.strictEqual(t.herdrState().prompts.at(-1).text, '[orchestrator S1] add retries');
   } finally { t.cleanup(); }
 });
@@ -1515,6 +1532,37 @@ test('an accepted but stalled persona prompt is not resent; a rejected prompt st
   } finally { t.cleanup(); }
 });
 
+test('late metadata leaves a user-renamed live tab alone and labels the next tab created', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const first = json(t.run(['new', '--json', '--title', 'Metrics', '--request', 'start', '--reason', 'r', '--persona', 'backend-engineer']));
+    assert.strictEqual(first.label, 'Metrics · Build');
+    const native = t.row(1).native_session_id;
+    t.patchHerdr(s => { Object.assign(s.panes[first.pane_id], { label: 'My metrics tab', agent_status: 'working' }); });
+    const calls = t.herdrState().calls;
+    ok(t.run(['report', '--ticket', 'FAC-57', '--title', 'Telemetry'], { ORCHESTRATOR_SESSION: '1' }));
+    assert.strictEqual(t.row(1).ticket, 'FAC-57');
+    assert.strictEqual(t.row(1).title, 'Telemetry');
+    for (const verb of ['resume', 'relaunch']) {
+      assert.match(t.run([verb, 'S1', '--request', 'more', '--reason', 'r']).stderr, /already running/);
+    }
+    assert.deepStrictEqual(t.herdrState().calls, calls, 'no rename, close, or replacement');
+    assert.strictEqual(t.herdrState().panes[first.pane_id].label, 'My metrics tab');
+
+    t.patchHerdr(s => { delete s.panes[first.pane_id]; }); // manually closed
+    const resumed = json(t.run(['resume', 'S1', '--json', '--request', 'more', '--reason', 'r']));
+    const pane = t.herdrState().panes[resumed.pane_id];
+    const create = t.herdrState().calls.filter(c => c[0] === 'tab' && c[1] === 'create').at(-1);
+    const flag = create.indexOf('--label');
+    assert.deepStrictEqual(create.slice(flag, flag + 2), ['--label', 'FAC-57 · Telemetry · Build']);
+    assert.strictEqual(resumed.label, 'FAC-57 · Telemetry · Build');
+    assert.strictEqual(pane.label, resumed.label);
+    assert.deepStrictEqual(pane.args.slice(0, 2), ['--resume', native]);
+    assert.strictEqual(pane.args[pane.args.indexOf('--name') + 1], 'FAC-57 S1 telemetry (backend-engineer)');
+  } finally { t.cleanup(); }
+});
+
 test('a failed start keeps its earlier pane recorded until the user closes it', () => {
   const t = setup();
   try {
@@ -1545,7 +1593,10 @@ test('a tab that now runs another conversation is never closed: stop, resume, re
     ok(t.run(['start']));
     const reuse = () => {
       const pane = t.row(1).pane_id;
-      t.patchHerdr(s => { Object.assign(s.panes[pane], { agent_status: 'working', agent_session: { kind: 'id', value: 'someone-else' } }); });
+      t.patchHerdr(s => { Object.assign(s.panes[pane], { label: 'Unrelated work', agent_status: 'working',
+        agent_session: { kind: 'id', value: 'someone-else' } }); });
+      ok(t.run(['report', 'S1', '--title', 'Changed assignment']));
+      assert.strictEqual(t.herdrState().panes[pane].label, 'Unrelated work');
       return pane;
     };
     json(t.run(['new', '--json', '--title', 'Fix login', '--request', 'fix', '--reason', 'r']));
@@ -1571,7 +1622,8 @@ test('reconcile adopts a conversation resumed in another tab in the same pass; r
     const first = json(t.run(['new', '--json', '--title', 'Fix login', '--request', 'fix', '--reason', 'r']));
     const id = t.row(1).native_session_id;
     const handResume = pane => t.patchHerdr(s => {
-      s.panes[pane] = { pane_id: pane, tab_id: `t-${pane}`, agent: 'claude', agent_status: 'idle', agent_session: { kind: 'id', value: id } };
+      s.panes[pane] = { pane_id: pane, tab_id: `t-${pane}`, label: 'Manual tab', agent: 'claude', agent_status: 'idle',
+        agent_session: { kind: 'id', value: id } };
     });
     t.patchHerdr(s => { delete s.panes[first.pane_id]; });
     handResume('w1:p50');
@@ -1585,6 +1637,11 @@ test('reconcile adopts a conversation resumed in another tab in the same pass; r
     const tabsBefore = t.herdrState().seq;
     assert.match(t.run(['resume', 'S1', '--request', 'more', '--reason', 'r']).stderr, /already running in pane w1:p51.*adopted/);
     assert.strictEqual(t.row(1).pane_id, 'w1:p51');
+    const calls = t.herdrState().calls;
+    ok(t.run(['report', 'S1', '--ticket', 'FAC-57', '--title', 'Telemetry']));
+    assert.match(t.run(['relaunch', 'S1', '--request', 'more', '--reason', 'r']).stderr, /already running/);
+    assert.deepStrictEqual(t.herdrState().calls, calls, 'adopted tab is not renamed, closed, or replaced');
+    assert.strictEqual(t.herdrState().panes['w1:p51'].label, 'Manual tab');
 
     t.patchHerdr(s => { delete s.panes['w1:p51']; });
     ok(t.run(['reconcile']));
@@ -1755,7 +1812,7 @@ test('release or replacement during tab creation leaves the named empty pane alo
       ok(t.run(['new', '--title', 'Parent', '--request', 'initial', '--reason', 'r']));
       t.patchHerdr(s => { s.holdTabCreate = true; });
       const since = t.trace().length;
-      const result = await duringHerdrCall(t, ['new', '--from', 'S1', '--title', 'Child', '--request', 'R', '--reason', 'r'], () =>
+      const result = await duringHerdrCall(t, ['new', '--from', 'S1', '--title', 'Child', '--ticket', 'FAC-42', '--request', 'R', '--reason', 'r'], () =>
         replacement ? reacquire(t, { pane: replacement }) : ok(t.run(['release'])));
       assert.strictEqual(result.status, 1);
       assert.match(result.stderr, /S2 is recorded[\s\S]*owner claim changed[\s\S]*No agent was started[\s\S]*Verify pane w1:p2/);
@@ -1766,11 +1823,13 @@ test('release or replacement during tab creation leaves the named empty pane alo
       assert.strictEqual(t.row(2).launches, 0);
       assert.match(store.pendingOf(t.row(2))[0].text, /\[orchestrator S2\] R/);
       assert.strictEqual(t.herdrState().panes['w1:p2'].agent, null);
+      assert.strictEqual(t.herdrState().panes['w1:p2'].label, 'FAC-42 · Child');
       assert.deepStrictEqual(t.trace().slice(since).map(x => x.slice(0, 2)), [['tab', 'create']]);
       if (!replacement) ok(t.run(['start']));
       const asOwner = { HERDR_PANE_ID: replacement || 'w1:p0' };
       assert.match(ok(t.run(['status', 'S2'], asOwner)).stdout, /S2 · open[\s\S]*1 prompt\(s\) held/);
-      ok(t.run(['resume', 'S2', '--reason', 'follow the pre-start recovery'], asOwner));
+      const retry = json(t.run(['resume', 'S2', '--json', '--reason', 'follow the pre-start recovery'], asOwner));
+      assert.strictEqual(retry.label, 'FAC-42 · Child', 'explicit assignment evidence survived the fenced launch');
       assert.strictEqual(t.row(3), null, 'retry did not create a second child');
       assert.strictEqual(t.row(1).status, 'superseded');
       assert.strictEqual(t.herdrState().prompts.filter(p => p.text.startsWith('[orchestrator S2] R')).length, 1);
@@ -2276,7 +2335,25 @@ test('a resolved session is never resumed; new --from seeds a fresh one from it'
     const out = json(t.run(['new', '--json', '--from', 'S1', '--title', 'Login regression', '--request', 'login broke again', '--reason', 'S1 resolved']));
     assert.strictEqual(out.session, 'S2');
     assert.match(t.herdrState().prompts.at(-1).text, /Related earlier session S1[\s\S]*Done in PR 12/);
-    assert.strictEqual(t.row(2).ticket, 'FAC-31');
+    assert.strictEqual(t.row(2).ticket, 'FAC-31', 'the related ticket is still routing context');
+    assert.strictEqual(out.label, 'Login regression', 'a related ticket is not automatically this assignment’s ticket');
+    const beforeReport = t.trace();
+    const worker = t.worker(2);
+    const report = ['report', '--ticket', 'FAC-31', '--resolved', '--json'];
+    assert.strictEqual(t.run(report, { ...worker, ORCHESTRATOR_LAUNCH: 'stale' }).status, 3);
+    assert.strictEqual(t.row(2).status, 'open');
+    assert.ok(!t.events(2).includes('tab-ticket-assigned'), 'a refused status report does not verify the inherited ticket');
+    assert.strictEqual(json(t.run(report, worker)).cleanup, 'deferred');
+    assert.ok(t.events(2).includes('tab-ticket-assigned'));
+    assert.strictEqual(t.row(2).status, 'resolved');
+    assert.deepStrictEqual(t.trace(), beforeReport, 'neither report renames, checks, or closes the live tab');
+    assert.strictEqual(t.herdrState().panes[out.pane_id].label, 'Login regression');
+    ok(t.run(['report', '--open'], worker));
+    t.patchHerdr(s => { delete s.panes[out.pane_id]; });
+    assert.strictEqual(json(t.run(['resume', 'S2', '--json', '--request', 'more', '--reason', 'r'])).label, 'FAC-31 · Login regression');
+    const assigned = json(t.run(['new', '--json', '--from', 'S1', '--title', 'More login work', '--ticket', 'FAC-42',
+      '--request', 'fix it', '--reason', 'related but distinct']));
+    assert.strictEqual(assigned.label, 'FAC-42 · More login work');
     assert.strictEqual(t.row(2).parent_id, 1);
     assert.strictEqual(t.row(1).status, 'resolved');
   } finally { t.cleanup(); }
@@ -3542,27 +3619,34 @@ function gitWorktree(t, name) {
   return { main, linked };
 }
 
-test('a worker that reports its worktree is relabelled <worktree> (<persona>), and keeps that label on resume', () => {
+test('a reported worktree changes the next native name, not the worker tab label', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
     const first = json(t.run(['new', '--json', '--title', 'Fix login', '--request', 'fix it', '--reason', 'r', '--persona', 'web-engineer', '--ticket', 'FAC-41']));
-    assert.strictEqual(first.label, 'FAC-41 S1 fix-login (web-engineer)');
-    assert.match(t.herdrState().prompts.at(-1).text, /report --worktree <path>|--worktree <path>/);
+    assert.strictEqual(first.label, 'FAC-41 · Fix login · Build');
+    const pane = t.herdrState().panes[first.pane_id];
+    assert.strictEqual(pane.label, first.label);
+    assert.strictEqual(pane.args[pane.args.indexOf('--name') + 1], 'FAC-41 S1 fix-login (web-engineer)');
+    assert.match(t.herdrState().prompts.at(-1).text, /next tab created, not this one/);
     const { main, linked: worktree } = gitWorktree(t, 'FAC-41-login-fix');
+    const calls = t.herdrState().calls;
     ok(t.run(['report', '--worktree', worktree], { ORCHESTRATOR_SESSION: '1' }));
     assert.strictEqual(t.row(1).worktree, worktree);
-    assert.deepStrictEqual(t.herdrState().renames.at(-1), [first.tab_id, 'FAC-41-login-fix (web-engineer)']);
+    assert.deepStrictEqual(t.herdrState().calls, calls, 'report does not mutate Herdr');
     assert.match(ok(t.run(['status', 'S1'])).stdout, new RegExp(`worktree: ${worktree.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
 
     t.patchHerdr(s => { delete s.panes[first.pane_id]; });
     const resumed = json(t.run(['resume', 'S1', '--json', '--request', 'and the footer', '--reason', 'its tab was closed']));
-    assert.strictEqual(resumed.label, 'FAC-41-login-fix (web-engineer)');
-    assert.strictEqual(t.herdrState().panes[resumed.pane_id].label, 'FAC-41-login-fix (web-engineer)');
+    assert.strictEqual(resumed.label, first.label);
+    const reopened = t.herdrState().panes[resumed.pane_id];
+    assert.strictEqual(reopened.label, first.label);
+    assert.strictEqual(reopened.args[reopened.args.indexOf('--name') + 1], 'FAC-41-login-fix (web-engineer)');
 
     // A new conversation of the session continues in that worktree, and is not asked to make one.
     t.patchHerdr(s => { delete s.panes[resumed.pane_id]; });
-    json(t.run(['relaunch', 'S1', '--json', '--request', 'and the logo', '--reason', 'stale context']));
+    const relaunched = json(t.run(['relaunch', 'S1', '--json', '--request', 'and the logo', '--reason', 'stale context']));
+    assert.strictEqual(relaunched.label, first.label);
     const relaunchBrief = t.herdrState().prompts.at(-1).text;
     const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     assert.ok(relaunchBrief.includes(`This session last reported its worktree at ${worktree}. Check that it still exists and is this session's before working there; if it is gone, create it again for the same branch.`));
@@ -3590,7 +3674,8 @@ test('a worker launched in its own linked worktree can report it, from there or 
     const { main, linked } = gitWorktree(t, 'FAC-41-login-fix');
     fs.mkdirSync(path.join(linked, 'src'));
     ok(t.run(['start']));
-    json(t.run(['new', '--json', '--cwd', linked, '--title', 'Fix login', '--request', 'fix it', '--reason', 'r', '--persona', 'web-engineer']));
+    const worker = json(t.run(['new', '--json', '--cwd', linked, '--title', 'Fix login', '--request', 'fix it', '--reason', 'r', '--persona', 'web-engineer']));
+    assert.strictEqual(worker.label, 'Fix login · Build', 'cwd does not establish a ticket');
     const report = (where, value) => t.run(['report', '--summary', 'working', '--worktree', value], { ORCHESTRATOR_SESSION: '1' }, undefined, { cwd: where });
     ok(report(linked, '.'));
     assert.strictEqual(fs.realpathSync(t.row(1).worktree), fs.realpathSync(linked));
@@ -3739,8 +3824,7 @@ test('stop never closes a worker pane, even with --force; it can record manual c
   try {
     ok(t.run(['start']));
     const first = json(t.run(['new', '--json', '--title', 'Fix login', '--request', 'fix it', '--reason', 'r', '--persona', 'web-engineer']));
-    ok(t.run(['report', '--ticket', 'FAC-40'], { ORCHESTRATOR_SESSION: '1' }));
-    assert.deepStrictEqual(t.herdrState().renames.at(-1), [first.tab_id, 'FAC-40 S1 fix-login (web-engineer)']);
+    assert.strictEqual(first.label, 'Fix login · Build');
     assert.strictEqual(t.run(['report'], { ORCHESTRATOR_SESSION: '1' }).status, 2);
 
     const before = t.row(1);

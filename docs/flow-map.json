@@ -938,6 +938,12 @@
           ""
         ],
         [
+          "Set a new worker tab's header from the confirmed ticket, short title and known role; preserve the separate DS2 runtime name and leave existing tabs alone",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          "DS2"
+        ],
+        [
           "Retry a failed resume or give the session a new conversation (relaunch)",
           "judgment",
           null,
@@ -980,9 +986,15 @@
           ""
         ],
         [
-          "Worker keeps its summary, ticket, worktree, and resolution current",
+          "Worker verifies its assigned ticket and keeps the record current",
           "judgment",
           null,
+          ""
+        ],
+        [
+          "Record reported metadata, including evidence of a confirmed ticket for a session seeded with --from, without mutating existing tabs",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
