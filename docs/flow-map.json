@@ -962,7 +962,7 @@
           ""
         ],
         [
-          "Refuse Node versions without SQLite URI opens before record or Herdr access, and reject a probe wait that exceeds the local deadline after the transport margin. Confirm the observed idle, done, or blocked state only from a valid Herdr wait reply for the target pane; retain unconfirmed probes. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Confirm the observed idle, done, or blocked state only from a valid Herdr wait reply for the target pane that does not contradict the tracked conversation identity; retain unconfirmed probes. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

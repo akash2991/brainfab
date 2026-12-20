@@ -195,6 +195,7 @@ function setup() {
   };
   delete env.ORCHESTRATOR_SESSION;
   delete env.ORCHESTRATOR_LAUNCH;
+  delete env.ORCHESTRATOR_HERDR_TIMEOUT_MS;
   const run = (args, extra = {}, input, options = {}) => spawnSync(process.execPath, [CLI, ...args],
     { env: { ...env, ...extra }, encoding: 'utf8', input, cwd: dir, ...options });
   const startCommand = (args, extra = {}) => {
@@ -3085,6 +3086,11 @@ for (const [name, reply] of [
   ['the fake’s old shorthand', () => promptReply({ status: 'idle' })],
   ['an unrelated result type', pane_id => promptReply({ type: 'agent_started', agent: { pane_id, agent_status: 'idle' } })],
   ['a different pane', () => promptReply({ type: 'agent_prompted', agent: { pane_id: 'w1:p0', agent_status: 'idle' } })],
+  ['a replacement conversation in the same pane', (pane_id, s) => {
+    s.switchConversationOnGet = pane_id;
+    s.waitStatus = 'done';
+    // Use the fake's normal reply, which now names the replacement.
+  }],
   ['no observed status', pane_id => promptReply({ type: 'agent_prompted', agent: { pane_id } })],
   ['an unsettled status', pane_id => promptReply({ type: 'agent_prompted', agent: { pane_id, agent_status: 'working' } })],
   ['the right result without an envelope', pane_id => JSON.stringify({ type: 'agent_prompted', agent: { pane_id, agent_status: 'idle' } })],
@@ -3096,9 +3102,10 @@ for (const [name, reply] of [
     try {
       ok(t.run(['start']));
       const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
-      t.patchHerdr(s => { s.holdPromptWait = true; s.waitReply = reply(pane_id); });
+      t.patchHerdr(s => { s.holdPromptWait = true; s.waitReply = reply(pane_id, s); });
       const { probe, work, status } = await askWithHeldWork(t);
       assert.match(status.asked, /^unconfirmed: no valid Herdr wait reply/);
+      assert.strictEqual(status.live, 'idle', 'report only the preflight state, not the unconfirmed wait state');
       assert.match(status.status_probe, /settle S1 --drop-probe/);
       const pending = t.row(1).pending;
       assert.deepStrictEqual(JSON.parse(pending), [{ ...probe, state: 'unknown' }, work]);
@@ -3118,13 +3125,19 @@ for (const [name, reply] of [
   });
 }
 
-for (const observed of ['done', 'blocked']) {
-  test(`a real-shaped status wait reporting ${observed} clears only its claim`, async () => {
+for (const [observed, harness, omitIdentity] of [
+  ['done', 'claude'], ['blocked', 'claude'], ['done', 'pi'], ['done', 'codex', true],
+]) {
+  test(`a real-shaped ${harness} status wait reporting ${observed}${omitIdentity ? ' without identity' : ''} clears only its claim`, async () => {
     const t = setup();
     try {
       ok(t.run(['start']));
-      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
-      t.patchHerdr(s => { s.holdPromptWait = true; s.waitStatus = observed; });
+      const { pane_id } = json(t.run(['new', '--json', '--harness', harness, '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => {
+        s.holdPromptWait = true;
+        s.waitStatus = observed;
+        if (omitIdentity) delete s.panes[pane_id].agent_session;
+      });
       const { work, status } = await askWithHeldWork(t);
       assert.match(status.asked, new RegExp(`Herdr observed the worker ${observed}`));
       if (observed === 'blocked') assert.match(status.asked, /assignment completion is not confirmed/);
@@ -3151,6 +3164,20 @@ test('status --ask rejects invalid timeouts before any claim or Herdr call', () 
       assert.strictEqual(result.stdout, '');
       assert.deepStrictEqual(t.trace(), trace, 'no Herdr call was made');
       assert.deepStrictEqual(t.row(1), before, 'no queue or claim revision changed');
+    }
+  } finally { t.cleanup(); }
+});
+
+test('status --ask rejects invalid explicit local Herdr deadlines before record or Herdr access', () => {
+  const t = setup();
+  try {
+    for (const deadline of ['0', 'bogus', '', '-1', '1.5', 'Infinity']) {
+      const result = t.run(['status', 'S1', '--ask', '--timeout', '250'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: deadline });
+      assert.strictEqual(result.status, 2, `${JSON.stringify(deadline)}: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /ORCHESTRATOR_HERDR_TIMEOUT_MS\) must be a positive integer/);
+      assert.strictEqual(result.stdout, '');
+      assert.ok(!fs.existsSync(path.dirname(t.db)), 'the record was not opened');
+      assert.deepStrictEqual(t.trace(), [], 'no Herdr call was made');
     }
   } finally { t.cleanup(); }
 });

@@ -42,7 +42,8 @@ const TRACKED = new Set(['claude', 'pi']);
 const ACCEPTED = new Set(['timeout', 'agent_prompt_stalled']);
 const PROMPT_WAIT_MS = 300000;
 const NOT_SENT = new Set(['agent_blocked', 'agent_not_found', 'pane_not_found', 'agent_not_ready']);
-const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS) || 330000;
+const DEFAULT_HERDR_TIMEOUT_MS = 330000;
+const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS ?? DEFAULT_HERDR_TIMEOUT_MS);
 const STATUS_TRANSPORT_MARGIN_MS = 1000;
 const HOOK_BUSY_MS = { claude: 1500, pi: 5000 };
 const EXIT = { error: 1, usage: 2, lock: 3 };
@@ -162,7 +163,8 @@ function herdr(args, { replyId } = {}) {
   const bin = process.env.ORCHESTRATOR_HERDR || 'herdr';
   let out;
   try {
-    out = execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: HERDR_TIMEOUT_MS });
+    // Keep the legacy fallback for commands other than status --ask, which validates before I/O.
+    out = execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: HERDR_TIMEOUT_MS || DEFAULT_HERDR_TIMEOUT_MS });
   } catch (err) {
     const detail = String(err.stdout || '').trim() || String(err.stderr || '').trim() || err.message;
     let parsed;
@@ -508,12 +510,18 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
       statusProbe ? { replyId: 'cli:agent:prompt' } : undefined);
     if (statusProbe) {
       // Herdr 0.9.5's default wait settles at idle, done, or blocked.
-      const status = reply?.agent?.agent_status;
-      if (reply?.type === 'agent_prompted' && reply.agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status)) {
+      const agent = reply?.agent;
+      const status = agent?.agent_status;
+      const native = agent?.agent_session?.value;
+      const expected = claim.queue.native_session_id;
+      // A pane can switch conversations after preflight. Don't apply a status
+      // that Herdr explicitly attributes to another tracked conversation.
+      const mismatch = expected && native && !sameId(native, expected);
+      if (reply?.type === 'agent_prompted' && agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status) && !mismatch) {
         observed = status;
       } else {
         state = 'unknown';
-        error = `no valid Herdr wait reply for pane ${pane}`;
+        error = `no valid Herdr wait reply for pane ${pane}${mismatch ? ': reply names a different conversation' : ''}`;
       }
     }
   } catch (err) {
@@ -1557,7 +1565,7 @@ Current worker launch in its original recorded pane only:
 Requires ${store.NODE_REQUIREMENT}.
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
 new, resume, relaunch, deliver, and status --ask can wait minutes; give them a ten-minute tool timeout.
-status --ask defaults to a ${PROMPT_WAIT_MS} ms Herdr wait. The wait must be a positive integer and leave ${STATUS_TRANSPORT_MARGIN_MS} ms for\ntransport within the local deadline (330000 ms by default; ORCHESTRATOR_HERDR_TIMEOUT_MS overrides it).
+status --ask defaults to a ${PROMPT_WAIT_MS} ms Herdr wait. The wait must be a positive integer and leave ${STATUS_TRANSPORT_MARGIN_MS} ms for\ntransport within the local deadline (${DEFAULT_HERDR_TIMEOUT_MS} ms if ORCHESTRATOR_HERDR_TIMEOUT_MS is unset).
 While a probe is running, read status without --ask; don't settle or repeat the probe.
 A value of - reads it from stdin. --json prints JSON. --db overrides the record path.`;
 
