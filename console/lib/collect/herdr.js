@@ -32,10 +32,17 @@ const herdr = async (...args) => JSON.parse(await run(process.env.HERDR_BIN_PATH
 
 async function collect() {
   const [{ agents = [] }, { workspaces = [] }] = await Promise.all([herdr('agent', 'list'), herdr('workspace', 'list')]);
-  const tabs = new Map();
+  const tabs = new Map(), paneLabels = new Map();
   let inventoryComplete = true;
   await Promise.all(workspaces.map(async w => {
     try { for (const t of (await herdr('tab', 'list', '--workspace', w.workspace_id)).tabs || []) tabs.set(t.tab_id, t); } catch { inventoryComplete = false; }
+  }));
+  await Promise.all([...new Set(agents.map(a=>a.workspace_id).filter(Boolean))].map(async workspace => {
+    try {
+      for (const p of (await herdr('pane','list','--workspace',workspace)).panes || []) {
+        if (p.label) paneLabels.set(JSON.stringify([workspace,p.tab_id,p.pane_id]),p.label);
+      }
+    } catch { /* An unavailable pane label must not remove the agent or change its status. */ }
   }));
   const next = new Map();
   const result = {
@@ -45,6 +52,7 @@ async function collect() {
       const persona = (/\(([a-z][a-z-]*)\)\s*$/.exec(label) || [])[1] || null;
       return {
         pane: a.pane_id, tab: a.tab_id, workspace: a.workspace_id, label, persona,
+        paneLabel: paneLabels.get(JSON.stringify([a.workspace_id,a.tab_id,a.pane_id])) || null,
         kind: a.agent, ...activity(a,next), cwd: a.cwd,
         title: a.terminal_title_stripped || '', session: a.agent_session && a.agent_session.value,
       };

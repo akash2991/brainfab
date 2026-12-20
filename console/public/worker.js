@@ -17,9 +17,16 @@ function uniquePlacements(agents) {
   }
   return [...seen.values()];
 }
+function checkoutLabel(f,a) {
+  return a.cwd && a.cwd !== f.root ? a.cwd.split('/').filter(Boolean).pop() : f.name;
+}
 function placement(f,a) {
-  const checkout = a.cwd && a.cwd !== f.root ? a.cwd.split('/').filter(Boolean).pop() : f.name;
-  return `${checkout} · ${a.tab || 'tab unknown'} / ${a.pane || 'pane unknown'}`;
+  const tab = a.label ? `Herdr tab “${a.label}”` : 'Herdr tab label unavailable';
+  return `${tab}${a.paneLabel ? ` · pane “${a.paneLabel}”` : ''} · ${checkoutLabel(f,a)} · ${a.tab || 'tab unknown'} / ${a.pane || 'pane unknown'}`;
+}
+function workerPlacement(f,n) {
+  const a = n.live && f.agents.find(a=>a.pane===n.pane && (a.session||a.pane)===n.session);
+  return a ? `<p class="note">${esc(aliasOf(a))} · ${esc(placement(f,a))}</p>` : '';
 }
 function aliasOf(a) {
   return a.fixedName || `${a.persona || 'Worker'} ${a.workerRef || a.pane || 'unidentified'}`;
@@ -34,8 +41,8 @@ function roster(f) {
     if (ticket && f.tickets.blocked?.some(t=>t.id===ticket)) reasons.push('Ticket blocked');
     if (a.status==='blocked') reasons.push('Waiting for input');
     const state = ({done:'Turn finished',recent:'Recent activity',unknown:'Activity unknown',blocked:'Waiting for input',idle:'Idle'})[a.status] || 'Runtime unknown';
-    const label = s ? workerName(a) : aliasOf(a);
-    const task = s?.title || issue?.title || `Checkout: ${placement(f,a).split(' · ')[0]}`;
+    const label = s ? `${aliasOf(a)} · S${s.id}` : aliasOf(a);
+    const task = s?.title || issue?.title || `Checkout: ${checkoutLabel(f,a)}`;
     const evidence = issue ? `Linear: ${esc(issue.state)} · ticket updated ${ago(issue.updatedAt)}` : 'No verified progress available';
     const row = `<article class="duty"><div><strong><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(task)}</a></strong><div class="note">${esc(label)}${ticket?' · '+esc(ticket):''}${s?' · work '+esc(s.status):''}</div></div><div><b>${state}</b><div class="note">${esc(placement(f,a))}<br>Pi write: ${localTime(a.activityAt)}</div>${reasons.length?`<p class="hold">${esc([...new Set(reasons)].join(' · '))}</p>`:''}</div><div ${s?`data-report="${esc(f.id)}:${s.id}"`:''}>${evidence}</div></article>`;
     return {row,rank:reasons.length?0:a.status==='recent'?1:s || a.status==='unknown'?2:3};
@@ -68,7 +75,7 @@ function onShift(fs) {
   function row({f,a}) {
     const s = f.orchestrator.sessions?.find(s=>a.pane && s.workerPane===a.pane);
     const state = ({recent:'Recent activity',unknown:'Activity unknown',done:'Turn finished',idle:'Idle',blocked:'Waiting for input'})[a.status] || 'Activity unknown';
-    return `<div class="shift"><span><b>${esc(aliasOf(a))}</b> · ${esc(f.name)}<br><small>${esc(placement(f,a))}</small></span><span><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(s?.title || 'Inspect worker')}</a>${s?` · <a href="#/${encodeURIComponent(f.id)}/runs/S${s.id}">S${s.id}</a>`:' · no linked assignment'}</span><span>${state}<br><small>Pi write: ${localTime(a.activityAt)}</small></span></div>`;
+    return `<div class="shift"><span><b>${esc(aliasOf(a))}</b> · ${esc(f.name)}<br><small>${esc(placement(f,a))}</small></span><span><a href="${esc(agentHref(f.id,{session:a.session||a.pane}))}">${esc(s ? [s.ticket,s.title,a.persona].filter(Boolean).join(' · ') : `Checkout: ${checkoutLabel(f,a)}`)}</a>${s?` · <a href="#/${encodeURIComponent(f.id)}/runs/S${s.id}">S${s.id}</a>`:' · no linked assignment'}</span><span>${state}<br><small>Pi write: ${localTime(a.activityAt)}</small></span></div>`;
   }
   const recent=placements.filter(({a})=>a.status==='recent');
   const unknown=placements.filter(({a})=>!['recent','idle','done'].includes(a.status));
