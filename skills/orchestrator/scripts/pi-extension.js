@@ -11,7 +11,7 @@
 
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const updates = require('./updates');
+const updates = require('./updates.js');
 
 module.exports = function orchestratorRecorder(pi) {
   const env = process.env;
@@ -56,7 +56,8 @@ module.exports = function orchestratorRecorder(pi) {
       const content = updates.worker(env.ORCHESTRATOR_DB, {
         id: env.ORCHESTRATOR_SESSION, launch, native: ctx.sessionManager.getSessionId(),
       });
-      if (content) return { message: { customType: 'orchestrator-check-in', content, display: false } };
+      // A custom message (even display:false) would be replayed on later turns.
+      if (content) return { systemPrompt: `${event.systemPrompt}\n\n${content}` };
     } catch { /* an optional check-in must not block a worker turn */ }
   });
   pi.on('session_compact', (event) => record({ kind: 'compact', detail: event && event.reason }));

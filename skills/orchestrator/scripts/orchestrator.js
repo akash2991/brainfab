@@ -1227,7 +1227,10 @@ const commands = {
       if (checkIn) {
         if (!updates.worker(file, {
           id: process.env.ORCHESTRATOR_SESSION === String(id) ? id : null,
-          launch: process.env.ORCHESTRATOR_LAUNCH, native: process.env.PI_SESSION_ID || row.native_session_id,
+          launch: process.env.ORCHESTRATOR_LAUNCH,
+          // Claude's shell does not carry the hook's session_id. Its receipt
+          // proves the identified hook offered the token; the reply also needs the launch token.
+          native: row.harness === 'pi' ? process.env.PI_SESSION_ID : row.native_session_id,
         }, { token: opts['check-in'], summary: fields.summary })) {
           throw new CliError('scheduled check-in is no longer active; use report --summary to update the ordinary record');
         }

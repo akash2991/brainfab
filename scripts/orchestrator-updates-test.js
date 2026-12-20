@@ -37,7 +37,7 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   assert.equal(updates.tick(f.file, tickAt), 'not configured');
   assert.throws(() => updates.bind(f.file, f.owner.pane_id, '/wrong-session'), /exact Pi conversation/);
   const binding = updates.bind(f.file, f.owner.pane_id, f.session);
-  const consume = time => updates.consume(f.file, binding, f.owner.pane_id, f.session, time);
+  const consume = time => updates.consume(f.file, binding, f.owner.pane_id, f.session, time, () => {});
   assert.equal(updates.configure(f.file, 'status').interval_minutes, 10);
   assert.equal(updates.tick(f.file, tickAt), 'paused or unbound');
   updates.configure(f.file, 'resume');
@@ -58,8 +58,10 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
     Object.assign(process.env, { ORCHESTRATOR_DB: f.file, ORCHESTRATOR_SESSION: String(piWorker.id), ORCHESTRATOR_LAUNCH: piWorker.launch });
     require('../skills/orchestrator/scripts/pi-extension')({ on: (name, handler) => { handlers[name] = handler; } });
     assert.equal(handlers.before_agent_start({ messageType: 'custom' }, ctx), undefined);
-    ask = handlers.before_agent_start({ messageType: 'user' }, ctx).message.content;
-    assert.equal(handlers.before_agent_start({ messageType: 'user' }, ctx), undefined);
+    const update = handlers.before_agent_start({ messageType: 'user', systemPrompt: 'base' }, ctx);
+    assert.deepEqual(Object.keys(update), ['systemPrompt'], 'no persistent custom message');
+    ask = update.systemPrompt;
+    assert.equal(handlers.before_agent_start({ messageType: 'user', systemPrompt: 'base' }, ctx), undefined);
   } finally {
     for (const key of ['ORCHESTRATOR_DB', 'ORCHESTRATOR_SESSION', 'ORCHESTRATOR_LAUNCH']) {
       if (original[key] === undefined) delete process.env[key]; else process.env[key] = original[key];
@@ -108,7 +110,7 @@ test('pause, persist interval, no overlap, expiry and exact owner/worker identit
   const worker = f.add('worker');
   const now = Date.now();
   const binding = updates.bind(f.file, f.owner.pane_id, f.session);
-  const consume = time => updates.consume(f.file, binding, f.owner.pane_id, f.session, time);
+  const consume = time => updates.consume(f.file, binding, f.owner.pane_id, f.session, time, () => {});
   updates.configure(f.file, 'interval', 2);
   updates.configure(f.file, 'resume');
   assert.equal(updates.tick(f.file, now), 'queued');
@@ -153,12 +155,24 @@ test('same owner reclaim stays bound; releasing ownership cannot interleave with
   } finally { contender.close(); }
 });
 
+test('failed chat append gives no worker requests and the claimed pulse cannot replay', t => {
+  const f = fixture(t);
+  const worker = f.add('worker');
+  const binding = updates.bind(f.file, f.owner.pane_id, f.session);
+  updates.configure(f.file, 'resume');
+  const now = Date.now();
+  updates.tick(f.file, now);
+  assert.throws(() => updates.consume(f.file, binding, f.owner.pane_id, f.session, now, () => { throw new Error('publish failure'); }), /publish failure/);
+  assert.equal(updates.worker(f.file, worker), null);
+  assert.equal(updates.consume(f.file, binding, f.owner.pane_id, f.session, now, () => assert.fail('replayed')), null);
+});
+
 test('a dead receiver cannot queue pulses or offer requests, even without shutdown', t => {
   const f = fixture(t);
   const worker = f.add('worker');
   const code = `const u = require(${JSON.stringify(require.resolve('../skills/orchestrator/scripts/updates'))});
     const [file, session] = process.argv.slice(1); const b = u.bind(file, 'owner-pane', session);
-    u.configure(file, 'resume'); u.tick(file); u.consume(file, b, 'owner-pane', session);`;
+    u.configure(file, 'resume'); u.tick(file); u.consume(file, b, 'owner-pane', session, Date.now(), () => {});`;
   const processFixture = spawnSync(process.execPath, ['-e', code, f.file, f.session], { encoding: 'utf8' });
   assert.equal(processFixture.status, 0, processFixture.stderr);
   assert.equal(updates.tick(f.file, Date.now() + 600_000), 'paused or unbound');
@@ -194,7 +208,7 @@ test('a same-process session switch revokes the signal even if shutdown cannot l
   const binding = updates.bind(f.file, f.owner.pane_id, f.session);
   updates.configure(f.file, 'resume');
   updates.tick(f.file);
-  updates.consume(f.file, binding, f.owner.pane_id, f.session);
+  updates.consume(f.file, binding, f.owner.pane_id, f.session, Date.now(), () => {});
   const { DatabaseSync } = require('node:sqlite');
   const held = new DatabaseSync(`${f.file}.updates.db`);
   try {

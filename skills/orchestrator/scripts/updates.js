@@ -189,13 +189,16 @@ function consume(file, binding, pane, sessionFile, now = Date.now(), publish) {
   // between verification and the synchronous Pi append. Claim the pulse in
   // the sidecar before publishing, so neither a crash nor a competing wake can replay it.
   return withRecord(file, record => store.transaction(record, () => {
-    const entry = claimPulse(file, binding, pane, sessionFile, now, record);
-    if (!entry || !publish) return entry;
+    const pulse = claimPulse(file, binding, pane, sessionFile, now, record);
+    if (!pulse) return null;
     return withState(file, db => store.transaction(db, () => {
       const s = status(db);
-      if (s.paused || s.binding !== binding.token || s.last_tick !== entry.pulse || s.outcome !== 'claimed for chat' || !hasSignal(file, s)) return null;
+      if (s.paused || s.binding !== binding.token || s.last_tick !== pulse || s.outcome !== 'claimed for chat' || !hasSignal(file, s)) return null;
+      const entry = { pulse, text: stageDigest(db, s, record, now) };
+      // The requests become visible only on successful append. A failed
+      // append rolls them back; the pulse itself was already claimed.
       publish(entry);
-      db.prepare("UPDATE schedule SET delivered = ?, outcome = 'delivered to Pi chat' WHERE id = 1").run(entry.pulse);
+      db.prepare("UPDATE schedule SET delivered = ?, outcome = 'delivered to Pi chat' WHERE id = 1").run(pulse);
       return entry;
     }));
   }, 'updates-publish'));
@@ -214,33 +217,36 @@ function claimPulse(file, binding, pane, sessionFile, now, record) {
       db.exec("UPDATE schedule SET pulse = NULL, outcome = 'expired while waiting for owner' WHERE id = 1");
       return null;
     }
-    const open = record.prepare("SELECT * FROM sessions WHERE status = 'open' ORDER BY id").all();
-    const decisions = record.prepare('SELECT action, session_id, reason, outcome FROM decisions WHERE at > ? ORDER BY id DESC LIMIT 5')
-      .all(new Date(s.delivered || now - s.minutes * MINUTE).toISOString());
-    const previous = new Map(db.prepare('SELECT * FROM requests').all().map(r => [r.worker, r]));
-    const rows = open.map(row => {
-      const current = previous.get(row.id);
-      previous.delete(row.id);
-      const g = generation(row);
-      let request = current?.generation === g ? current : null;
-      if (row.pane_id && row.launch_token && row.native_session_id && ['pi', 'claude'].includes(row.harness)) {
-        if (!request || request.replied >= request.asked || now - request.asked >= 24 * 60 * MINUTE) {
-          // Keep the previous reply for display while the next request waits.
-          request = { ...request, worker: row.id, generation: g, token: randomUUID(), asked: now, offered: null };
-          db.prepare('INSERT OR REPLACE INTO requests VALUES (?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, g, request.token, now, null, request.replied ?? null, request.report ?? null);
-          return { row, request };
-        }
-      } else {
-        db.prepare('DELETE FROM requests WHERE worker = ?').run(row.id);
-        request = null;
-      }
-      return { row, request };
-    });
-    for (const id of previous.keys()) db.prepare('DELETE FROM requests WHERE worker = ?').run(id);
     db.exec("UPDATE schedule SET pulse = NULL, outcome = 'claimed for chat' WHERE id = 1");
-    return { pulse: s.pulse, text: digest(rows, decisions, now, s.minutes) };
+    return s.pulse;
   }));
+}
+
+function stageDigest(db, s, record, now) {
+  const open = record.prepare("SELECT * FROM sessions WHERE status = 'open' ORDER BY id").all();
+  const decisions = record.prepare('SELECT action, session_id, reason, outcome FROM decisions WHERE at > ? ORDER BY id DESC LIMIT 5')
+    .all(new Date(s.delivered || now - s.minutes * MINUTE).toISOString());
+  const previous = new Map(db.prepare('SELECT * FROM requests').all().map(r => [r.worker, r]));
+  const rows = open.map(row => {
+    const current = previous.get(row.id);
+    previous.delete(row.id);
+    const g = generation(row);
+    let request = current?.generation === g ? current : null;
+    if (row.pane_id && row.launch_token && row.native_session_id && ['pi', 'claude'].includes(row.harness)) {
+      if (!request || request.replied >= request.asked || now - request.asked >= 24 * 60 * MINUTE) {
+        // Keep the previous reply for display while the next request waits.
+        request = { ...request, worker: row.id, generation: g, token: randomUUID(), asked: now, offered: null };
+        db.prepare('INSERT OR REPLACE INTO requests VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(row.id, g, request.token, now, null, request.replied ?? null, request.report ?? null);
+      }
+    } else {
+      db.prepare('DELETE FROM requests WHERE worker = ?').run(row.id);
+      request = null;
+    }
+    return { row, request };
+  });
+  for (const id of previous.keys()) db.prepare('DELETE FROM requests WHERE worker = ?').run(id);
+  return digest(rows, decisions, now, s.minutes);
 }
 
 function worker(file, identity, reply, now = Date.now()) {
