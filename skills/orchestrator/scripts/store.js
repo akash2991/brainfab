@@ -7,6 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 
 const SCHEMA_VERSION = 5;
@@ -336,8 +337,55 @@ function recentEvents(db, sessionId, limit = 10) {
 // reached the worker). An unknown entry is never resent or dropped on its
 // own; the orchestrator settles it. `sending` is written just before a
 // submission, so ordinary work found in that state is unknown. A status
-// probe is not work: its own claim records the waiting process, and the
+// probe is not work: its own claim records the waiting caller, and the
 // orchestrator can abandon it separately without touching user prompts.
+
+// Each status caller holds a non-expiring SQLite write lock on its own local
+// companion file, not on the session record. The kernel releases it even on
+// SIGKILL. A PID recycled by the OS cannot inherit it.
+function probeCallerFile(record, caller) {
+  if (typeof caller !== 'string' || !/^[a-f0-9-]{36}$/.test(caller)) throw new Error('invalid status probe caller identity');
+  return `${fs.realpathSync(record)}.probe-${caller}`;
+}
+
+function startProbeCaller(record) {
+  const id = randomUUID();
+  const file = probeCallerFile(record, id);
+  const { DatabaseSync } = loadSqlite();
+  fs.closeSync(fs.openSync(file, 'wx', 0o600));
+  let lock;
+  try {
+    lock = new DatabaseSync(file);
+    lock.exec('BEGIN IMMEDIATE');
+  } catch (err) {
+    lock?.close();
+    removeProbeCaller(record, id);
+    throw err;
+  }
+  return { id, close: () => lock.close() };
+}
+
+function probeCallerState(record, caller) {
+  let lock;
+  try {
+    const file = pathToFileURL(probeCallerFile(record, caller));
+    // Never recreate a missing marker; it isn't proof its caller ended.
+    file.searchParams.set('mode', 'rw');
+    const { DatabaseSync } = loadSqlite();
+    lock = new DatabaseSync(file.href);
+    lock.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE');
+    return 'ended';
+  } catch (err) {
+    return err.errcode === 5 ? 'active' : 'unverified'; // SQLITE_BUSY
+  } finally {
+    lock?.close();
+  }
+}
+
+function removeProbeCaller(record, caller) {
+  if (!caller) return;
+  try { fs.rmSync(probeCallerFile(record, caller), { force: true }); } catch { /* cleanup only */ }
+}
 
 function queueOf(row) {
   try { return row?.pending ? JSON.parse(row.pending) : []; } catch { return []; }
@@ -514,6 +562,7 @@ function recordHookEvent(db, sessionId, event) {
 module.exports = {
   open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot, routingMatches, queueMatches,
   addEvent, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor, recentPrompts, promptCount, recentEvents, recordHookEvent,
-  pendingOf, probeOf, setPending, claimPrompt, finishPrompt, settleUnknown, dropProbe, getOwner, sameOwner, claimOwner, releaseOwner,
+  pendingOf, probeOf, setPending, claimPrompt, finishPrompt, settleUnknown, dropProbe, startProbeCaller, probeCallerState, removeProbeCaller,
+  getOwner, sameOwner, claimOwner, releaseOwner,
   setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
 };

@@ -962,7 +962,7 @@
           ""
         ],
         [
-          "Validate the status probe timeout before contacting Herdr or claiming; wait for the turn and report it ended only on success. Refuse another claim while the probe is live or unconfirmed; let only the current owner discard an abandoned probe without modifying work prompts",
+          "Before opening the record or contacting Herdr, reject a status probe when its wait plus transport margin exceeds the local Herdr deadline. Report the turn ended only on success. Track the caller by its own local lock, refuse routing while the probe remains, and let only the current owner discard the exact abandoned claim without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

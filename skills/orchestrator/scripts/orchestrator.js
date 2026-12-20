@@ -42,6 +42,7 @@ const ACCEPTED = new Set(['timeout', 'agent_prompt_stalled']);
 const PROMPT_WAIT_MS = 300000;
 const NOT_SENT = new Set(['agent_blocked', 'agent_not_found', 'pane_not_found', 'agent_not_ready']);
 const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS) || 330000;
+const STATUS_TRANSPORT_MARGIN_MS = 1000;
 const HOOK_BUSY_MS = { claude: 1500, pi: 5000 };
 const EXIT = { error: 1, usage: 2, lock: 3 };
 
@@ -167,7 +168,7 @@ function herdr(args) {
     try { parsed = JSON.parse(detail); } catch { /* not JSON */ }
     const failure = new CliError(`herdr ${args.slice(0, 2).join(' ')} failed: ${parsed && parsed.error ? parsed.error.message : detail}`);
     // A local timeout is not Herdr's: nothing says whether the request landed.
-    failure.herdrCode = parsed && parsed.error ? parsed.error.code : (err.code === 'ETIMEDOUT' ? 'local_timeout' : 'failed');
+    failure.herdrCode = err.code === 'ETIMEDOUT' ? 'local_timeout' : (parsed?.error?.code || 'failed');
     throw failure;
   }
   let json;
@@ -338,7 +339,7 @@ function candidates(db, opts) {
   return scored.slice(0, Number(opts.limit || 10));
 }
 
-function describe(c) {
+function describe(c, file) {
   const r = c.row;
   const runtime = [r.harness, r.model, r.effort].filter(Boolean).join(' ');
   const placement = c.live === 'closed' ? 'tab closed' : c.live === 'unknown' ? 'live state unverified' : `tab live (${c.live})`;
@@ -359,7 +360,7 @@ function describe(c) {
   if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r, c.gone)}`);
   if (r.status === 'superseded') lines.push('  superseded by a newer session');
   const probe = store.probeOf(r);
-  if (probe) lines.push(`  ${probeNote(r, probe)}`);
+  if (probe) lines.push(`  ${probeNote(file, r, probe)}`);
   const held = store.pendingOf(r);
   const unknown = held.filter(e => e.state === 'unknown').length;
   if (unknown) lines.push(`  ${unknown} prompt(s) of unknown delivery${probe ? '' : `: check the worker, then settle S${r.id} --resend or --drop`}`);
@@ -540,27 +541,29 @@ const unrecordedPaneNote = err => `No agent was started by this command. Verify 
 const holdsExactRequest = (held, id, request) => held.some(e =>
   e.request !== undefined ? e.request === request : e.text === `[orchestrator S${id}] ${request}`);
 
-// An owner pane can issue several commands: the pane is not a liveness
-// check for the particular CLI waiting on this RPC. Check the local PID;
-// anything but definitive absence is conservatively treated as still live.
-function probeInFlight(entry) {
-  if (entry.state !== 'sending') return false;
-  try { process.kill(entry.probe.pid, 0); return true; } catch (err) { return err.code !== 'ESRCH'; }
+function probeState(file, entry) {
+  if (entry.state !== 'sending') return 'ended';
+  if (Object.hasOwn(entry.probe, 'caller')) return store.probeCallerState(file, entry.probe.caller);
+  // Legacy probes have only a PID. Do not infer abandonment on upgrade.
+  const pid = entry.probe.pid;
+  if (!Number.isInteger(pid) || pid <= 0) return 'unverified';
+  try { process.kill(pid, 0); return 'active'; } catch (err) { return err.code === 'ESRCH' ? 'ended' : 'unverified'; }
 }
 
-function probeNote(row, entry) {
-  if (probeInFlight(entry)) return `status probe in progress (caller PID ${entry.probe.pid}); use status S${row.id} without --ask and wait for the existing call, do not settle or repeat it`;
+function probeNote(file, row, entry, state = probeState(file, entry)) {
+  if (state === 'active') return `status probe in progress (caller PID ${entry.probe.pid}); use status S${row.id} without --ask and wait for the existing call, do not settle or repeat it`;
+  if (state === 'unverified') return `cannot verify the status probe caller has ended; use status S${row.id} without --ask, do not settle or repeat it`;
   return `status probe interrupted or unconfirmed; do not repeat --ask. Once the previous Herdr prompt call for pane ${entry.probe.pane} has ended ` +
     `and you have checked the worker, run settle S${row.id} --drop-probe (only discards the status check)`;
 }
 
-function requireNoProbe(row) {
+function requireNoProbe(file, row) {
   const probe = store.probeOf(row);
-  if (probe) throw new CliError(`S${row.id}: ${probeNote(row, probe)}`);
+  if (probe) throw new CliError(`S${row.id}: ${probeNote(file, row, probe)}`);
 }
 
-function requireSettled(row) {
-  requireNoProbe(row);
+function requireSettled(file, row) {
+  requireNoProbe(file, row);
   const unknown = store.pendingOf(row).filter(e => e.state === 'unknown');
   if (unknown.length) {
     throw new CliError(`S${row.id} holds ${unknown.length} prompt(s) whose delivery is unknown (an interrupted send): ` +
@@ -937,7 +940,7 @@ const commands = {
         reconciled: changes.skipped ? `skipped (${changes.skipped})` : `${changes.closed.length} closed, ${changes.adopted.length} adopted`,
         ...(changes.unchecked ? { reconcile_unchecked: changes.unchecked.join('; ') } : {}),
       }, opts);
-      if (!opts.json && open.length) print(`\n${candidates(db, { limit: 10 }).map(describe).join('\n\n')}`, opts);
+      if (!opts.json && open.length) print(`\n${candidates(db, { limit: 10 }).map(c => describe(c, file)).join('\n\n')}`, opts);
     });
   },
 
@@ -951,10 +954,10 @@ const commands = {
 
   find(argv) {
     const opts = parseArgs(argv, ['all', 'json']);
-    return withDb(opts, db => {
+    return withDb(opts, (db, file) => {
       const found = candidates(db, opts);
       if (opts.json) return print(found.map(c => ({ ...c.row, ...cleanupStatus(c.row), live: c.live, score: c.score, prompts: c.promptCount, last_prompts: c.prompts })), opts);
-      print(found.length ? found.map(describe).join('\n\n') : `no ${opts.all ? '' : 'open '}sessions`, opts);
+      print(found.length ? found.map(c => describe(c, file)).join('\n\n') : `no ${opts.all ? '' : 'open '}sessions`, opts);
     });
   },
 
@@ -1031,7 +1034,7 @@ const commands = {
       const owner = requireOwner(db);
       let row = getRow(db, id);
       requireOpen(row, 'resuming');
-      requireSettled(row);
+      requireSettled(file, row);
       row = clearForLaunch(db, row, owner);
       const held = store.pendingOf(row);
       if (!request && !held.length) throw usageError('--request is required: the session holds nothing to deliver');
@@ -1108,7 +1111,7 @@ const commands = {
       const owner = requireOwner(db);
       let row = getRow(db, id);
       requireOpen(row, 'relaunching');
-      requireSettled(row);
+      requireSettled(file, row);
       row = clearForLaunch(db, row, owner);
       const previous = { native_session_id: row.native_session_id, transcript_path: row.transcript_path };
       // The new identity is committed with its tab, and only if a worker may have started.
@@ -1149,24 +1152,26 @@ const commands = {
     if ([opts.resend, opts.drop, opts['drop-probe']].filter(Boolean).length !== 1) {
       throw usageError('pass exactly one of --resend or --drop, or use --drop-probe for an interrupted status check');
     }
-    return withDb(opts, db => {
+    return withDb(opts, (db, file) => {
       if (opts['drop-probe']) {
         const owner = requireOwner(db);
         const row = getRow(db, id);
         const probe = store.probeOf(row);
         if (!probe) throw new CliError(`S${id} has no status probe to discard`);
-        if (probeInFlight(probe)) throw new CliError(`S${id}: ${probeNote(row, probe)}`);
+        const state = probeState(file, probe);
+        if (state !== 'ended') throw new CliError(`S${id}: ${probeNote(file, row, probe, state)}`);
         store.transaction(db, () => {
           if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
           if (!store.dropProbe(db, getRow(db, id), probe.claim_id)) throw new CliError(`S${id}'s status probe changed; check status again`);
         }, 'settle-probe');
+        store.removeProbeCaller(file, probe.probe.caller);
         logEvent(db, id, 'settled-probe', 'discarded only the status probe');
         return print({ session: `S${id}`, settled: 'status probe discarded; user prompts unchanged' }, opts);
       }
       const { count, status } = store.transaction(db, () => {
         requireOwner(db);
         const row = getRow(db, id);
-        requireNoProbe(row);
+        requireNoProbe(file, row);
         const count = store.settleUnknown(db, row, opts.resend);
         if (!count) throw new CliError(`S${id} has no prompt of unknown delivery`);
         return { count, status: row.status };
@@ -1182,11 +1187,11 @@ const commands = {
   deliver(argv) {
     const opts = parseArgs(argv, ['json']);
     const id = sessionArg(opts);
-    return withDb(opts, db => {
+    return withDb(opts, (db, file) => {
       const owner = requireOwner(db);
       const row = getRow(db, id);
       requireOpen(row, 'delivering to');
-      requireSettled(row);
+      requireSettled(file, row);
       if (!store.pendingOf(row).length) throw new CliError(`S${id} has no held prompt`);
       const pane = paneInfo(row.pane_id);
       if (!isLive(row, pane)) throw new CliError(`S${id} has no live worker; resume it to carry its held prompts. If its earlier pane still exists without a worker, ${manualClose}`);
@@ -1215,13 +1220,13 @@ const commands = {
     const id = sessionArg(opts);
     const request = required(opts, 'request');
     const reason = required(opts, 'reason');
-    return withDb(opts, db => {
+    return withDb(opts, (db, file) => {
       const owner = requireOwner(db);
       const row = getRow(db, id);
       requireOpen(row, 'messaging');
-      requireNoProbe(row);
+      requireNoProbe(file, row);
       if (!isLive(row, paneInfo(row.pane_id))) throw new CliError(`S${id} has no live tab; use resume S${id} --request with this request, which carries it: nothing was kept`);
-      requireSettled(row);
+      requireSettled(file, row);
       if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; run deliver S${id} before sending more`);
       print(decided(db, { request, action: 'send', sessionId: id, considered: opts.considered, reason }, () => {
         const sent = deliverPending(db, row, owner, { text: `[orchestrator S${id}] ${request}` });
@@ -1241,15 +1246,23 @@ const commands = {
     const opts = parseArgs(argv, ['ask', 'json']);
     const id = sessionArg(opts);
     const wait = opts.ask ? Number(opts.timeout ?? PROMPT_WAIT_MS) : null;
-    if (opts.ask && (!Number.isSafeInteger(wait) || wait <= 0)) {
-      throw usageError('--timeout must be a positive integer in milliseconds');
+    if (opts.ask) {
+      if (!Number.isSafeInteger(wait) || wait <= 0) throw usageError('--timeout must be a positive integer in milliseconds');
+      if (!Number.isSafeInteger(HERDR_TIMEOUT_MS) || HERDR_TIMEOUT_MS <= 0) {
+        throw usageError('the local Herdr deadline (ORCHESTRATOR_HERDR_TIMEOUT_MS) must be a positive integer in milliseconds');
+      }
+      const maxWait = HERDR_TIMEOUT_MS - STATUS_TRANSPORT_MARGIN_MS;
+      if (wait > maxWait) {
+        throw usageError(`status --ask wait of ${wait} ms does not fit the local Herdr deadline (${HERDR_TIMEOUT_MS} ms): ` +
+          `reserve ${STATUS_TRANSPORT_MARGIN_MS} ms for transport${maxWait > 0 ? `; use --timeout ${maxWait} or less` : ''}`);
+      }
     }
-    return withDb(opts, db => {
+    return withDb(opts, (db, file) => {
       let row = getRow(db, id);
       const owner = opts.ask ? requireOwner(db) : null;
       if (opts.ask) {
         requireOpen(row, 'asking for status from');
-        requireNoProbe(row);
+        requireNoProbe(file, row);
       }
       let pane = null;
       let gone = false;
@@ -1266,16 +1279,26 @@ const commands = {
         if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
           asked = `no: the worker is ${pane.agent_status}`;
         } else {
-          const claim = store.claimPrompt(db, row, owner, { probe: { pid: process.pid, pane: row.pane_id },
-            text: `[orchestrator S${id}] Status check from the user: update the record with ` +
-              '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
-          if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
-          else {
-            const sent = submitClaim(db, claim, { wait, discardIfRefused: true });
-            asked = !sent.settled ? 'check the record: the status probe claim changed'
-              : sent.state === 'pending' ? `no: ${sent.error}`
-                : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
-                  : sent.error ? `yes, but ${sent.error}` : 'yes, and its turn ended';
+          const caller = store.startProbeCaller(file);
+          let finished = false;
+          try {
+            const claim = store.claimPrompt(db, row, owner, { probe: { caller: caller.id, pid: process.pid, pane: row.pane_id },
+              text: `[orchestrator S${id}] Status check from the user: update the record with ` +
+                '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
+            if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
+            else {
+              const sent = submitClaim(db, claim, { wait, discardIfRefused: true });
+              asked = !sent.settled ? 'check the record: the status probe claim changed'
+                : sent.state === 'pending' ? `no: ${sent.error}`
+                  : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
+                    : sent.error ? `yes, but ${sent.error}` : 'yes, and its turn ended';
+            }
+            finished = true;
+          } finally {
+            caller.close();
+            // A failed settlement may leave a sending claim. Keep its marker
+            // so the next owner command can establish that the caller ended.
+            if (finished) store.removeProbeCaller(file, caller.id);
           }
         }
         row = getRow(db, id);
@@ -1286,12 +1309,12 @@ const commands = {
       const liveState = live ? (pane.agent_status || 'live') : cleanupDeferred(row) && !gone ? 'unknown' : 'closed';
       const probe = store.probeOf(row);
       if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(cleanupDeferred(row) && gone ? { note: cleanupNote(row, true) } : {}),
-        live: liveState, asked, ...(probe ? { status_probe: probeNote(row, probe) } : {}), prompts, events, decisions }, opts);
+        live: liveState, asked, ...(probe ? { status_probe: probeNote(file, row, probe) } : {}), prompts, events, decisions }, opts);
       const c = { row, prompts, gone, live: liveState, score: null, promptCount: store.promptCount(db, id) };
       print([
         ...(asked ? [`asked: ${asked}`] : []),
         `summary last reported: ${row.summary_at ? ago(row.summary_at) : 'never'}`,
-        describe(c),
+        describe(c, file),
         prompts.length ? `  recent prompts:\n${prompts.map(p => `    ${ago(p.at)} (${p.source}): ${oneLine(p.text)}`).join('\n')}` : '',
         events.length ? `  events: ${events.map(e => `${e.kind} ${ago(e.at)}`).join(', ')}` : '',
         decisions.length ? `  decisions:\n${decisions.map(d => `    ${ago(d.at)} ${d.action} -> ${d.outcome ? oneLine(d.outcome, 160) : 'no outcome recorded'}`).join('\n')}` : '',
@@ -1473,7 +1496,7 @@ Current worker launch in its original recorded pane only:
 
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
 new, resume, relaunch, deliver, and status --ask can wait minutes; give them a ten-minute tool timeout.
-status --ask waits up to five minutes by default in Herdr; --timeout takes a positive integer in milliseconds.
+status --ask defaults to a ${PROMPT_WAIT_MS} ms Herdr wait. The wait must be a positive integer and leave ${STATUS_TRANSPORT_MARGIN_MS} ms for\ntransport within the local deadline (330000 ms by default; ORCHESTRATOR_HERDR_TIMEOUT_MS overrides it).
 While a probe is running, read status without --ask; don't settle or repeat the probe.
 A value of - reads it from stdin. --json prints JSON. --db overrides the record path.`;
 

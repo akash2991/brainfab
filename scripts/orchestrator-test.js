@@ -15,7 +15,7 @@ const { main, score, tabLabel, harnessArgs, claudeSettings, projectRoot } = requ
 
 // A fake `herdr` that keeps panes and agents in a JSON file. Read-only calls do
 // not write it, so concurrent orchestrators can share it. `promptPlan` scripts
-// the outcome of successive prompts: ok, stall, timeout, reject, or hang.
+// the outcome of successive prompts, including ambiguous transport failures.
 const FAKE_HERDR = `#!/usr/bin/env node
 const fs = require('fs');
 const { execSync } = require('child_process');
@@ -120,6 +120,11 @@ if (group === 'pane' && verb === 'get') {
   s.prompts.push({ pane: args[2], text: args[3], wait });
   if (step.startsWith('hang')) { save(); const end = Date.now() + Number(step.split(':')[1]); while (Date.now() < end) {} process.exit(0); }
   if (step === 'stall') fail('agent_prompt_stalled', 'no working state observed');
+  if (step === 'timeoutThenHang') {
+    save();
+    fs.writeSync(1, JSON.stringify({ id: 'fake', error: { code: 'timeout', message: 'timed out' } }));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
+  }
   if (step === 'timeout') fail('timeout', 'timed out');
   if (wait && s.holdPromptWait) {
     save(); hold(); fs.writeFileSync(file + '.finished', '');
@@ -2788,19 +2793,75 @@ test('status --ask rejects invalid timeouts before any claim or Herdr call', () 
   } finally { t.cleanup(); }
 });
 
+test('status --ask reserves transport time inside the effective local Herdr deadline', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const env = { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1250' };
+    const before = t.row(1);
+    const trace = t.trace();
+    const files = fs.readdirSync(path.dirname(t.db));
+    const nonexistent = path.join(t.dir, 'never-opened', 'orchestrator.db');
+    for (const [args, overrides, deadline] of [
+      [['--timeout', '251'], env, 1250], // under the local ceiling, but inside the margin
+      [['--timeout', '1251'], env, 1250],
+      [[], env, 1250], // even the five-minute default cannot fit here
+      [['--timeout', '251', '--db', nonexistent], env, 1250],
+      [['--timeout', '600000'], {}, 330000],
+    ]) {
+      const result = t.run(['status', 'S1', '--ask', ...args], overrides);
+      assert.strictEqual(result.status, 2, result.stderr);
+      assert.match(result.stderr, new RegExp(`does not fit the local Herdr deadline \\(${deadline} ms\\).*reserve 1000 ms`));
+      assert.strictEqual(result.stdout, '');
+    }
+    assert.deepStrictEqual(t.trace(), trace, 'no Herdr call was made');
+    assert.deepStrictEqual(t.row(1), before, 'the queue was never claimed');
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'no probe marker was made');
+    assert.ok(!fs.existsSync(path.dirname(nonexistent)), 'the record was not opened');
+
+    const result = json(t.run(['status', 'S1', '--ask', '--timeout', '250', '--json'], env));
+    assert.strictEqual(result.asked, 'yes, and its turn ended');
+    assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '250']);
+    assert.strictEqual(t.row(1).pending, null);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'completed markers are removed');
+  } finally { t.cleanup(); }
+});
+
+test('a genuine local transport timeout leaves a status probe unconfirmed even with Herdr output', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    t.patchHerdr(s => { s.promptPlan = ['timeoutThenHang']; });
+    const unclear = json(t.run(['status', 'S1', '--ask', '--timeout', '250', '--json'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1250' }));
+    assert.match(unclear.asked, /^unconfirmed:/);
+    assert.match(unclear.status_probe, /settle S1 --drop-probe/);
+    assert.strictEqual(store.probeOf(t.row(1)).state, 'unknown');
+    assert.strictEqual(t.herdrState().prompts.filter(p => p.text.includes('Status check')).length, 1, 'the fake accepted the probe');
+    const trace = t.trace();
+    assert.match(t.run(['status', 'S1', '--ask']).stderr, /settle S1 --drop-probe/);
+    assert.deepStrictEqual(t.trace(), trace, 'the ambiguous request was not retried');
+    ok(t.run(['settle', 'S1', '--drop-probe']));
+    assert.strictEqual(t.row(1).pending, null);
+  } finally { t.cleanup(); }
+});
+
 test('a live status probe does not block reads or invite settlement, resend, or work loss', async () => {
   const t = setup();
   try {
     ok(t.run(['start']));
     ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
     t.patchHerdr(s => { s.holdPromptWait = true; });
-    const { result } = t.startCommand(['status', 'S1', '--ask', '--timeout', '12345']);
+    const { result } = t.startCommand(['status', 'S1', '--ask', '--timeout', '1']);
     const send = ['send', 'S1', '--request', 'real work', '--reason', 'r'];
     const quick = { timeout: 2000 }; // A concurrent CLI must not wait on the paused Herdr call.
     try {
       assert.ok(waitFor(t.lookupStarted), 'the probe reached Herdr and is waiting');
-      assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '12345']);
+      assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '1']);
       assert.strictEqual(store.probeOf(t.row(1)).state, 'sending');
+      assert.ok(store.probeOf(t.row(1)).probe.caller, 'the caller has its own identity');
+      // The requested wait has elapsed, but the fake Herdr call is still active.
       const read = ok(t.run(['status', 'S1'], {}, undefined, quick)).stdout;
       assert.match(read, /status probe in progress[\s\S]*without --ask[\s\S]*do not settle or repeat it/);
       assert.doesNotMatch(read, /interrupted|of unknown delivery/);
@@ -2822,7 +2883,7 @@ test('a live status probe does not block reads or invite settlement, resend, or 
   } finally { t.cleanup(); }
 });
 
-test('after a killed status caller, drop only the probe and deliver held work once', async () => {
+test('after a killed status caller and simulated PID reuse, drop only the probe and deliver held work once', async () => {
   const t = setup();
   try {
     ok(t.run(['start']));
@@ -2837,7 +2898,12 @@ test('after a killed status caller, drop only the probe and deliver held work on
       assert.ok(child.kill('SIGKILL'));
       assert.strictEqual((await result).signal, 'SIGKILL');
       assert.strictEqual(t.waitFinished(), false, 'the prompt RPC outlives the caller');
-      t.patchRow(1, { pending: JSON.stringify([...JSON.parse(t.row(1).pending), work]) });
+      const probe = store.probeOf(t.row(1));
+      assert.strictEqual(probe.probe.pid, child.pid);
+      // Pin the old PID field to this unrelated, live test runner rather than
+      // waiting for the OS to recycle the number. Keep the dead caller's ID.
+      probe.probe.pid = process.pid;
+      t.patchRow(1, { pending: JSON.stringify([probe, work]) });
       const status = ok(t.run(['status', 'S1'])).stdout;
       assert.match(status, /status probe interrupted[\s\S]*do not repeat --ask[\s\S]*previous Herdr prompt call[\s\S]*settle S1 --drop-probe/);
       assert.match(status, /1 prompt\(s\) held/);
@@ -2852,13 +2918,68 @@ test('after a killed status caller, drop only the probe and deliver held work on
       await result;
       assert.ok(waitFor(t.waitFinished), 'the orphaned fake Herdr call ended');
     }
+    assert.strictEqual(t.run(['settle', 'S1', '--drop-probe'], { HERDR_PANE_ID: 'w1:other' }).status, 3);
     assert.match(ok(t.run(['settle', 'S1', '--drop-probe'])).stdout, /status probe discarded; user prompts unchanged/);
+    assert.ok(!fs.readdirSync(path.dirname(t.db)).some(name => name.includes('.probe-')));
     assert.deepStrictEqual(store.pendingOf(t.row(1)), [work]);
     assert.match(ok(t.run(['status', 'S1'])).stdout, /run deliver S1/);
     ok(t.run(['deliver', 'S1']));
     assert.strictEqual(t.herdrState().prompts.filter(p => p.text === work.text).length, 1);
     assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
     assert.strictEqual(t.row(1).pending, null);
+  } finally { t.cleanup(); }
+});
+
+for (const change of ['replacement probe', 'new claim by the same owner pane']) {
+  test(`dropping an abandoned probe cannot race past a ${change}`, async () => {
+    const t = setup();
+    let replacement;
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      const abandoned = store.startProbeCaller(t.db);
+      abandoned.close();
+      const probe = { text: 'Status check', state: 'sending', claim_id: crypto.randomUUID(),
+        probe: { caller: abandoned.id, pid: process.pid, pane: t.row(1).pane_id } };
+      const work = held('held work');
+      const pending = JSON.stringify([probe, work]);
+      t.patchRow(1, { pending });
+      const trace = t.trace();
+      const owner = t.owner();
+      let expected = pending;
+      let sql = "UPDATE owner SET claim_id = 'new-owner-claim' WHERE id = 1";
+      if (change === 'replacement probe') {
+        replacement = store.startProbeCaller(t.db);
+        expected = JSON.stringify([{ ...probe, claim_id: crypto.randomUUID(), probe: { ...probe.probe, caller: replacement.id } }, work]);
+        sql = `UPDATE sessions SET pending = '${expected}', pending_rev = pending_rev + 1 WHERE id = 1`;
+      }
+      const status = await inCliEnv(t.env, () => raced(t, sql, 'settle-probe', () => main(['settle', 'S1', '--drop-probe'])));
+      assert.strictEqual(status, replacement ? 1 : 3);
+      assert.strictEqual(t.row(1).pending, expected);
+      assert.strictEqual(t.owner().pane_id, owner.pane_id);
+      assert.strictEqual(t.owner().claim_id, replacement ? owner.claim_id : 'new-owner-claim');
+      assert.deepStrictEqual(t.trace(), trace, 'settlement never contacts Herdr');
+      assert.ok(!t.events(1).includes('settled-probe'));
+    } finally { replacement?.close(); t.cleanup(); }
+  });
+}
+
+test('status probe settlement fails closed for legacy live PIDs or unverified caller markers', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const work = held('held work');
+    const probe = { text: 'Status check', state: 'sending', claim_id: crypto.randomUUID(),
+      probe: { pid: process.pid, pane: t.row(1).pane_id } };
+    for (const [caller, message] of [[undefined, /status probe in progress/], [crypto.randomUUID(), /cannot verify the status probe caller/]]) {
+      const pending = JSON.stringify([{ ...probe, probe: { ...probe.probe, caller } }, work]);
+      t.patchRow(1, { pending });
+      const refused = t.run(['settle', 'S1', '--drop-probe']);
+      assert.strictEqual(refused.status, 1);
+      assert.match(refused.stderr, message);
+      assert.strictEqual(t.row(1).pending, pending);
+    }
   } finally { t.cleanup(); }
 });
 
