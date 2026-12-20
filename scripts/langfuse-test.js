@@ -185,6 +185,38 @@ test('user bootstrap and legacy-user-package removal require explicit option', t
   for (const [, args] of calls) assert.ok(!args.includes('--approve') && !args.includes('--api-key'));
 });
 
+test('Pi bootstrap stops before the next mutation when removal overlaps a consent or settings edit', async t => {
+  for (const [edit, secondRemoval] of [['consent', false], ['consent', true], ['Claude local settings', true]]) {
+    await t.test(`${edit}, before ${secondRemoval ? 'next removal' : 'install'}`, sub => {
+      const f = fixture(sub); runtime(f.target);
+      const profile = path.join(f.options.agentDir, 'settings.json');
+      const remaining = secondRemoval ? ['npm:@langfuse/pi-observability-plugin@0.1.1', 'npm:keep'] : ['npm:keep'];
+      write(profile, { theme: 'before', packages: [LEGACY_PI_PACKAGE, ...remaining] });
+      const piCalls = [];
+      const native = runner();
+      const changedFile = edit === 'consent' ? markerPath(f.target) : path.join(f.target, '.claude/settings.local.json');
+      const profileAfterRemoval = `{"packages":${JSON.stringify(remaining)},"theme":"edit during removal"}\n`;
+      let changedBytes;
+      const run = (command, args, options) => {
+        if (command !== 'pi') return native(command, args, options);
+        piCalls.push(args);
+        assert.deepEqual(piCalls, [['remove', LEGACY_PI_PACKAGE]], 'no subsequent removal or install');
+        write(profile, profileAfterRemoval);
+        if (edit === 'consent') assert.equal(json(changedFile).enabled, true);
+        const changed = edit === 'consent' ? { ...json(changedFile), enabled: false } : { fixture: 'local settings edit' };
+        changedBytes = `${JSON.stringify(changed, null, 2)}\n`;
+        write(changedFile, changedBytes);
+        return { status: 0 };
+      };
+      assert.throws(() => installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }),
+        error => error.code === 'NATIVE_SETTINGS_CONFLICT' && error.message.includes(changedFile));
+      assert.deepEqual(piCalls, [['remove', LEGACY_PI_PACKAGE]]);
+      assert.equal(fs.readFileSync(changedFile, 'utf8'), changedBytes, 'preserve the newer bytes exactly');
+      assert.equal(fs.readFileSync(profile, 'utf8'), profileAfterRemoval, 'do not restore the previous profile');
+    });
+  }
+});
+
 test('Pi bootstrap success verifies the personal declaration, not a project filter overriding selection', t => {
   const f = fixture(t); runtime(f.target);
   const bootstrap = path.join(f.home, '.cache/agent-brain/bootstrap');

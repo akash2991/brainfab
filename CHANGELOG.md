@@ -17,6 +17,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Telemetry registration refuses unsupported hook formats or non-object settings merges before writing. Summaries ignore malformed act and target lists without losing the rest of the history. Pi silently skips telemetry when its registry or event mapping is invalid.
 - FAC-57 — Plain `pull --langfuse` refuses a known legacy Pi exporter in the selected personal profile instead of claiming an empty project delta disables it. Pull keeps and checks initial native settings snapshots across no-op stages without rewriting unchanged files. Pi manual compaction cancels only the pending idle gap.
 - FAC-57 — Pull and `onboard` reject malformed telemetry event maps before writing settings, using the Pi adapter's exact event pairs and required shutdown. `--worktree-bootstrap` reports verified personal registration separately from unverified project selection, which project package settings can override.
+- FAC-57 — Telemetry preflight rejects unsupported Codex-schema native events and Antigravity's reserved `enabled` flag as a registry event, without changing unrelated project settings. Tracing setup checks consent and unaffected settings around every Pi package change and stops on drift without restoring stale settings.
 
 ## 2.1.0 - 2026-12-16
 

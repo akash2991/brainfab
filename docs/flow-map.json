@@ -1188,6 +1188,12 @@
           ""
         ],
         [
+          "Recheck the tracing marker and unaffected settings around each Pi removal or install; accept a fresh personal-profile snapshot without restoring stale bytes",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
           "After explicit Pi package setup, verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
           "det",
           "scripts/lib/langfuse.js",
@@ -1337,6 +1343,12 @@
       "steps": [
         [
           "Before planning a write, require an implemented hook format, a supported canonical event map, and a merged settings object; use the Pi adapter's event contract, including required shutdown",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Reject registry keys outside Codex 0.172.0's native event set or using Antigravity's reserved enabled flag; leave unrelated project settings alone",
           "det",
           "scripts/lib/telemetry-install.js",
           ""

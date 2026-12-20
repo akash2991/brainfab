@@ -2165,16 +2165,25 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
   const foreign = { tool: 'fixture', enabled: false };
   writeJson(path.join(target, '.claude/settings.json'), foreign);
   writeJson(path.join(target, '.pi/settings.json'), foreign);
+  const unknownCodex = { fixture: 'leave the unrelated key alone' };
+  const agyForeign = { Stop: [{ type: 'command', command: 'echo fixture' }] };
+  const codexFile = path.join(target, '.codex/hooks.json'), agyFile = path.join(target, '.agents/hooks.json');
+  writeJson(codexFile, { hooks: { FixtureShutdown: unknownCodex } });
+  writeJson(agyFile, { [install.ANTIGRAVITY_NAME]: { enabled: false }, project: agyForeign });
   for (const [name, eventMap, error] of [
     ['claude', ['tool', 'session.end'], /nonempty event map object/],
     ['claude', {}, /nonempty event map object/],
     ['claude', { ...claude, SessionEnd: { kind: 'session.end' } }, /supported canonical event strings/],
     ['claude', { ...claude, SessionEnd: 'fixture.unsupported' }, /supported canonical event strings/],
+    ['codex', { PostToolUse: 'tool', FixtureShutdown: 'session.end' }, /unsupported Codex 0\.172\.0 native event: "FixtureShutdown"/],
+    ['codex-like', { PostToolUse: 'tool', FixtureShutdown: 'session.end' }, /unsupported Codex 0\.172\.0 native event: "FixtureShutdown"/],
+    ['antigravity', { PostToolUse: 'tool', enabled: 'session.end' }, /Antigravity's reserved settings key "enabled"/],
     ['pi', { ...pi, session_shutdown: 'prompt' }, /invalid Pi event map/],
     ['pi', { tool_execution_end: 'tool' }, /invalid Pi event map/],
     ['pi', { ...pi, fixture_start: 'session.start' }, /invalid Pi event map/],
   ]) {
     const registry = structuredClone(stable);
+    if (name === 'codex-like') registry.harnesses[name] = { ...registry.harnesses.codex, config: '.fixture/hooks.json' };
     registry.harnesses[name].events = eventMap;
     writeJson(sourceRegistry, registry);
     writeJson(installedRegistry, registry);
@@ -2192,6 +2201,9 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
   const supported = cli(brain, ['pull', '--target', target]);
   assert.equal(supported.status, 0, supported.stderr);
   assert.deepEqual(install.readRegistry(target, install.TELEMETRY_PATH).registry, stable);
+  assert.deepEqual(readJson(codexFile).hooks.FixtureShutdown, unknownCodex);
+  assert.equal(readJson(agyFile)[install.ANTIGRAVITY_NAME].enabled, false);
+  assert.deepEqual(readJson(agyFile).project, agyForeign);
   const before = treeSnapshot(target);
   for (const name of ['claude', 'pi']) {
     const out = cli(brain, ['onboard', name, '--target', target]);

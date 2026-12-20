@@ -41,7 +41,8 @@ const SHARED_SETTINGS_FILES = new Map([
 ]);
 const RESERVED_DIR = /^(?:\.agent-brain|\.git|\.hg|\.svn|node_modules|\.claude-plugin)$/;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const usesCodexSchema = (name, entry) => name === 'codex' || entry.hookSchema === 'codex-0.172.0';
+const CODEX_HOOK_VERSION = '0.172.0';
+const usesCodexSchema = (name, entry) => name === 'codex' || entry.hookSchema === `codex-${CODEX_HOOK_VERSION}`;
 const CODEX_HOOK_EVENTS = new Set(['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
   'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt']);
 const COMMAND_EVENT_KINDS = new Set(['session.start', 'session.end', 'prompt', 'invoke', 'tool', 'tool.fail', 'permission',
@@ -128,6 +129,12 @@ function validateEventMap(name, entry) {
   for (const [native, kind] of pairs) {
     if (!native.trim() || !COMMAND_EVENT_KINDS.has(kind)) {
       throw new Error(`Harness ${name} event map must use native event names and supported canonical event strings`);
+    }
+    if (usesCodexSchema(name, entry) && !CODEX_HOOK_EVENTS.has(native)) {
+      throw new Error(`Harness ${name} event map uses an unsupported Codex ${CODEX_HOOK_VERSION} native event: ${JSON.stringify(native)}`);
+    }
+    if (entry.format === 'antigravity-hooks' && native === 'enabled') {
+      throw new Error(`Harness ${name} event map uses Antigravity's reserved settings key "enabled"`);
     }
   }
 }
@@ -452,7 +459,7 @@ function mergeClaudeHooks(settings, name, entry, dir, target) {
   const command = hookCommand(name, entry, dir, target);
   const owned = hook => ownsHook(hook, name, entry, target);
   for (const event of new Set([...Object.keys(hooks), ...Object.keys(entry.events)])) {
-    if (codex && !CODEX_HOOK_EVENTS.has(event) && !Object.hasOwn(entry.events, event)) continue;
+    if (codex && !CODEX_HOOK_EVENTS.has(event)) continue; // Leave unknown pre-existing settings untouched.
     const groups = Object.hasOwn(hooks, event) ? hooks[event] : [];
     if (!Array.isArray(groups)) throw new Error(`${entry.config} hooks.${event} must be an array`);
     for (const [index, group] of groups.entries()) {

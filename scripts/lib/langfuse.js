@@ -55,15 +55,19 @@ function validatePiSettings(settings) {
   }
 }
 
+function readPersonalPiProfile(target, file) {
+  // Pi may create the profile. Use a fresh project binding without following directory symlinks.
+  const scope = isWithin(target, file) ? projectSettingsScope(target) : null;
+  const snapshot = readProjectedSettings(scope, null, file, null);
+  if (snapshot.value) validatePiSettings(snapshot.value);
+  return snapshot;
+}
+
 function verifyPersonalPiBootstrap(target, settings, bootstrap) {
-  const file = settings.snapshots.globalPi.file;
   try {
-    // Pi can create the profile during install. Verify the resulting path without following
-    // project-directory symlinks or requiring its previously absent directories to stay absent.
-    const scope = isWithin(target, file) ? projectSettingsScope(target) : null;
-    const { value: current } = readProjectedSettings(scope, null, file, null);
+    const snapshot = readPersonalPiProfile(target, settings.snapshots.globalPi.file);
+    const current = snapshot.value;
     if (!current) throw new Error('Pi profile is missing');
-    validatePiSettings(current);
     if ((current.packages || []).some(entry => OLD_PI.test(sourceOf(entry)))) throw new Error('Legacy Pi package remains');
     // Pi stores local package paths relative to the user agent directory. Accept its usual
     // unfiltered form and an explicit exact inclusion; refuse ambiguous filters/duplicates.
@@ -81,6 +85,7 @@ function verifyPersonalPiBootstrap(target, settings, bootstrap) {
         ['bootstrap.js', '+bootstrap.js'].includes(extensions[0]));
       if (!enabled || !includesBootstrap) throw new Error('Enabled Pi bootstrap is not established');
     }
+    return snapshot;
   } catch (cause) {
     throw new Error('Pi profile did not verify an enabled tracing bootstrap without the legacy exporter after package setup. Reconcile the profile and retry.', { cause });
   }
@@ -305,22 +310,33 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
   if (writes.length) revalidate();
   if (options.worktreeBootstrap) {
     const commandOptions = { cwd: target, encoding: 'utf8', timeout: 120000, env: piEnvironment(settings.agentDir) };
+    const { globalPi, ...otherRoles } = settings.snapshots;
+    const file = globalPi.file;
+    const unaffected = [...expected.values()].filter(input => input.file !== file);
+    const otherPaths = [...unaffected, ...Object.values(otherRoles)].map(input => input.file);
+    const mutateProfile = (args, failure, readResult) => {
+      assertSeparateBootstrapProfile(file, otherPaths);
+      revalidate();
+      const result = run('pi', args, commandOptions);
+      // Only the separate personal profile is expected to change. Do not adopt a project
+      // consent or settings edit, and never restore stale bytes after a native command.
+      assertInitialSettings(unaffected);
+      if (result.error || result.status !== 0) throw new Error(failure);
+      const snapshot = readResult();
+      expected.set(file, { file, expected: snapshot.fingerprint, binding: snapshot.binding });
+      revalidate();
+    };
     for (const entry of settings.globalPi.packages || []) {
       const source = sourceOf(entry);
       if (typeof source === 'string' && OLD_PI.test(source)) {
-        const removed = run('pi', ['remove', source], commandOptions);
-        if (removed.error || removed.status !== 0) throw new Error('Project tracing configured, but legacy user-level exporter removal failed. Do not claim safe worktree tracing; reconcile native Pi packages.');
+        mutateProfile(['remove', source],
+          'Project tracing configured, but legacy user-level exporter removal failed. Do not claim safe worktree tracing; reconcile native Pi packages.',
+          () => readPersonalPiProfile(target, file));
       }
     }
-    const installed = run('pi', ['install', bootstrap], commandOptions);
-    if (installed.error || installed.status !== 0) throw new Error('Project tracing configured, but the explicit user-level worktree bootstrap failed. Retry --langfuse --worktree-bootstrap after native Pi reconciliation.');
-    // The subprocess may legitimately change user settings. Verify its actual result without
-    // restoring stale bytes or dropping checks for any other settings role at the same path.
-    const file = settings.snapshots.globalPi.file;
-    if (!Object.entries(settings.snapshots).some(([key, snapshot]) => key !== 'globalPi' && snapshot.file === file)) expected.delete(file);
-    revalidate();
-    verifyPersonalPiBootstrap(target, settings, bootstrap);
-    revalidate();
+    mutateProfile(['install', bootstrap],
+      'Project tracing configured, but the explicit user-level worktree bootstrap failed. Retry --langfuse --worktree-bootstrap after native Pi reconciliation.',
+      () => verifyPersonalPiBootstrap(target, settings, bootstrap));
   }
   const policyNotice = markerPolicy.captureMode === 'full-content'
     ? 'Full-content consent: available prompt/response/tool JSON includes PII. Credential redaction is best effort, not a guarantee. Private durable content may retry after marker removal/downgrade; kill switches stop delivery. Limits and unavailable native fields apply.'
