@@ -1,17 +1,17 @@
 'use strict';
 
-// One of the two settings changes a default `agent-brain pull` makes (docs/harness-layout.md; the other is the branch
-// guard, scripts/lib/guard-install.js): it registers the artifact
-// sync (documentation W12) as a Claude Code Stop and SubagentStop hook, a Pi extension, and an Antigravity (agy) Stop
-// hook in .agents/hooks.json. Only these entries are added or replaced; every other key, hook, and extension in the
-// project's settings is left as it was.
+// Default `agent-brain pull` registers documentation W12 sync hooks and read annotations in the native settings.
+// Claude Code gets Stop/SubagentStop and PostToolUse Read; the Pi extension handles both roles; Antigravity only
+// gets Stop. Only entries owned by this installer are added or replaced.
 
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const CLAUDE_EVENTS = ['Stop', 'SubagentStop'];
 const CLAUDE_COMMAND = 'f="$CLAUDE_PROJECT_DIR/.claude/skills/documentation/scripts/artifact-sync.js"; [ ! -f "$f" ] || node "$f" hook';
+const CLAUDE_READ_COMMAND = 'f="$CLAUDE_PROJECT_DIR/.claude/skills/documentation/scripts/artifact-context.cjs"; [ ! -f "$f" ] || node "$f" || true';
+const claudeSync = { hooks: [{ type: 'command', command: CLAUDE_COMMAND, timeout: 10 }] };
+const claudeRead = { matcher: 'Read', hooks: [{ type: 'command', command: CLAUDE_READ_COMMAND, timeout: 5 }] };
 const PI_EXTENSION = '../.agents/skills/documentation/scripts/artifact-sync-pi.js';
 const AGY_HOOK_NAME = 'agent-brain-artifact-sync';
 // Antigravity runs commands in .agents/hooks.json with cwd set to .agents/, and expects JSON on stdout.
@@ -33,19 +33,17 @@ function mergeClaude(settings) {
     throw new Error('.claude/settings.json hooks must be an object');
   }
   const hooks = structuredClone(settings.hooks || {});
-  // Ours is only the group this installer writes, exactly. Any other group, even one running the same command with a
-  // matcher, another timeout, or a status message, is the project's and is left as it is.
-  const OURS = JSON.stringify({ hooks: [{ type: 'command', command: CLAUDE_COMMAND, timeout: 10 }] });
-  const isOurs = e => JSON.stringify(e) === OURS; // the whole object, as this installer writes it
-  for (const event of CLAUDE_EVENTS) {
+  // Ours is only the exact group this installer writes. Project groups with a different matcher, timeout, etc. stay.
+  for (const [event, canonical] of [['Stop', claudeSync], ['SubagentStop', claudeSync], ['PostToolUse', claudeRead]]) {
+    const serialized = JSON.stringify(canonical);
+    const isOurs = entry => JSON.stringify(entry) === serialized;
     if (Object.hasOwn(hooks, event) && !Array.isArray(hooks[event])) throw new Error(`.claude/settings.json hooks.${event} must be an array`);
     const entries = hooks[event] || [];
     if (entries.some(e => !e || typeof e !== 'object' || Array.isArray(e) || !Array.isArray(e.hooks))) {
       throw new Error(`.claude/settings.json hooks.${event} must be an array of { hooks: [...] } entries`);
     }
-    const ours = entries.filter(isOurs);
-    if (ours.length === 1) continue;
-    hooks[event] = [...entries.filter(e => !isOurs(e)), { hooks: [{ type: 'command', command: CLAUDE_COMMAND, timeout: 10 }] }];
+    if (entries.filter(isOurs).length === 1) continue;
+    hooks[event] = [...entries.filter(e => !isOurs(e)), structuredClone(canonical)];
   }
   return { ...settings, hooks };
 }
@@ -126,4 +124,4 @@ function applyArtifactSyncSettings(writes) {
   }
 }
 
-module.exports = { CLAUDE_COMMAND, PI_EXTENSION, AGY_HOOK_NAME, AGY_COMMAND, mergeClaude, mergePi, mergeAgy, planArtifactSyncSettings, applyArtifactSyncSettings };
+module.exports = { CLAUDE_COMMAND, CLAUDE_READ_COMMAND, PI_EXTENSION, AGY_HOOK_NAME, AGY_COMMAND, mergeClaude, mergePi, mergeAgy, planArtifactSyncSettings, applyArtifactSyncSettings };

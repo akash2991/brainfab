@@ -562,34 +562,64 @@
       "id": "artifact-sync",
       "name": "Keep artifacts current",
       "area": "Planning and design",
-      "summary": "W12: when an agent finishes, a hook decides which mapped artifacts are stale; a cheaper model updates them in its own PR, asynchronously to the code.",
+      "summary": "W12 schedules updates to mapped artifacts in a separate PR. Readers check source coverage in their own checkout, independently of the job.",
       "steps": [
         [
-          "An agent finishes: compare the branch's pushed commits since the last sync with the artifact map in models.json",
+          "For PRs created outside the gh shim, run the local handoff with the PR’s base and head repositories, branch and pushed SHA. Verify the same-repository checkout before detaching the helper",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
-          "Start the artifact-sync model in the background, in a fresh worktree at the pushed tip",
+          "On a PR handoff or agent finish, compare pushed commits since the baseline with models.json. If an older sync holds the branch lock, only a detached PR helper retries, while its pinned checkout still matches; agent-finish hooks never wait",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
-          "Update the due artifacts to match the code",
+          "Partition due artifacts at the pushed tip. Record and carry mappings blocked by symlinks or opaque submodule descendants; a directly mapped gitlink covers only its pointer. Stop if none are eligible",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Materialize the private worktree without changing the caller’s sparse checkout. Verify mapped regular files against Git blobs, including unchanged inputs. Omit artifacts with compatible landed evidence and no source changes. Pass remaining scopes in a temporary manifest: changed sources, or the full mapping for retries and missing or unusable evidence",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Update only the eligible artifacts to match the code",
           "judgment",
           null,
           "W12"
         ],
         [
-          "Render with then, refuse edits outside the map, commit once on the tip, check that commit, push it without overwriting, and open the PR",
+          "Render only eligible artifacts, reject other edits, and verify the committed tree and unique inspection trailer before publishing the artifact PR. A partial run does not advance the branch-wide baseline",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
           "Merge the artifact PR into the code branch",
+          "judgment",
+          null,
+          "W12"
+        ],
+        [
+          "On a Claude Code Read or Pi read of a mapped document or rendered output, attach a warning if it is stale or unverified in the reader's checkout",
+          "det",
+          "skills/documentation/scripts/artifact-context.cjs",
+          "W12"
+        ],
+        [
+          "After a shell read or on another harness, before relying on the document, run `artifact-sync.js context` to compare its known source revision against the reader's checkout",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Read changed sources, or verify against scoped code if coverage is unknown",
           "judgment",
           null,
           "W12"
@@ -1043,7 +1073,7 @@
           ""
         ],
         [
-          "Pull the brain into a repository, recording the version and printing the changes, and register the branch guard and artifact sync in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (plus `.agent-brain/guard/bin/` PATH shims)",
+          "Pull the brain into a repository, recording the version and printing the changes, and register the branch guard, artifact sync, and mapped-read freshness notes (Claude Code and Pi) in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (plus `.agent-brain/guard/bin/` PATH shims)",
           "det",
           "scripts/agent-brain.js",
           ""

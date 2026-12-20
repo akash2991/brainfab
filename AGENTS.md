@@ -38,6 +38,8 @@ docs/            anatomies and per-tool setup guides
 | Assemble the brain from `manifest.json` | `node scripts/build-brain.js` → `build/` |
 | Flow map (which flows are code, agent, or mixed): edit `docs/flow-map.json`, then | `node scripts/build-flow-map.js` → `docs/flow-map.html` |
 
+When gathering context from a document that describes code, check this checkout first: `node skills/documentation/scripts/artifact-sync.js context --path <document>`. Follow `references/context-scope.md` for changed sources or unknown coverage. `due` plans background work against the pushed branch; it is not a freshness check for the document you are reading.
+
 ## The interactive flow map is maintained
 
 `docs/flow-map.json` is the source: one entry per flow, each step classified as deterministic, judgment or human, with the script that runs it named when one exists. `docs/flow-map.html` is generated from it by `node scripts/build-flow-map.js` and is the page people read. Whenever a flow changes (a skill's procedure, a rule that becomes or stops being a script, a new script or hook, a step that moves between agent and code), update `docs/flow-map.json` in the same change, rebuild the HTML, and commit both. Never edit the HTML by hand. CI runs `node scripts/build-flow-map.js --check`, so a stale page fails the build. `docs/flow-map.json` is an artifact in `models.json`: when an agent finishes, the artifact sync (`documentation` W12) opens a PR that brings it up to date if the change did not.
