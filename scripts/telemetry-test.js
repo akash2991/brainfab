@@ -1298,6 +1298,32 @@ test('the Pi extension preserves case-distinct native IDs through the store and 
   assert.doesNotMatch(JSON.stringify(written), /hunter2|secret output|private prompt/);
 });
 
+test('Pi skips missing or malformed registry mappings before creating a writer or registering handlers', () => {
+  const valid = harnesses.pi;
+  const piRegistry = pi => JSON.stringify({ harnesses: { pi } });
+  for (const [name, contents] of [
+    ['missing', undefined], ['not-json', '{'], ['no-pi', JSON.stringify({ harnesses: {} })],
+    ['no-events', piRegistry({ ...valid, events: null })], ['array-events', piRegistry({ ...valid, events: ['prompt'] })],
+    ['missing-shutdown', piRegistry({ ...valid, events: { input: 'prompt' } })],
+    ['unknown-native-event', piRegistry({ ...valid, events: { ...valid.events, fixture_event: 'prompt' } })],
+    ['wrong-normalized-kind', piRegistry({ ...valid, events: { ...valid.events, input: 'tool' } })],
+    ['non-string-kind', piRegistry({ ...valid, events: { ...valid.events, input: ['prompt'] } })],
+    ['wrong-format', piRegistry({ ...valid, format: 'fixture-hooks' })],
+  ]) {
+    const dir = tmpDir(`pi-registry-${name}`);
+    for (const rel of ['core.cjs', 'pi.cjs']) fs.copyFileSync(path.join(ROOT, 'runtime/telemetry', rel), path.join(dir, rel));
+    if (contents !== undefined) fs.writeFileSync(path.join(dir, 'harnesses.json'), contents);
+    const extension = require(path.join(dir, 'pi.cjs'));
+    const handlers = [];
+    let writers = 0;
+    assert.doesNotThrow(() => extension({ on: (...args) => handlers.push(args) }, {
+      createWriter: () => { writers++; return { enqueue() {}, close() {} }; },
+    }), name);
+    assert.equal(writers, 0, name);
+    assert.deepEqual(handlers, [], name);
+  }
+});
+
 test('Pi input and session start never wait for an optional tab helper or invent new label evidence', t => {
   const cwd = path.join(tmpDir('pi-without-tab-helper'), 'repo');
   fs.mkdirSync(path.join(cwd, '.git'), { recursive: true });
@@ -2045,6 +2071,42 @@ test('load reads the last days in order and skips torn lines', () => {
   assert.deepEqual(load({ env: { AGENT_BRAIN_TELEMETRY_DIR: path.join(store, 'missing') }, now }), []);
 });
 
+test('mixed history preserves valid rows but never interprets malformed optional act or target lists', () => {
+  const store = tmpDir('mixed-history');
+  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  const caller = { event: 'tool', harness: 'claude', session: 'caller', tool: 'Bash' };
+  const spawn = { ...caller, ok: true, acts: ['spawn'], launchHarness: 'pi' };
+  const child = (session, pane) => ({ event: 'session.start', harness: 'pi', session, pane, sessionOrigin: 'fresh' });
+  const records = [
+    { ...caller, ok: false, acts: ['test'] },
+    { ...caller, ok: true }, // Valid older record without either optional field.
+    { ...caller, ok: false, acts: 'test' },
+    { ...caller, ok: true, acts: { commit: true } },
+    { ...spawn, acts: ['spawn', 'fixture-unknown'], targets: ['w1:p1'] },
+    { ...caller, ok: true, acts: ['commit', 42] },
+    { ...spawn, targets: 'x' },
+    { ...spawn, targets: { pane: 'w1:p2' } },
+    { ...spawn, targets: ['w1:p3', 42] },
+    { ...spawn, targets: ['w1:p4', 'not a pane'] },
+    { ...spawn, targets: ['w1:p5'] },
+    child('bad-acts', 'w1:p1'), child('string-target', 'x'), child('object-target', 'w1:p2'),
+    child('mixed-target', 'w1:p3'), child('invalid-pane', 'w1:p4'), child('good-target', 'w1:p5'),
+  ];
+  records.forEach((record, index) => assert.ok(core.append(record, { env, now: now - 60_000 + index * 1000 })));
+  const history = load({ env, now });
+  assert.equal(history.length, records.length);
+  const rows = new Map(summarize(history).map(row => [row.session, row]));
+  assert.deepEqual([...rows.keys()].sort(), ['bad-acts', 'caller', 'good-target', 'invalid-pane', 'mixed-target', 'object-target', 'string-target']);
+  const parent = rows.get('caller');
+  assert.deepEqual([parent.tools, parent.toolFails, parent.testFails, parent.acts], [11, 2, 1, { test: 1, spawn: 5 }]);
+  assert.equal(rows.get('good-target').unconfirmedSpawnFrom, 'caller');
+  assert.equal(rows.get('good-target').unconfirmedSpawnFromHarness, 'claude');
+  for (const name of ['bad-acts', 'string-target', 'object-target', 'mixed-target', 'invalid-pane']) {
+    assert.equal(Object.hasOwn(rows.get(name), 'unconfirmedSpawnFrom'), false, name);
+  }
+});
+
 test('load applies the exact rolling cutoff within the oldest shard and excludes future events', () => {
   const store = tmpDir('load-cutoff');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
@@ -2056,6 +2118,27 @@ test('load applies the exact rolling cutoff within the oldest shard and excludes
   }
   assert.deepEqual(load({ env, now }).map(event => event.session), ['lower-bound', 'inside', 'upper-bound']);
   assert.deepEqual(load({ env, now, days: 0 }).map(event => event.session), ['upper-bound']);
+});
+
+test('registry and telemetry preflight refuse a declared but unsupported hook format without changing settings', () => {
+  const target = projectFixture();
+  const source = tmpDir('unsupported-hook-registry');
+  const config = '.fixture/hooks.json';
+  const settings = path.join(target, config);
+  fs.mkdirSync(path.dirname(settings));
+  fs.writeFileSync(settings, '{ "theme": "leave alone", "foreign": true }\n');
+  const bytes = fs.readFileSync(settings);
+  const format = 'fixture-hooks';
+  const registry = {
+    formats: { [format]: 'A fixture declaration is not an installer implementation.' },
+    harnesses: { fixture: { ...harnesses.claude, config, format } },
+  };
+  writeJson(path.join(source, install.SOURCE_PATH, 'harnesses.json'), registry);
+  const before = treeSnapshot(target);
+  assert.throws(() => install.readRegistry(source), /fixture names an unsupported hook format: fixture-hooks/);
+  assert.throws(() => install.planTelemetry(target, { registry }), /fixture names an unsupported hook format: fixture-hooks/);
+  assert.deepEqual(fs.readFileSync(settings), bytes);
+  assert.deepEqual(treeSnapshot(target), before);
 });
 
 test('registration adds only its own entries, keeps everything else, and is stable when repeated', () => {

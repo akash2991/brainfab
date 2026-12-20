@@ -5,18 +5,32 @@
 
 const path = require('node:path');
 
+// The registry selects events, but this adapter only knows how to interpret these native signals.
+const supportedEvents = new Map([
+  ['session_start', 'session.start'], ['input', 'prompt'], ['tool_execution_end', 'tool'],
+  ['agent_start', 'run.start'], ['agent_settled', 'run.settled'], ['session_compact', 'compact'],
+  ['session_shutdown', 'session.end'],
+]);
+const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
+const ownObject = (object, key) => isObject(object) && Object.hasOwn(object, key) && isObject(object[key]) ? object[key] : undefined;
+
 module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
-  let core, writer;
+  let prepareRecord, storeDir, entry, events, writer;
   try {
+    const core = require('./core.cjs');
+    entry = ownObject(ownObject(core.REGISTRY, 'harnesses'), 'pi');
+    const mapping = ownObject(entry, 'events');
+    if (entry?.format !== 'pi-extension' || !mapping || !Object.hasOwn(mapping, 'session_shutdown')) return;
+    events = Object.keys(mapping);
+    if (!events.every(native => supportedEvents.has(native) && supportedEvents.get(native) === mapping[native])) return;
+    ({ prepareRecord, storeDir } = core);
     writer = (createWriter || require('./pi-writer.cjs').createPiWriter)();
     if (!writer) return; // A standalone or otherwise unsupported host must not launch another Pi.
-    core = require('./core.cjs');
   } catch { return; }
-  const { REGISTRY, prepareRecord, storeDir } = core;
   // Hold input from tool_call until tool_execution_end. That event reports the final agent-visible status,
   // after tool_result overrides, not the shell's original outcome.
   const inputs = new Map();
-  pi.on('tool_call', event => {
+  if (events.includes('tool_execution_end')) pi.on('tool_call', event => {
     try {
       if (typeof event?.toolCallId !== 'string') return undefined;
       if (inputs.size >= 256) inputs.delete(inputs.keys().next().value);
@@ -24,7 +38,7 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
     } catch { /* telemetry never fails a Pi event */ }
     return undefined;
   });
-  for (const native of Object.keys(REGISTRY.harnesses.pi.events)) {
+  for (const native of events) {
     const capture = (event, ctx) => {
       try {
         const now = Date.now();
@@ -49,7 +63,7 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
           input,
           isError: event?.isError,
           reason: event?.reason,
-        });
+        }, { entry });
         if (metadata) writer.enqueue({ event: metadata, now, store: path.resolve(storeDir()) });
       } catch { /* telemetry never fails a Pi event */ }
       return undefined;

@@ -120,6 +120,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
   for (const [name, entry] of Object.entries(registry.harnesses)) {
     if (!isObject(entry)) throw invalidShape();
     if (!HARNESS_NAME.test(name)) throw new Error(`Invalid harness name in the registry: ${name}`);
+    mergeFor(name, entry.format);
     if (!Object.hasOwn(registry.formats, entry.format)) throw new Error(`Harness ${name} names an unknown hook format: ${entry.format}`);
     validateConfigPath(entry.config, `Harness ${name} config`, name, entry);
     if (entry.format !== 'pi-extension' && (!LAYOUTS.has(entry.layout) || !['', '{}'].includes(entry.stdout)
@@ -494,7 +495,14 @@ function mergePiExtension(settings, name, entry, dir) {
   return { ...settings, extensions };
 }
 
-const MERGE = { 'claude-hooks': mergeClaudeHooks, 'antigravity-hooks': mergeAntigravityHooks, 'pi-extension': mergePiExtension };
+const MERGE = Object.freeze({ 'claude-hooks': mergeClaudeHooks, 'antigravity-hooks': mergeAntigravityHooks, 'pi-extension': mergePiExtension });
+
+function mergeFor(name, format) {
+  if (typeof format !== 'string' || !Object.hasOwn(MERGE, format)) {
+    throw new Error(`Harness ${name} names an unsupported hook format${typeof format === 'string' ? `: ${format}` : ''}`);
+  }
+  return MERGE[format];
+}
 
 function assertSettingsParents(root, file) {
   const prefix = root.endsWith(path.sep) ? root : root + path.sep;
@@ -512,9 +520,11 @@ function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registr
   scope ??= projectSettingsScope(installRoot);
   for (const [name, entry] of Object.entries(registry.harnesses)) {
     if (only && name !== only) continue;
+    const merge = mergeFor(name, entry.format);
     const file = path.join(installRoot, entry.config);
     const current = readProjectedSettings(scope, projected, file, {}, usesCodexSchema(name, entry) ? parseCodexHookSettings : undefined);
-    const next = MERGE[entry.format](current.value, name, entry, dir, installRoot);
+    const next = merge(current.value, name, entry, dir, installRoot);
+    if (!isObject(next)) throw new Error(`Harness ${name} must merge ${entry.config} into a settings object`);
     const write = planSettingsWrite(file, current, next);
     plan.push({ harness: name, label: entry.label, rel: entry.config, file, expected: current.fingerprint, binding: current.binding,
       next, changed: !!write, write });

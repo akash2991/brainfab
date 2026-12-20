@@ -9,6 +9,19 @@ const { readDay, sessionLocation, hasSessionId, hasToolOutcomeSignal, allowedToo
 const DAY = 24 * 3600 * 1000;
 const SPAWN_LEAD_MS = 10 * 60 * 1000;
 const SPAWN_COMPLETION_MS = 60_000;
+// The stored history vocabulary, not arbitrary tool labels from a parseable line.
+const HISTORY_ACTS = new Set(['test', 'commit', 'push', 'pr.create', 'pr.merge', 'spawn', 'dispatch']);
+const historyPane = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(value) && !value.startsWith('-');
+
+function historyList(value, accepts) {
+  if (!Array.isArray(value)) return [];
+  const entries = new Set();
+  for (const entry of value) {
+    if (!accepts(entry)) return []; // Do not recover partial evidence from a malformed list.
+    entries.add(entry);
+  }
+  return entries;
+}
 
 function load({ days = 7, env = process.env, now = Date.now() } = {}) {
   const events = [];
@@ -311,7 +324,7 @@ function summarize(events) {
       s.tools += 1;
       if (typeof event.ok !== 'boolean') delete s.toolFails;
       else if (event.ok === false && s.toolFails !== undefined) s.toolFails += 1;
-      for (const act of event.acts || []) {
+      for (const act of historyList(event.acts, act => HISTORY_ACTS.has(act))) {
         s.acts[act] = (s.acts[act] || 0) + 1;
         if (act === 'test') {
           if (typeof event.ok !== 'boolean') delete s.testFails;
@@ -319,7 +332,7 @@ function summarize(events) {
         }
         // Even historical dispatch targets/foreground flags have no reliable receipt or recipient identity.
         // A reported positive status can support only an unconfirmed spawn match, never a parent edge.
-        if (act === 'spawn' && event.ok === true && event.launchHarness) for (const target of event.targets || []) {
+        if (act === 'spawn' && event.ok === true && event.launchHarness) for (const target of historyList(event.targets, historyPane)) {
           if (!launchesByPane.has(target)) launchesByPane.set(target, []);
           launchesByPane.get(target).push({ at, by: s, launchHarness: event.launchHarness });
         }

@@ -1330,6 +1330,12 @@
       "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
       "steps": [
         [
+          "Require a hook format with an installer implementation and a merged settings object before planning a write",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
           "Preserve project hooks and Antigravity's enabled flag, migrate Claude telemetry to PostCompact, keep Codex approval indices stable, and refuse ambiguous Windows command ownership",
           "det",
           "scripts/lib/telemetry-install.js",
@@ -1372,6 +1378,12 @@
           ""
         ],
         [
+          "Resolve and validate Pi's native event mapping before attaching any handler; silently skip optional telemetry if the registry is missing or invalid",
+          "det",
+          "runtime/telemetry/pi.cjs",
+          ""
+        ],
+        [
           "Select the current plain Node.js 22+ executable for the Pi writer with no inherited Node flags or environment; standalone/Bun Pi skips recording without launching a worker",
           "det",
           "runtime/telemetry/pi-writer.cjs",
@@ -1391,6 +1403,12 @@
         ],
         [
           "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events and count continuations and compactions from native evidence",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Ignore malformed act and target lists in history without losing other event evidence or promoting partial lists to act counts or launch matches",
           "det",
           "runtime/telemetry/read.cjs",
           ""
