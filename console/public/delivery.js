@@ -8,8 +8,7 @@ function projectOverview(fs) {
   const card=(title,value,note)=>`<div class="card"><label>${title}</label><b>${value ?? 'Unknown'}</b><span>${note}</span></div>`;
   const links=`<p><a href="#/${id}/skills">Observed skill reads &amp; calls</a> · <a href="#/${id}/employees">Agent lineage</a> · <a href="#/${id}/flow">Delivery evidence</a></p>`;
   if (!f.brain) {
-    const t=f.tickets,p=f.prs;
-    return `<h3>Repository delivery · ${esc(f.name)}</h3><div class="cards">${card('In progress',t.ok?t.inFlight.length:null,'Linear started tickets')}${card('Open PRs',p.ok?p.open.length:null,'GitHub sample')}${card('Merged',p.ok?p.merged7d.length:null,'Last 7 days')}${card('Blocked',t.ok?t.blocked.length:null,'Linear blocked tickets')}</div>${links}<p class="note">This repository only. Delivery does not prove that a particular skill caused an outcome.</p>`;
+    return `<h3>Repository delivery · ${esc(f.name)}</h3>${links}`;
   }
   const m=f.inventory;
   const heading='<h3>BrainFab maintenance</h3>';
@@ -39,12 +38,9 @@ function sources(fs) {
 function delivery(fs) {
   const byFactory = fs.map(f=>{
     const {tickets:t,prs:p}=f;
-    const prs = p.ok ? [...p.open,...p.merged7d] : [];
-    const blockers = [ ...(t.ok?t.blocked.map(i=>[i.url,`${i.id} · ${i.title}`,i.state]):[]), ...prs.filter(i=>i.blockers?.length).map(i=>[i.url,`#${i.number} · ${i.title}`,i.blockers.join(' · ')]) ];
-    return `<section class="delivery"><h3>${esc(f.name)} <small>${blockers.length} observed blockers or holds</small></h3>
-      <div class="list">${blockers.map(([url,title,why])=>`<div class="row"><span class="tag warn">${esc(why)}</span><span class="grow">${link(url,title)}</span></div>`).join('') || '<div class="empty">No holds found in available records.</div>'}</div>
-      ${t.ok ? `<details><summary>Linear · ${t.stages.length} updated tickets${t.partial?' (sample capped)':''}</summary>${t.stages.map(i=>`<div class="stage"><strong>${link(i.url,`${i.id} · ${i.title}`)}</strong> · ${esc(i.state)}<div>${i.dwell ? Object.entries(i.dwell).map(([state,h])=>`<span>${esc(state)} <b>${hours(h)}</b></span>`).join('') || 'No queued or active interval in window' : 'History exceeds 40 entries — duration unavailable'}</div></div>`).join('')}</details>`:'<p>Linear unavailable</p>'}
-      ${p.ok ? `<details><summary>GitHub · ${p.open.length} open and ${p.merged7d.length} merged in 7 days${p.sampled===80?' (sample capped)':''}</summary>${prs.map(i=>`<div class="stage"><strong>${link(i.url,`#${i.number} · ${i.title}`)}</strong><div><span>Opened ${localTime(i.createdAt)}</span><span>${i.mergedAt ? `Merged ${localTime(i.mergedAt)}` : `Open · checks ${esc(i.checks)}`}</span><span>${i.mergedAt?'To merge':'Age at snapshot'} <b>${hours((Date.parse(i.mergedAt || snap.generatedAt)-Date.parse(i.createdAt))/36e5)}</b></span></div></div>`).join('')}</details>`:'<p>GitHub unavailable</p>'}</section>`;
+    return `<section class="delivery"><details><summary>${esc(f.name)} · timing evidence</summary>
+      ${t.ok ? t.stages.filter(i=>i.dwell && Object.keys(i.dwell).length).map(i=>`<div class="stage">${link(i.url,i.id)} · ${Object.entries(i.dwell).map(([state,h])=>`${esc(state)} ${hours(h)}`).join(' · ')}</div>`).join('') : '<p>Linear unavailable</p>'}
+      ${p.ok ? p.merged7d.map(i=>`<div class="stage">${link(i.url,`#${i.number}`)} · Opened ${localTime(i.createdAt)} → merged ${localTime(i.mergedAt)} · ${hours((Date.parse(i.mergedAt)-Date.parse(i.createdAt))/36e5)}</div>`).join('') : '<p>GitHub unavailable</p>'}</details></section>`;
   });
-  return `<h3>Delivery evidence</h3><p class="note">Linear dwell sums repeat visits to queued and working states within 7 days. GitHub elapsed time includes weekends, not just active work. Holds reflect current states, not inferred causes. <a href="#/${esc(route().scope)}/sources">Check coverage and freshness →</a></p>${byFactory.join('')}`;
+  return `<h3>Delivery evidence</h3><p class="note">Linear dwell sums repeat visits to queued and working states within 7 days. GitHub elapsed time includes weekends, not just active work. <a href="#/${esc(route().scope)}/sources">Check coverage and freshness →</a></p>${byFactory.join('')}`;
 }

@@ -38,7 +38,7 @@ The registry is `~/.config/agent-brain/console/factories.json` (`CONSOLE_HOME` m
 
 A source that fails is named at the foot of the page; its numbers show as `–`, never as zero. Spend is only what was traced: a factory without tracing shows none, and the page says which.
 
-**Needs you** lists agents blocked on an answer, tickets in a Blocked state, and open non-draft pull requests whose checks are not still running.
+**Needs you** is a reviewed owner-action list, not a review queue. A local `owner-actions.json` array beside `factories.json` records `factory`, `decision` (deduplication key within the factory), `ticket`, `url`, `updatedAt` (exact Linear revision) and `action` (the owner-only question or task). Include no private prompts, credentials or routine engineering work. Only still-blocked, matching ticket revisions appear; review changed evidence before renewing an entry. Missing, unreadable or unreviewed evidence produces no verified requests. The list is not an exhaustive detector of decisions.
 
 **Where the time went** adds up, per state, the hours each recently updated ticket sat there in the last 7 days. The state with the most hours is marked as the bottleneck. Only the 60 most recently updated tickets per factory are counted.
 

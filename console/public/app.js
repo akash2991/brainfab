@@ -24,14 +24,19 @@ function sourceNotes(fs) {
   return notes.length ? `<p class="note">${notes.map(esc).join(' · ')}</p>` : '';
 }
 
+function linearBoard(f) {
+  const issue = f.tickets.inFlight[0] || f.tickets.stages?.[0];
+  const workspace = /^https:\/\/linear\.app\/[\w-]+\/issue\//.test(issue?.url) && issue.url.split('/issue/')[0];
+  return workspace && f.linearTeam ? `${workspace}/team/${encodeURIComponent(f.linearTeam)}/active` : 'https://linear.app/';
+}
 function home(fs) {
   const needs = fs.flatMap(f => f.needsYou.map(n => ({ ...n, name: f.name })));
   const running = sum(fs, f => f.agents.filter(a => a.status === 'recent').length);
   const agents = sum(fs, f => f.agents.length);
-  const flight = fs.flatMap(f => f.tickets.ok ? f.tickets.inFlight.map(t => ({ ...t, name: f.name })) : []);
   return `
-  <div class="status ${needs.length ? 'warn' : 'ok'}"><span class="dot ${needs.length ? 'blocked' : 'done'}"></span>
-    ${needs.length ? `${needs.length} thing${needs.length > 1 ? 's' : ''} wait on you` : 'Nothing waits on you'} · ${running} of ${agents} attached agents recently active</div>
+  <h3>Needs you <small>${needs.length} verified owner actions</small></h3>
+  <div class="list">${needs.map(n => `<div class="row"><span class="tag">${esc(n.name)}</span><span class="grow">${link(n.url,n.text)}<br><small>Linear · updated ${localTime(n.updatedAt)}</small></span></div>`).join('') || '<div class="empty">No verified owner-only requests in the available records.</div>'}</div>
+  <p class="note">Reviewed requests only. Open PRs, routine reviews, retries and fixes stay with agents.</p>
   <div class="cards">
     <div class="card"><label>Landed today</label><b>${sum(fs, f => f.prs.ok && f.prs.mergedToday.length)}</b><span>PRs merged · ${sum(fs, f => f.prs.ok && f.prs.merged7d.length)} in 7 days</span></div>
     <div class="card"><label>Agents</label><b>${running}</b><span>recently active of ${agents} attached</span></div>
@@ -44,13 +49,8 @@ function home(fs) {
     return `<a class="station${active && !f.sources.herdr ? ' active' : ''}" href="#/${encodeURIComponent(f.id)}/employees"><span class="machine" aria-hidden="true"><i></i><i></i><i></i></span><strong>${esc(f.name)}</strong><span>${f.sources.herdr ? 'Agent status unavailable' : `${active} recent · ${f.agents.length} attached`}</span></a>`;
   }).join('') || '<p>No registered stations.</p>'}</div></section>
   ${onShift(fs)}
-  <h3>Needs you <small>${needs.length}</small></h3>
-  <div class="list">${needs.length ? needs.map(n => `<div class="row"><span class="tag ${n.kind === 'agent' ? 'warn' : ''}">${esc(n.kind)}</span><span class="tag">${esc(n.name)}</span><span class="grow">${link(n.url, n.text)}</span></div>`).join('') : '<div class="empty">Nothing needs you.</div>'}</div>
-  ${route().scope === 'all' ? `<h3>Factories</h3><div class="list"><table><tr><th>Factory</th><th class="r">Needs you</th><th class="r">Recent / attached</th><th class="r">Landed 7d</th><th class="r">In flight</th><th>Bottleneck (7d)</th><th class="r">Spent 7d</th></tr>
-    ${fs.map(f => `<tr><td><a href="#/${f.id}/home">${esc(f.name)}</a>${f.brain ? ' <span class="tag">brain</span>' : ''}</td><td class="r">${f.needsYou.length}</td><td class="r">${f.agents.filter(a => a.status === 'recent').length} / ${f.agents.length}</td>
-      <td class="r">${f.prs.ok ? f.prs.merged7d.length : '–'}</td><td class="r">${f.tickets.ok ? f.tickets.inFlight.length : '–'}</td><td>${f.tickets.ok && f.tickets.bottleneck ? `${esc(f.tickets.bottleneck.state)} · ${hours(f.tickets.bottleneck.hours)}` : '–'}</td><td class="r">${f.spend.ok ? money(f.spend.d7) : '–'}</td></tr>`).join('')}</table></div>` : ''}
-  <h3>In flight <small>${flight.length} tickets being worked</small></h3>
-  <div class="list">${flight.length ? flight.slice(0, 40).map(t => `<div class="row"><span class="tag">${esc(t.id)}</span><span class="grow">${link(t.url, t.title)}</span><span class="tag">${esc(t.state)}</span><span class="muted num">${ago(t.updatedAt)}</span></div>`).join('') : '<div class="empty">No ticket is in a started state.</div>'}</div>`;
+  <details class="note"><summary>In progress tickets · Linear</summary>
+  ${fs.map(f => `<p>${esc(f.name)} · ${f.tickets.ok ? `${f.tickets.inFlight.length} started · ${link(linearBoard(f),'Open in Linear ↗')}` : 'Linear unavailable'}</p>`).join('')}</details>`;
 }
 
 function flow(fs) {
@@ -58,24 +58,18 @@ function flow(fs) {
   for (const f of fs) if (f.tickets.ok) for (const [s, h] of Object.entries(f.tickets.timeInState)) hrs[s] = (hrs[s] || 0) + h;
   const states = Object.entries(hrs).sort((a, b) => b[1] - a[1]);
   const total = states.reduce((n, [, h]) => n + h, 0);
-  const counts = {};
-  for (const f of fs) if (f.tickets.ok) for (const [s, n] of Object.entries(f.tickets.byState)) counts[s] = (counts[s] || 0) + n;
-  const open = fs.flatMap(f => f.prs.ok ? f.prs.open.map(p => ({ ...p, name: f.name })) : []);
   const partial = fs.some(f => f.tickets.ok && f.tickets.partial);
   return `
   <div class="cards">
     <div class="card"><label>PR opened → merged</label><b>${hours(medianOf(fs.flatMap(f => f.prs.ok ? f.prs.merged7d.map(p => (Date.parse(p.mergedAt) - Date.parse(p.createdAt)) / 36e5) : [])))}</b><span>median, 7 days</span></div>
     <div class="card"><label>Landed</label><b>${sum(fs, f => f.tickets.ok && f.tickets.landed7d)}</b><span>tickets done in 7 days</span></div>
-    <div class="card"><label>Open PRs</label><b>${open.length}</b><span>${open.filter(p => p.checks === 'failing').length} failing checks</span></div>
-    <div class="card"><label>Blocked</label><b>${sum(fs, f => f.tickets.ok && f.tickets.blocked.length)}</b><span>tickets</span></div>
   </div>
   ${delivery(fs)}
   <h3>Where the time went <small>ticket-hours per state, last 7 days</small></h3>
   <div class="list">${states.length ? `<div class="bar">${states.map(([s, h], i) => `<i style="width:${h / total * 100}%;background:${COLORS[i % COLORS.length]}" title="${esc(s)}"></i>`).join('')}</div>
     <div class="legend">${states.map(([s, h], i) => `<div><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span><span class="grow">${esc(s)}${i === 0 ? ' <span class="tag warn">most ticket-hours</span>' : ''}</span><span class="num muted">${Math.round(h / total * 100)}% · ${hours(h)}</span></div>`).join('')}</div>` : '<div class="empty">No ticket moved through a working state in the last 7 days.</div>'}</div>
   <p class="note">Each ticket counts for the hours it sat in a state, so ten tickets waiting a day each read as 240 hours.${partial ? ' Only the 60 most recently updated tickets per factory are counted.' : ''}</p>
-  <div class="grid2"><div><h3>Tickets by state now</h3><div class="list"><table>${Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td class="r">${n}</td></tr>`).join('') || '<tr><td class="muted">No open tickets.</td></tr>'}</table></div></div>
-  <div><h3>Open pull requests</h3><div class="list">${open.length ? open.map(p => `<div class="row"><span class="tag ${p.checks === 'failing' ? 'bad' : p.checks === 'passing' ? 'ok' : ''}">${esc(p.checks)}</span><span class="grow">${link(p.url, `#${p.number} ${p.title}`)}</span><span class="muted num">${ago(p.createdAt)}</span></div>`).join('') : '<div class="empty">No open pull requests.</div>'}</div></div></div>`;
+  `;
 }
 
 // What a session did, from telemetry: prompts, the wait on a person, and its acts.

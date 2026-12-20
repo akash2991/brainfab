@@ -66,7 +66,7 @@ test('spend is split by project, with unpriced calls counted', () => {
   assert.equal(out.fb.calls, 0);
 });
 
-test('needs you lists blocked agents, blocked tickets and PRs awaiting a decision', () => {
+test('needs you never infers an owner action from a blocked agent, ticket or open PR', () => {
   const { needsYou } = require('../lib/snapshot');
   const pr = (number, checks, draft = false) => ({ number, checks, draft, title: 't', url: 'u' });
   const items = needsYou({
@@ -74,7 +74,13 @@ test('needs you lists blocked agents, blocked tickets and PRs awaiting a decisio
     tickets: { ok: true, blocked: [{ id: 'A-1', title: 't', url: 'u' }] },
     prs: { ok: true, open: [pr(1, 'failing'), pr(2, 'passing'), pr(3, 'running'), pr(4, 'passing', true)] },
   });
-  assert.deepEqual(items.map(i => i.kind), ['agent', 'ticket', 'pr', 'pr']);
+  assert.deepEqual(items, []);
+  const t = {id:'T-1',updatedAt:'2026-12-01',url:'https://linear.app/example/issue/T-1'};
+  const f = {id:'f',tickets:{ok:true,blocked:[t]}};
+  const row = {factory:'f',ticket:t.id,updatedAt:t.updatedAt,url:t.url,decision:'policy',action:'Select audience'};
+  assert.equal(needsYou(f,[row,row]).length,1);
+  assert.deepEqual(needsYou(f,[{...row,updatedAt:'older'}]),[]);
+  assert.deepEqual(needsYou(f,[{...row,factory:'another'}]),[]);
   assert.equal(needsYou({ id: 'f', agents: [], tickets: { ok: false }, prs: { ok: false } }).length, 0);
 });
 

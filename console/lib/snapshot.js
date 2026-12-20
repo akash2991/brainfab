@@ -55,20 +55,28 @@ function agentTree(agents, traced, now, days = 7, seen = []) {
   return roots.filter(recent).sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || (b.end || '').localeCompare(a.end || ''));
 }
 
-function needsYou(f) {
-  const items = [];
-  for (const a of f.agents) if (a.status === 'blocked') items.push({ kind: 'agent', factory: f.id, text: `${a.label || a.title || a.pane} is waiting for your answer`, ref: a.pane });
-  if (f.tickets.ok) for (const t of f.tickets.blocked) items.push({ kind: 'ticket', factory: f.id, text: `${t.id} is Blocked: ${t.title}`, url: t.url });
-  if (f.prs.ok) for (const p of f.prs.open) {
-    if (p.draft) continue;
-    if (p.checks === 'failing') items.push({ kind: 'pr', factory: f.id, text: `PR #${p.number} has failing checks: ${p.title}`, url: p.url });
-    else if (p.blockers?.length || p.checks !== 'running') items.push({ kind: 'pr', factory: f.id, text: `PR #${p.number} · ${p.blockers?.join(' · ') || 'Open'}: ${p.title}`, url: p.url });
+// The owner queue is a reviewed projection, never a guess from a status flag.
+function decisions() {
+  try {
+    const file = path.join(path.dirname(registry.file()), 'owner-actions.json');
+    const rows = JSON.parse(require('node:fs').readFileSync(file, 'utf8'));
+    return Array.isArray(rows) ? rows : [];
+  } catch { return []; }
+}
+function needsYou(f, reviewed = []) {
+  const items = new Map();
+  if (!f.tickets.ok) return [];
+  for (const row of reviewed) {
+    if (row?.factory !== f.id || !row.decision || typeof row.action !== 'string' || !row.action.trim()) continue;
+    const t = f.tickets.blocked.find(t => t.id === row.ticket && t.updatedAt && t.updatedAt === row.updatedAt && t.url === row.url);
+    if (t) items.set(row.decision, {kind:'ticket',factory:f.id,text:`${t.id} · ${row.action}`,url:t.url,updatedAt:t.updatedAt});
   }
-  return items;
+  return [...items.values()];
 }
 
 async function build(now = Date.now()) {
   const factories = registry.load();
+  const reviewed = decisions();
   const [live, spend, work] = await Promise.all([source(() => herdr.collect()), source(() => langfuse.collect(factories, now)), source(async () => telemetry.collect(factories, now))]);
   const out = await Promise.all(factories.map(async f => {
     const [roots, prs, tickets, orch, inventory] = await Promise.all([
@@ -94,7 +102,7 @@ async function build(now = Date.now()) {
       spend: spend.ok ? { ok: true, windowDays: spend.windowDays, truncated: spend.truncated, ...spend.perFactory[f.id] } : spend,
       sources: { herdr: live.ok ? null : live.error, github: prs.ok ? null : prs.error, linear: tickets.ok ? null : tickets.error, langfuse: spend.ok ? null : spend.error, telemetry: work.ok ? null : work.error },
     };
-    fac.needsYou = needsYou(fac);
+    fac.needsYou = needsYou(fac, reviewed);
     return fac;
   }));
   const sum = fn => out.reduce((n, f) => n + (fn(f) || 0), 0);
