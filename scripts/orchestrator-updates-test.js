@@ -44,10 +44,9 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   assert.equal(updates.tick(f.file, tickAt), 'queued');
   assert.equal(updates.tick(f.file, tickAt), 'pending'); // busy parent has not consumed
   assert.equal(updates.worker(f.file, piWorker), null, 'no requests before parent can consume');
-  const first = consume(tickAt);
+  const first = updates.consume(f.file, binding, f.owner.pane_id, f.session, tickAt, () => {});
   assert.match(first.text, /S2 \(from S1\).*missing reply/);
   assert.doesNotMatch(first.text, /resolved/);
-  updates.delivered(f.file, binding, first.pulse);
   assert.equal(consume(tickAt), null);
   assert.equal(updates.worker(f.file, resolved), null);
   assert.equal(updates.worker(f.file, { ...piWorker, native: 'wrong' }), null);
@@ -71,7 +70,7 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   assert.equal(updates.worker(f.file, piWorker), null, 'offered exactly once');
   assert.equal(updates.worker(f.file, piWorker, { token: 'wrong', summary: 'bad' }), null);
   const ordinary = store.getSession(f.db, piWorker.id);
-  const report = () => spawnSync(process.execPath, [CLI, 'report', '--check-in', token, '--summary',
+  const report = (given = token) => spawnSync(process.execPath, [CLI, 'report', '--check-in', given, '--summary',
     'Changes: A; Done: delegated review; Remaining: B; Blockers: none; Decisions: C'], {
     env: { ...process.env, ORCHESTRATOR_DB: f.file, ORCHESTRATOR_SESSION: String(piWorker.id),
       ORCHESTRATOR_LAUNCH: piWorker.launch, PI_SESSION_ID: piWorker.native }, encoding: 'utf8',
@@ -92,6 +91,7 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   assert.match(next.text, /Done: delegated review/);
   assert.match(next.text, /missing reply; asked on a natural turn/);
   const stale = report();
+  assert.equal(report('').status, 2);
   assert.equal(stale.status, 1);
   assert.match(stale.stderr, /check-in is no longer active/);
   assert.deepEqual(store.getSession(f.db, piWorker.id), ordinary, 'obsolete tokens cannot fall through to routing state');
@@ -145,6 +145,7 @@ test('same owner reclaim stays bound; releasing ownership cannot interleave with
   try {
     const digest = updates.consume(f.file, binding, f.owner.pane_id, f.session, now, () => {
       assert.throws(() => store.releaseOwner(contender, f.owner.pane_id), /locked|busy/i);
+      assert.throws(() => updates.configure(f.file, 'pause'), /locked|busy/i);
     });
     assert.ok(digest);
     assert.equal(updates.configure(f.file, 'status').delivered, now);
@@ -162,7 +163,7 @@ test('a dead receiver cannot queue pulses or offer requests, even without shutdo
   assert.equal(processFixture.status, 0, processFixture.stderr);
   assert.equal(updates.tick(f.file, Date.now() + 600_000), 'paused or unbound');
   assert.equal(updates.worker(f.file, worker), null);
-  assert.match(updates.configure(f.file, 'status').outcome, /receiver process exited/);
+  assert.match(updates.configure(f.file, 'status').outcome, /receiver no longer available/);
   assert.throws(() => updates.configure(f.file, 'resume'), /bind an accepting/);
   updates.bind(f.file, f.owner.pane_id, f.session);
   assert.equal(updates.configure(f.file, 'status').paused, true);
@@ -170,13 +171,14 @@ test('a dead receiver cannot queue pulses or offer requests, even without shutdo
 
 test('a symlink cannot stand in for the private wake signal; anyone can pause', t => {
   const f = fixture(t);
-  updates.bind(f.file, f.owner.pane_id, f.session);
+  const binding = updates.bind(f.file, f.owner.pane_id, f.session);
   updates.configure(f.file, 'resume');
   const target = path.join(f.root, 'keep-me');
   fs.writeFileSync(target, 'untouched');
-  fs.unlinkSync(updates.signal(f.file));
-  fs.symlinkSync(target, updates.signal(f.file));
-  assert.throws(() => updates.tick(f.file));
+  const signal = updates.signal(f.file, binding.token);
+  fs.unlinkSync(signal);
+  fs.symlinkSync(target, signal);
+  assert.equal(updates.tick(f.file), 'paused or unbound');
   assert.equal(fs.readFileSync(target, 'utf8'), 'untouched');
   assert.equal(updates.configure(f.file, 'status').pending, null);
   const pause = spawnSync(process.execPath, [CLI, 'updates', 'pause', '--db', f.file, '--json'], {
@@ -184,6 +186,25 @@ test('a symlink cannot stand in for the private wake signal; anyone can pause', 
   });
   assert.equal(pause.status, 0, pause.stderr);
   assert.equal(JSON.parse(pause.stdout).paused, true);
+});
+
+test('a same-process session switch revokes the signal even if shutdown cannot lock the sidecar', t => {
+  const f = fixture(t);
+  const worker = f.add('worker');
+  const binding = updates.bind(f.file, f.owner.pane_id, f.session);
+  updates.configure(f.file, 'resume');
+  updates.tick(f.file);
+  updates.consume(f.file, binding, f.owner.pane_id, f.session);
+  const { DatabaseSync } = require('node:sqlite');
+  const held = new DatabaseSync(`${f.file}.updates.db`);
+  try {
+    held.exec('BEGIN IMMEDIATE');
+    assert.throws(() => updates.unbind(f.file, binding), /locked|busy/i);
+    assert.equal(fs.existsSync(updates.signal(f.file, binding.token)), false);
+    held.exec('ROLLBACK');
+  } finally { held.close(); }
+  assert.equal(updates.tick(f.file, Date.now() + 600_000), 'paused or unbound');
+  assert.equal(updates.worker(f.file, worker), null);
 });
 
 test('the owner CLI persists the interval, verifies exact ownership and excludes its local plan', t => {

@@ -28,7 +28,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const store = require('./store.js');
-const updates = require('./updates');
+const updates = require('./updates.js');
 
 const CLI = __filename;
 const PI_EXTENSION = path.join(__dirname, 'pi-extension.js');
@@ -1220,10 +1220,11 @@ const commands = {
       const row = getRow(db, id);
       const fields = {};
       if (opts.summary) Object.assign(fields, { summary: opts.summary.trim(), summary_at: store.now() });
-      if (opts['check-in'] && (!fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket)) {
+      const checkIn = Object.hasOwn(opts, 'check-in');
+      if (checkIn && (!opts['check-in'].trim() || !fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket)) {
         throw usageError('--check-in requires --summary alone');
       }
-      if (opts['check-in']) {
+      if (checkIn) {
         if (!updates.worker(file, {
           id: process.env.ORCHESTRATOR_SESSION === String(id) ? id : null,
           launch: process.env.ORCHESTRATOR_LAUNCH, native: process.env.PI_SESSION_ID || row.native_session_id,

@@ -39,7 +39,7 @@ export default function (pi: ExtensionAPI) {
       const binding = updates.bind(file, process.env.HERDR_PANE_ID, ctx.sessionManager.getSessionFile());
       receiver = { file, binding };
       try {
-        const watcher = watch(updates.signal(file), () => tryDrain(ctx));
+        const watcher = watch(updates.signal(file, binding.token), () => tryDrain(ctx));
         receiver.watcher = watcher;
         watcher.on('error', () => { close(); ctx.ui.notify('Orchestrator update receiver stopped.', 'warning'); });
       } catch (err) { close(); throw err; }

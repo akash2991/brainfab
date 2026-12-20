@@ -414,7 +414,7 @@ function recordHookEvent(db, sessionId, event) {
 }
 
 module.exports = {
-  open, transaction, now, createSession, getSession, listSessions, updateSession,
+  loadSqlite, open, transaction, now, createSession, getSession, listSessions, updateSession,
   addEvent, recordTabTicket, assignedTabTicket, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor,
   recentPrompts, promptCount, recentEvents, recordHookEvent,
   pendingOf, setPending, getOwner, claimOwner, releaseOwner, setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,

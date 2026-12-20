@@ -5,16 +5,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const store = require('./store');
+const store = require('./store.js');
 const MINUTE = 60_000;
 const ENTRY = 'orchestrator-scheduled-update';
-const signal = file => `${file}.updates.signal`;
+const signal = (file, token) => {
+  if (!/^[a-f0-9-]{36}$/.test(token)) throw new Error('invalid update receiver token');
+  return `${file}.updates.${token}.signal`;
+};
 
 function withState(file, fn, { create = false } = {}) {
   const sidecar = `${file}.updates.db`;
   if (!create && !fs.existsSync(sidecar)) return null;
   if (create) fs.closeSync(fs.openSync(sidecar, 'a', 0o600));
-  const { DatabaseSync } = require('node:sqlite');
+  const { DatabaseSync } = store.loadSqlite();
   const db = new DatabaseSync(sidecar);
   try {
     db.exec('PRAGMA busy_timeout = 100');
@@ -52,14 +55,20 @@ function processBirth(pid) {
     }).trim() || null;
   } catch { return null; }
 }
-const hasReceiver = s => !!(s.binding && s.receiver_birth && processBirth(s.receiver_pid) === s.receiver_birth);
+const hasReceiver = (file, s) => !!s.binding && !!s.receiver_birth &&
+  processBirth(s.receiver_pid) === s.receiver_birth && hasSignal(file, s);
 
-function withSignal(file, create, fn) {
-  const { O_WRONLY, O_NOFOLLOW, O_NONBLOCK, O_CREAT } = fs.constants;
-  const fd = fs.openSync(signal(file), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | (create ? O_CREAT : 0), 0o600);
+function hasSignal(file, s) {
+  try { return withSignal(file, s.binding, false, (_fd, key) => key === s.signal_key); }
+  catch { return false; }
+}
+
+function withSignal(file, token, create, fn) {
+  const { O_WRONLY, O_NOFOLLOW, O_NONBLOCK, O_CREAT, O_EXCL } = fs.constants;
+  const fd = fs.openSync(signal(file, token), O_WRONLY | O_NOFOLLOW | O_NONBLOCK | (create ? O_CREAT | O_EXCL : 0), 0o600);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid()) throw new Error('unsafe orchestrator signal file');
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.geteuid()) throw new Error('unsafe orchestrator signal file');
     return fn(fd, `${stat.dev}:${stat.ino}`);
   } finally { fs.closeSync(fd); }
 }
@@ -69,21 +78,35 @@ function bind(file, pane, sessionFile) {
   if (!owner?.agent_session || !pane || owner.pane_id !== pane || owner.agent_session !== sessionFile) {
     throw new Error('start the orchestrator in this exact Pi conversation before binding updates');
   }
-  const key = withSignal(file, true, (_fd, identity) => identity);
   const birth = processBirth(process.pid);
   if (!birth) throw new Error('cannot verify the Pi receiver process');
   const binding = { token: randomUUID(), stamp: ownerStamp(owner) };
-  withState(file, db => store.transaction(db, () => {
-    const changed = status(db).owner_stamp !== binding.stamp;
-    if (changed) db.exec('DELETE FROM requests');
-    db.prepare(`UPDATE schedule SET binding = ?, owner_stamp = ?, receiver_pid = ?, receiver_birth = ?, signal_key = ?,
-      pulse = NULL, paused = 1, last_tick = NULL, outcome = 'bound' WHERE id = 1`)
-      .run(binding.token, binding.stamp, process.pid, birth, key);
-  }), { create: true });
-  return binding;
+  const key = withSignal(file, binding.token, true, (_fd, identity) => identity);
+  try {
+    const previous = withState(file, db => store.transaction(db, () => {
+      const old = status(db);
+      if (old.owner_stamp !== binding.stamp) db.exec('DELETE FROM requests');
+      db.prepare(`UPDATE schedule SET binding = ?, owner_stamp = ?, receiver_pid = ?, receiver_birth = ?, signal_key = ?,
+        pulse = NULL, paused = 1, last_tick = NULL, outcome = 'bound' WHERE id = 1`)
+        .run(binding.token, binding.stamp, process.pid, birth, key);
+      return old.binding;
+    }), { create: true });
+    if (previous) removeSignal(file, previous);
+    return binding;
+  } catch (err) {
+    removeSignal(file, binding.token);
+    throw err;
+  }
+}
+
+function removeSignal(file, token) {
+  try { fs.unlinkSync(signal(file, token)); } catch { /* absent or invalidated; never write to a replacement */ }
 }
 
 function unbind(file, binding) {
+  // Revoke liveness before touching SQLite: a reload keeps the same PID and
+  // the database cleanup may time out behind another writer.
+  removeSignal(file, binding.token);
   withState(file, db => db.prepare(`UPDATE schedule SET binding = NULL, paused = 1,
     pulse = NULL, outcome = 'receiver disconnected' WHERE binding = ?`).run(binding.token));
 }
@@ -97,14 +120,14 @@ function configure(file, action, minutes, owner) {
       db.exec("UPDATE schedule SET paused = 1, pulse = NULL, outcome = 'paused' WHERE id = 1");
     } else if (action === 'resume') {
       const s = status(db);
-      if (!hasReceiver(s) || (owner && ownerStamp(owner) !== s.owner_stamp)) throw new Error('bind an accepting Pi conversation first');
+      if (!hasReceiver(file, s) || (owner && ownerStamp(owner) !== s.owner_stamp)) throw new Error('bind an accepting Pi conversation first');
       db.exec("UPDATE schedule SET paused = 0, outcome = 'waiting for schedule' WHERE id = 1");
     }
     const s = status(db);
-    const live = hasReceiver(s);
+    const live = hasReceiver(file, s);
     return { interval_minutes: s.minutes, paused: !!s.paused || !live, receiver: live ? 'bound' : 'not bound',
       pending: live ? s.pulse : null, last_tick: s.last_tick, delivered: s.delivered,
-      outcome: s.binding && !live ? 'receiver process exited' : s.outcome,
+      outcome: s.binding && !live ? 'receiver no longer available' : s.outcome,
       ...(live && !s.paused && s.last_tick && Date.now() - s.last_tick > 2 * s.minutes * MINUTE
         ? { warning: 'last tick is overdue; check sheprd-automate status and run logs' } : {}) };
   }), { create: action === 'interval' }) || { interval_minutes: 10, paused: true, receiver: 'not bound', outcome: 'run /orchestrator-updates-bind in the Pi owner' };
@@ -115,16 +138,14 @@ function configure(file, action, minutes, owner) {
 function tick(file, now = Date.now()) {
   const result = withState(file, db => store.transaction(db, () => {
     const s = status(db);
-    if (s.paused || !hasReceiver(s)) return { state: 'paused or unbound' };
-    if (s.pulse && now - s.pulse < 2 * s.minutes * MINUTE) return { state: 'pending', key: s.signal_key };
+    if (s.paused || !hasReceiver(file, s)) return { state: 'paused or unbound' };
+    const target = { key: s.signal_key, token: s.binding };
+    if (s.pulse && now - s.pulse < 2 * s.minutes * MINUTE) return { state: 'pending', ...target };
     if (s.last_tick && now - s.last_tick < s.minutes * MINUTE) return { state: 'not due' };
-    withSignal(file, false, (_fd, key) => {
-      if (key !== s.signal_key) throw new Error('orchestrator signal file changed; bind again');
-    });
     db.prepare("UPDATE schedule SET pulse = ?, last_tick = ?, outcome = 'waiting for owner' WHERE id = 1").run(now, now);
-    return { state: 'queued', key: s.signal_key };
+    return { state: 'queued', ...target };
   }));
-  if (result?.key) withSignal(file, false, (fd, key) => {
+  if (result?.key) withSignal(file, result.token, false, (fd, key) => {
     if (key !== result.key) throw new Error('orchestrator signal file changed; bind again');
     fs.writeSync(fd, `${now}\n`, 0, 'utf8');
   });
@@ -169,11 +190,14 @@ function consume(file, binding, pane, sessionFile, now = Date.now(), publish) {
   // the sidecar before publishing, so neither a crash nor a competing wake can replay it.
   return withRecord(file, record => store.transaction(record, () => {
     const entry = claimPulse(file, binding, pane, sessionFile, now, record);
-    if (entry && publish) {
+    if (!entry || !publish) return entry;
+    return withState(file, db => store.transaction(db, () => {
+      const s = status(db);
+      if (s.paused || s.binding !== binding.token || s.last_tick !== entry.pulse || s.outcome !== 'claimed for chat' || !hasSignal(file, s)) return null;
       publish(entry);
-      delivered(file, binding, entry.pulse);
-    }
-    return entry;
+      db.prepare("UPDATE schedule SET delivered = ?, outcome = 'delivered to Pi chat' WHERE id = 1").run(entry.pulse);
+      return entry;
+    }));
   }, 'updates-publish'));
 }
 
@@ -219,19 +243,14 @@ function claimPulse(file, binding, pane, sessionFile, now, record) {
   }));
 }
 
-function delivered(file, binding, pulse) {
-  withState(file, db => db.prepare(`UPDATE schedule SET delivered = ?, outcome = 'delivered to Pi chat'
-    WHERE binding = ? AND last_tick = ? AND outcome = 'claimed for chat'`).run(pulse, binding.token, pulse));
-}
-
 function worker(file, identity, reply, now = Date.now()) {
   if (!file || !identity.id || !identity.launch || !identity.native) return null;
   const schedule = withState(file, status);
-  if (!schedule?.binding || schedule.paused) return null;
+  if (!schedule?.binding || schedule.paused || !hasReceiver(file, schedule)) return null;
   return withRecord(file, record => store.transaction(record, () => withState(file, db => store.transaction(db, () => {
     const s = status(db);
     const owner = store.getOwner(record);
-    if (s.paused || !owner || ownerStamp(owner) !== s.owner_stamp || !hasReceiver(s)) return null;
+    if (s.paused || s.binding !== schedule.binding || !owner || ownerStamp(owner) !== s.owner_stamp || !hasSignal(file, s)) return null;
     const row = store.getSession(record, identity.id);
     if (!row?.pane_id || row.status !== 'open' || row.launch_token !== identity.launch || row.native_session_id !== identity.native) return null;
     const r = db.prepare('SELECT * FROM requests WHERE worker = ?').get(row.id);
@@ -254,7 +273,7 @@ function worker(file, identity, reply, now = Date.now()) {
 function plan(root, file, cli) {
   const out = path.join(root, '.herdr', 'automations', 'orchestrator-updates.luau');
   const quote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
-  const guards = [cli, __filename, require.resolve('./store')].map(source => {
+  const guards = [cli, __filename, require.resolve('./store.js')].map(source => {
     const expected = createHash('sha256').update(fs.readFileSync(source)).digest('hex');
     return `test "$(/usr/bin/shasum -a 256 < ${quote(source)})" = '${expected}  -'`;
   });
@@ -270,4 +289,4 @@ function plan(root, file, cli) {
   return out;
 }
 
-module.exports = { ENTRY, signal, bind, unbind, configure, tick, consume, delivered, worker, plan };
+module.exports = { ENTRY, signal, bind, unbind, configure, tick, consume, worker, plan };
