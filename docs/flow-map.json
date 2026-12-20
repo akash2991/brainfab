@@ -1372,7 +1372,13 @@
           ""
         ],
         [
-          "Hand off minimized Pi events to an ordered writer with bounded pending work and a shutdown deadline, so inline callbacks never wait for ACL subprocesses",
+          "Select the current plain Node.js 22+ executable for the Pi writer with no inherited Node flags or environment; standalone/Bun Pi skips recording without launching a worker",
+          "det",
+          "runtime/telemetry/pi-writer.cjs",
+          ""
+        ],
+        [
+          "Hand off minimized Pi events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
           "det",
           "runtime/telemetry/pi-writer.cjs",
           ""
@@ -1384,7 +1390,13 @@
           ""
         ],
         [
-          "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events, count continuations and compactions from native evidence, and report only unconfirmed launch matches",
+          "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events and count continuations and compactions from native evidence",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Group summaries and match pane occupancy and tentative launches by harness plus native session ID; display the native IDs and discard ambiguous or cyclic links",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1438,7 +1450,7 @@
           ""
         ],
         [
-          "Preflight settings and installed runtime pins before onboarding writes; compare linked-worktree Codex's main declaration read-only; skip disabled or unconsented unverified probes",
+          "Preflight settings and runtime pins; compare linked-worktree Codex declarations read-only, skip disabled or unconsented probes, and distinguish the Node-only Pi writer probe from native delivery",
           "det",
           "scripts/agent-brain.js",
           ""

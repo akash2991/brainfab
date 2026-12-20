@@ -4,7 +4,7 @@
 // the lines core.cjs wrote; anything a harness cannot report stays absent instead of becoming a zero.
 
 const core = require('./core.cjs');
-const { readDay, sessionLocation, hasToolOutcomeSignal, allowedToolMetadata, ticketIn } = core;
+const { readDay, sessionLocation, hasSessionId, hasToolOutcomeSignal, allowedToolMetadata, ticketIn } = core;
 
 const DAY = 24 * 3600 * 1000;
 const SPAWN_LEAD_MS = 10 * 60 * 1000;
@@ -67,10 +67,10 @@ function spawnCandidates(link, occupants) {
     link.at <= Math.max(window.closedAt ?? window.end, window.start + SPAWN_COMPLETION_MS));
   if (present.length) {
     if (present.length !== 1) return present; // Preserve the ambiguity rather than letting age break the tie.
-    return present.filter(([window, session]) => session.session !== link.by && link.at <= window.start + SPAWN_COMPLETION_MS &&
+    return present.filter(([window, session]) => session !== link.by && link.at <= window.start + SPAWN_COMPLETION_MS &&
       (window.closedAt === undefined || link.at < window.closedAt));
   }
-  return occupants.filter(([window, session]) => session.session !== link.by &&
+  return occupants.filter(([window, session]) => session !== link.by &&
     window.start > link.at && window.start <= link.at + SPAWN_LEAD_MS);
 }
 
@@ -83,8 +83,8 @@ function unconfirmedSpawns(launchesByPane, occupancyByPane) {
       for (const [window, session] of candidates) {
         // All windows constrain matching, but a reopen cannot earn or overwrite an origin candidate.
         if (!window.origin || !window.fresh || session.harness !== link.launchHarness || session.changedPane || session.childLifecycle) continue;
-        if (matches.has(session.session) || candidates.length !== 1) matches.set(session.session, null);
-        else matches.set(session.session, link.by);
+        if (matches.has(session) || candidates.length !== 1) matches.set(session, null);
+        else matches.set(session, link.by);
       }
     }
   }
@@ -211,9 +211,9 @@ function summarize(events) {
   const occupancyByPane = new Map();
   const launchesByPane = new Map();
   for (const event of events) {
-    if (!event.session) continue;
+    if (!hasSessionId(event.session) || typeof event.harness !== 'string' || !event.harness) continue;
     const at = Date.parse(event.t);
-    const entry = REGISTRY.harnesses[event.harness];
+    const entry = Object.hasOwn(REGISTRY.harnesses, event.harness) ? REGISTRY.harnesses[event.harness] : undefined;
     const startsProcess = event.event === 'session.start' && !isSameProcessCompaction(event, entry);
     const separateSubagentSessions = entry?.separateSubagentSessions === true;
     const stopHookContinuations = entry?.stopHookContinuations === true;
@@ -223,7 +223,10 @@ function summarize(events) {
     const subagentEvent = event.event === 'subagent.start' || event.event === 'subagent.stop';
     const childLifecycle = separateSubagentSessions && subagentEvent;
     const sharedChild = !separateSubagentSessions && (event.agentId || subagentEvent);
-    let s = sessions.get(event.session);
+    // A native ID belongs to its harness. Use the canonical row as the identity for
+    // occupancy and launch edges, so two harnesses with one ID cannot exclude or cycle each other.
+    const key = JSON.stringify([event.harness, event.session]);
+    let s = sessions.get(key);
     if (!s) {
       const known = reports(event.harness);
       s = { session: event.session, harness: event.harness, start: at, end: at,
@@ -242,7 +245,7 @@ function summarize(events) {
       if (known.has('permission')) Object.assign(s, { permissions: 0, blockedMs: 0 });
       if (known.has(compaction)) s.compactions = 0;
       if (known.has('turn.fail')) s.failedTurns = 0;
-      sessions.set(event.session, s);
+      sessions.set(key, s);
     }
     s.end = Math.max(s.end, at);
     const piRun = event.harness === 'pi';
@@ -318,10 +321,10 @@ function summarize(events) {
         // A reported positive status can support only an unconfirmed spawn match, never a parent edge.
         if (act === 'spawn' && event.ok === true && event.launchHarness) for (const target of event.targets || []) {
           if (!launchesByPane.has(target)) launchesByPane.set(target, []);
-          launchesByPane.get(target).push({ at, by: event.session, launchHarness: event.launchHarness });
+          launchesByPane.get(target).push({ at, by: s, launchHarness: event.launchHarness });
         }
       }
-      if (allowedToolMetadata(REGISTRY.harnesses[event.harness], event.tool)?.skill &&
+      if (allowedToolMetadata(entry, event.tool)?.skill &&
           typeof event.skill === 'string' && event.skill && !s.skills.includes(event.skill) && s.skills.length < 64) s.skills.push(event.skill);
     }
   }
@@ -329,8 +332,11 @@ function summarize(events) {
   const candidates = unconfirmedSpawns(launchesByPane, occupancyByPane);
   discardCycles(candidates);
   for (const s of list) {
-    const candidate = candidates.get(s.session);
-    if (candidate) s.unconfirmedSpawnFrom = candidate;
+    const candidate = candidates.get(s);
+    if (candidate) {
+      s.unconfirmedSpawnFrom = candidate.session;
+      s.unconfirmedSpawnFromHarness = candidate.harness;
+    }
     if (s.continuations) {
       const { unknown, firstInvocation } = s.continuations;
       if (unknown) delete s.turns;

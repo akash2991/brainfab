@@ -105,6 +105,7 @@
         "session_shutdown": "session.end"
       },
       "notes": [
+        "Telemetry needs Pi hosted by plain Node.js 22+. Standalone/Bun Pi does not record; the Node writer probe is not a native Pi delivery check.",
         "Pi input source labels distinguish transports, not whether a person entered a prompt.",
         "Completed turns and prompt gaps require agent_settled (Pi 1.10.0); older hosts lack this signal.",
         "No permission, subagent or failed-turn event."

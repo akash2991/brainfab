@@ -8,8 +8,9 @@ const path = require('node:path');
 module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
   let core, writer;
   try {
-    core = require('./core.cjs');
     writer = (createWriter || require('./pi-writer.cjs').createPiWriter)();
+    if (!writer) return; // A standalone or otherwise unsupported host must not launch another Pi.
+    core = require('./core.cjs');
   } catch { return; }
   const { REGISTRY, prepareRecord, storeDir } = core;
   // Hold input from tool_call until tool_execution_end. That event reports the final agent-visible status,

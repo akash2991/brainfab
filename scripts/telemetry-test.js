@@ -16,7 +16,7 @@ const ROOT = path.resolve(__dirname, '..');
 const core = require('../runtime/telemetry/core.cjs');
 const { load, summarize } = require('../runtime/telemetry/read.cjs');
 const piExtension = require('../runtime/telemetry/pi.cjs');
-const { createPiWriter, writeJob } = require('../runtime/telemetry/pi-writer.cjs');
+const { createPiWriter, piWriterLauncher, writeJob } = require('../runtime/telemetry/pi-writer.cjs');
 const { readSettings, atomicJSON, readProjectedSettings, planSettingsWrite, applySettingsWrite, projectSettingsScope } = require('./lib/native-settings');
 const { planGuardSettings } = require('./lib/guard-install');
 const { planArtifactSyncSettings } = require('./lib/artifact-sync-settings');
@@ -1323,6 +1323,58 @@ test('Pi input and session start never wait for an optional tab helper or invent
   assert.deepEqual([newTab.ticket, newTab.persona, newTab.prompts], [undefined, undefined, 2]);
 });
 
+test('Pi writer host selection uses an explicit plain Node executable and never respawns standalone Pi', () => {
+  const node = { release: { name: 'node' }, versions: { node: '22.23.0' }, execPath: path.resolve('fixture-node') };
+  const calls = [], child = {};
+  const fork = (...args) => { calls.push(args); return child; };
+  const launch = piWriterLauncher(node, fork, () => false);
+  assert.equal(calls.length, 0, 'host selection does not spawn');
+  assert.equal(launch(), child);
+  assert.deepEqual(calls, [[path.join(ROOT, 'runtime/telemetry/pi-writer.cjs'), [], {
+    execPath: node.execPath, execArgv: [], env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+  }]]);
+
+  for (const [fixture, isSea] of [
+    [{ ...node, versions: { ...node.versions, bun: '1.4.4' }, execPath: path.resolve('fixture-standalone-pi') }, () => false],
+    [{ ...node, versions: { ...node.versions, electron: '35.0.0' } }, () => false],
+    [{ ...node, versions: { ...node.versions, deno: '2.0.0' } }, () => false],
+    [{ ...node, versions: { node: '20.0.0' } }, () => false],
+    [{ ...node, execPath: 'node' }, () => false],
+    [{ ...node, release: { name: 'unknown' } }, () => false],
+    [node, () => true],
+    [node, () => { throw new Error('inert host detection error'); }],
+  ]) {
+    const unsupported = piWriterLauncher(fixture, fork, isSea);
+    assert.equal(unsupported, null);
+    const hooks = [];
+    piExtension({ on: (...args) => hooks.push(args) }, { createWriter: () => createPiWriter({ launch: unsupported }) });
+    assert.deepEqual(hooks, [], 'do not attach telemetry callbacks to an unsupported host');
+  }
+  assert.equal(calls.length, 1, 'unsupported hosts never launch a worker');
+});
+
+test('the Pi writer exchanges normalized events over Node IPC in a disposable store', async () => {
+  const store = tmpDir('node-writer-ipc');
+  const writer = createPiWriter({ shutdownMs: 3000 });
+  assert.ok(writer, 'this fixture runs on plain Node');
+  const now = Date.parse('2026-12-20T19:00:00Z');
+  const first = core.normalize('pi', { event: 'input', sessionId: 'ipc-fixture', text: 'private fixture input' });
+  const second = core.normalize('pi', { event: 'agent_settled', sessionId: 'ipc-fixture', aborted: false });
+  assert.equal(writer.enqueue({ event: first, now, store }), true);
+  assert.equal(writer.enqueue({ event: second, now: now + 1, store }), true);
+  await writer.close();
+  assert.deepEqual(lines(store).map(({ event, session }) => [event, session]), [['prompt', 'ipc-fixture'], ['run.settled', 'ipc-fixture']]);
+  assert.doesNotMatch(JSON.stringify(lines(store)), /private fixture input/);
+});
+
+test('the Pi onboarding fixture refuses a non-Node probe host without starting a subprocess', t => {
+  t.mock.method(require('../runtime/telemetry/pi-writer.cjs'), 'piWriterExecPath', () => null);
+  const target = projectFixture();
+  const result = install.probe(target, 'pi', { allowTargetCode: true, run: () => assert.fail('no subprocess for an unsupported host') });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /plain Node\.js 22\+ host; no probe started/);
+});
+
 test('Pi callbacks hand off bounded minimized work in order and drain only until a shutdown deadline', async t => {
   const cwd = checkoutFixture(), store = tmpDir('inert-pi-writer');
   const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
@@ -1637,6 +1689,52 @@ test('Pi summaries invalidate checkout-derived tickets without dropping independ
   const [tabSummary] = summarize([tabStart, tabEnd]);
   assert.deepEqual(attribution(tabSummary), [sibling, original, 'handoff', 'FAC-99', 'tab']);
   assert.deepEqual([tabSummary.persona, tabSummary.personaFrom], ['tester', 'tab']);
+});
+
+test('the same native session ID has independent capability-specific summaries per harness', () => {
+  const at = (sec, harness, event, fields) => ({ t: new Date(sec * 1000).toISOString(), ...core.normalize(harness, {
+    hook_event_name: event, session_id: 'shared-id', ...fields,
+  }) });
+  const bash = { tool_name: 'Bash', tool_input: { command: 'npm test' } };
+  const rows = summarize([
+    at(1, 'claude', 'UserPromptSubmit'), at(2, 'codex', 'UserPromptSubmit'),
+    at(3, 'claude', 'PostToolUseFailure', bash), at(4, 'codex', 'PostToolUse', bash),
+    at(5, 'claude', 'Stop', { stop_hook_active: false }),
+  ]);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.session === 'shared-id'));
+  const byHarness = new Map(rows.map(row => [row.harness, row]));
+  const claude = byHarness.get('claude'), codex = byHarness.get('codex');
+  assert.deepEqual([claude.prompts, claude.tools, claude.turns, claude.toolFails, claude.testFails], [1, 1, 1, 1, 1]);
+  assert.deepEqual([codex.prompts, codex.tools, codex.turns], [1, 1, 0]);
+  for (const key of ['toolFails', 'testFails', 'ended']) assert.equal(Object.hasOwn(codex, key), false, key);
+});
+
+test('launch matching distinguishes equal IDs for self-exclusion, occupancy, ambiguity and cycles', () => {
+  const time = sec => new Date(sec * 1000).toISOString();
+  const start = (sec, harness, pane) => ({ t: time(sec), harness, event: 'session.start', session: 'shared-id', sessionOrigin: 'fresh', pane });
+  const launch = (sec, harness, to, target) => ({ t: time(sec), harness, event: 'tool', session: 'shared-id',
+    ok: true, acts: ['spawn'], launchHarness: to, targets: [target] });
+  const a = start(100, 'claude', 'w1:p1'), b = start(103, 'pi', 'w1:p2'), c = start(106, 'codex', 'w1:p3');
+  const summarizeByHarness = events => {
+    const rows = summarize(events);
+    assert.ok(rows.every(row => row.session === 'shared-id' && !Object.hasOwn(row, 'parent') && !Object.hasOwn(row, 'parentFrom')));
+    return new Map(rows.map(row => [row.harness, row]));
+  };
+  const matches = row => [row.unconfirmedSpawnFrom, row.unconfirmedSpawnFromHarness];
+  const independent = summarizeByHarness([a, launch(101, 'claude', 'pi', 'w1:p2'), b, launch(104, 'pi', 'codex', 'w1:p3'), c]);
+  assert.equal(independent.size, 3);
+  assert.deepEqual(matches(independent.get('pi')), ['shared-id', 'claude'], 'equal raw IDs are not a self-edge');
+  assert.deepEqual(matches(independent.get('codex')), ['shared-id', 'pi'], 'a cross-harness chain is not a cycle');
+
+  const severalCallers = summarizeByHarness([a, b, launch(104, 'claude', 'codex', 'w1:p3'), launch(105, 'pi', 'codex', 'w1:p3'), c]);
+  assert.deepEqual(matches(severalCallers.get('codex')), [undefined, undefined]);
+  const severalOccupants = summarizeByHarness([a, start(102, 'codex', 'w1:p2'), b, launch(105, 'claude', 'pi', 'w1:p2')]);
+  assert.deepEqual(matches(severalOccupants.get('pi')), [undefined, undefined], 'different harnesses with equal IDs still occupy separate windows');
+  const cycle = summarizeByHarness([a, launch(101, 'claude', 'pi', 'w1:p2'), b, launch(105, 'pi', 'claude', 'w1:p1')]);
+  for (const row of cycle.values()) assert.deepEqual(matches(row), [undefined, undefined], 'discard real cross-harness cycles');
+  const self = summarizeByHarness([a, launch(101, 'claude', 'claude', 'w1:p1')]);
+  assert.deepEqual(matches(self.get('claude')), [undefined, undefined]);
 });
 
 test('an unconfirmed spawn match needs one observed pane occupant and no competing launch', () => {
@@ -3421,6 +3519,8 @@ test('agent-brain onboard registers, probes and reports a harness, and checks fo
   for (const rel of ['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json']) assert.ok(fs.existsSync(path.join(target, rel)), rel);
   assert.match(all.stdout, /hooks: \.codex\/hooks\.json already registered/);
   assert.match(all.stdout, /Pi input source labels distinguish transports, not whether a person entered a prompt/);
+  assert.match(all.stdout, /probe \(Node writer only\): skipped/);
+  assert.match(all.stdout, /Standalone\/Bun Pi does not record; the Node writer probe is not a native Pi delivery check/);
   assert.equal([...all.stdout.matchAll(/skipped \(target code is not release-verified;.*no delivery verified/g)].length, 3);
   assert.match(cli(brain, ['onboard', '--help']).stdout, /--allow-target-code[\s\S]*The test store is not a code sandbox/);
   const illegal = cli(brain, ['onboard', '--check', '--allow-target-code', '--target', target]);

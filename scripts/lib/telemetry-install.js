@@ -645,13 +645,16 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
   }
   const tools = pinned ? trustedProbeTools() : null;
   if (pinned && !tools) return { ok: false, reason: 'trusted system shell or helpers unavailable; no probe started' };
+  const piProbe = entry.format === 'pi-extension';
+  const piNode = piProbe ? require('../../runtime/telemetry/pi-writer.cjs').piWriterExecPath() : null;
+  if (piProbe && !piNode) return { ok: false, reason: 'the Pi writer probe requires a plain Node.js 22+ host; no probe started' };
   const store = fs.mkdtempSync(path.join(tools ? '/tmp' : os.tmpdir(), 'agent-brain-telemetry-probe-'));
   const baseEnv = tools ? { PATH: tools.path, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } : process.env;
   const env = { ...baseEnv, AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', CLAUDE_PROJECT_DIR: target, HERDR_ENV: '0' };
   try {
     let result;
-    if (entry.format === 'pi-extension') {
-      result = run(process.execPath, ['-e', PI_PROBE, path.join(target, dir, 'pi.cjs')], { cwd: target, env, encoding: 'utf8', timeout: 10_000 });
+    if (piProbe) {
+      result = run(piNode, ['-e', PI_PROBE, path.join(target, dir, 'pi.cjs')], { cwd: target, env, encoding: 'utf8', timeout: 10_000 });
     } else {
       const native = Object.keys(entry.events).find(event => entry.events[event] === 'tool');
       const groups = hooks?.[native] || [];

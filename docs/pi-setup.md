@@ -32,7 +32,7 @@ Opt in when importing the brain into each consuming repository:
 npx --yes --package=github:akash2991/brainfab#main agent-brain pull --langfuse
 ```
 
-This registers a first-party Pi extension and Claude Code hooks for Langfuse tracing. It requires both CLIs, the pinned SDK dependencies installed by the flag, per-developer credentials, and project approval. Without the flag, a pull does not opt into Langfuse export. It still registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. See that guide for the store path and `AGENT_BRAIN_TELEMETRY=off`.
+This registers a first-party Pi extension and Claude Code hooks for Langfuse tracing. It requires both CLIs, the pinned SDK dependencies installed by the flag, per-developer credentials, and project approval. Without the flag, a pull does not opt into Langfuse export. It still registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. Pi factory telemetry supports plain Node.js 22+ and skips recording on standalone/Bun Pi. The onboarding Node writer probe does not verify native Pi delivery. See the telemetry guide for the store path and `AGENT_BRAIN_TELEMETRY=off`.
 
 See [Langfuse setup](langfuse-setup.md) for the single shared installation contract, credential configuration, privacy/disable controls, verification, and upstream limitations. Pi's private credential file is not automatically shared with Claude.
 
