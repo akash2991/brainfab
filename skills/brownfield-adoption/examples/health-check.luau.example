@@ -1,12 +1,7 @@
--- Inert example, not an installed schedule. Adapt base, scope, caps and zone before approval.
--- Replace the base and mounted paths with the owner-verified snapshot. The mount
--- is provided by the approved runner; Sheprd does not create that sandbox.
--- Never approve for a default Claude profile: provision and verify a read-only,
--- hook-free runner first (including Stop hooks, MCP and transcript exporters).
-herdr.caps { agents_per_run = 1, tokens_per_day = 20000, wall_time = "10m" }
-herdr.cron("0 9 * * mon", { tz = "UTC" }, function(fire)
-  agent {
-    harness = "claude", base = "REPLACE_WITH_FULL_COMMIT", worktree = "health-" .. fire.date,
-    prompt = "Prepared scope at REPLACE_WITH_FULL_COMMIT. Scout: /approved/brain/agents/scout.md; skill: /approved/brain/skills/brownfield-adoption/SKILL.md; files: /approved/brain/scripts/build-flow-map.js and /approved/brain/scripts/flow-map-test.js. Use those absolute paths. Local report-only codebase health check. Before inspecting the scope, read and adopt the scout persona and load the report-only section of brownfield-adoption. In a BrainFab source checkout use agents/scout.md and skills/brownfield-adoption/SKILL.md; in a consumer use .agents/agents/scout.md and .agents/skills/brownfield-adoption/SKILL.md. If either is missing or the mode is absent, stop without inspection or intake. Scope: the two prepared files at the stated commit. Return only the local report.",
-  }
+-- Inert until separately configured and approved. No generic agent fallback.
+-- Bind to the SAME protected, deployment-specific executable used on demand.
+-- It owns sandboxing, pinned inputs, local report, deadline and inference budget.
+herdr.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = "10m" }
+herdr.cron("0 9 * * mon", { tz = "UTC" }, function()
+  sh("exec /opt/brain-health/REPLACE_WITH_APPROVED_DEPLOYMENT/run </dev/null >/dev/null 2>&1", { timeout = "10m" })
 end)

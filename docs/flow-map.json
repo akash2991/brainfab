@@ -760,7 +760,8 @@
       "area": "Reviews and audits",
       "summary": "Scout returns a bounded local report, not fixes or a PR verdict.",
       "steps": [
-        ["Select scope and approve any recurring run and budget", "human"],
+        ["Select the bounded inputs; verify and approve the external launcher and any recurring budget", "human"],
+        ["If enabled, the approved timer runs the same external executable as the manual check", "det", "skills/brownfield-adoption/examples/health-check.luau.example"],
         ["Inspect contracts, tests, workflow decisions, performance evidence and bug paths", "judgment"],
         ["Rank supported recommendations and distinguish keep decisions from unknowns", "judgment"],
         ["Decide which findings warrant changes", "human"]
