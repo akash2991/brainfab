@@ -962,7 +962,7 @@
           ""
         ],
         [
-          "Before opening the record or contacting Herdr, reject a status probe when its wait plus transport margin exceeds the local Herdr deadline. Report the turn ended only on success. Track the caller by its own local lock, refuse routing while the probe remains, and let only the current owner discard the exact abandoned claim without modifying work prompts",
+          "Refuse Node versions without SQLite URI opens before record or Herdr access, and reject a probe wait that exceeds the local deadline after the transport margin. Confirm the observed idle, done, or blocked state only from a valid Herdr wait reply for the target pane; retain unconfirmed probes. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

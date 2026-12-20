@@ -25,8 +25,14 @@ const args = process.argv.slice(2);
 const save = () => { s.calls.push(args); fs.writeFileSync(file, JSON.stringify(s)); };
 const ok = result => { save(); process.stdout.write(JSON.stringify({ id: 'fake', result })); };
 const okRead = result => process.stdout.write(JSON.stringify({ id: 'fake', result }));
-const fail = (code, message) => { save(); process.stdout.write(JSON.stringify({ id: 'fake', error: { code, message } })); process.exit(1); };
 const [group, verb, paneId] = args;
+const promptId = 'cli:agent:prompt';
+const fail = (code, message) => {
+  save();
+  const isPrompt = group === 'agent' && verb === 'prompt';
+  fs.writeSync(isPrompt ? 2 : 1, JSON.stringify({ id: isPrompt ? promptId : 'fake', error: { code, message } }));
+  process.exit(1);
+};
 fs.appendFileSync(file + '.trace', JSON.stringify(args) + '\\n');
 const agents = () => Object.values(s.panes).filter(p => p.agent && p.pane_id !== s.hideAgentFromList);
 const hold = () => {
@@ -122,16 +128,27 @@ if (group === 'pane' && verb === 'get') {
   if (step === 'stall') fail('agent_prompt_stalled', 'no working state observed');
   if (step === 'timeoutThenHang') {
     save();
-    fs.writeSync(1, JSON.stringify({ id: 'fake', error: { code: 'timeout', message: 'timed out' } }));
+    fs.writeSync(2, JSON.stringify({ id: promptId, error: { code: 'timeout', message: 'timed out' } }));
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);
   }
   if (step === 'timeout') fail('timeout', 'timed out');
-  if (wait && s.holdPromptWait) {
-    save(); hold(); fs.writeFileSync(file + '.finished', '');
-    return okRead({ status: 'idle' });
+  if (wait) {
+    save();
+    if (s.holdPromptWait) {
+      process.on('exit', () => fs.writeFileSync(file + '.finished', ''));
+      hold();
+    }
+    if (s.onPromptWait) execSync(s.onPromptWait, { stdio: 'ignore' });
+    const pane = s.panes[paneId];
+    // Herdr v0.9.5 SuccessResponse / AgentPrompted / AgentInfo.
+    const result = { type: 'agent_prompted', agent: {
+      terminal_id: 'term-' + paneId, agent: pane.agent, agent_status: s.waitStatus ?? 'idle',
+      workspace_id: 'w1', tab_id: pane.tab_id, pane_id: pane.pane_id, focused: false,
+      agent_session: pane.agent_session, state_change_seq: 3, revision: 4,
+    } };
+    return process.stdout.write(s.waitReply ?? JSON.stringify({ id: promptId, result }));
   }
-  if (wait && s.onPromptWait) { save(); execSync(s.onPromptWait, { stdio: 'ignore' }); return process.stdout.write(JSON.stringify({ id: 'fake', result: { status: 'idle' } })); }
-  ok(wait ? { status: 'idle' } : { submitted: true });
+  ok({ submitted: true });
 } else if (verb === 'close') {
   fail('unexpected', 'no orchestrator command should close a pane or tab');
 } else if (group === 'tab' && verb === 'rename') {
@@ -2737,6 +2754,38 @@ test('a recorder migrates a version-1 record it opens, and stays silent on a new
 
 // ─── Status, stop, report ────────────────────────────────────────────────────
 
+test('an unsupported Node refuses before record or Herdr effects', () => {
+  const t = setup();
+  try {
+    // Use an isolated real 22.14.0 when supplied; exercise the same guard in CI.
+    const old = process.env.ORCHESTRATOR_TEST_NODE_22_14;
+    const preload = path.join(t.dir, 'node-version.cjs');
+    if (!old) fs.writeFileSync(preload, `Object.defineProperty(process.versions, 'node', { value: '22.14.0' });`);
+    const run = (args, extra, input) => spawnSync(old || process.execPath,
+      [...(old ? [] : ['--require', preload]), CLI, ...args], { env: { ...t.env, ...extra }, encoding: 'utf8', cwd: t.dir, input });
+    const refused = run(['start']);
+    assert.strictEqual(refused.status, 1);
+    assert.match(refused.stderr, /unsupported; the orchestrator needs Node 22\.15\+/);
+    assert.ok(!fs.existsSync(path.dirname(t.db)), 'start did not create a record or its directory');
+    assert.deepStrictEqual(t.trace(), []);
+
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const row = t.row(1);
+    const owner = t.owner();
+    const trace = t.trace();
+    const files = fs.readdirSync(path.dirname(t.db));
+    assert.match(run(['status', 'S1', '--ask']).stderr, /unsupported/);
+    const hook = ok(run(['hook', 'pi'], t.worker(1), JSON.stringify({ kind: 'prompt', text: 'not recorded' })));
+    assert.strictEqual(hook.stdout + hook.stderr, '', 'the unsupported hook remains silent');
+    assert.deepStrictEqual(t.row(1), row);
+    assert.deepStrictEqual(t.owner(), owner);
+    assert.deepStrictEqual(t.trace(), trace);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'no marker or hook log was made');
+    assert.deepStrictEqual(json(t.run(['status', 'S1', '--json'])).prompts, []);
+  } finally { t.cleanup(); }
+});
+
 test('status --ask is a best-effort request that never claims the summary is fresh', () => {
   const t = setup();
   try {
@@ -2747,7 +2796,7 @@ test('status --ask is a best-effort request that never claims the summary is fre
     t.patchRow(1, { summary_at: new Date(Date.now() - 3 * 3600e3).toISOString() });
 
     let out = ok(t.run(['status', 'S1', '--ask'])).stdout;
-    assert.match(out, /^asked: yes, and its turn ended\nsummary last reported: 3h ago/, 'a turn that did not report leaves the old age');
+    assert.match(out, /^asked: yes, Herdr observed the worker idle\nsummary last reported: 3h ago/, 'a turn that did not report leaves the old age');
     assert.doesNotMatch(out, /refreshed/);
     assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '300000']);
 
@@ -2756,10 +2805,15 @@ test('status --ask is a best-effort request that never claims the summary is fre
     out = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(out, /summary last reported: just now[\s\S]*summary: footer done/);
 
-    t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['timeout']; });
+    t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject', 'timeout', 'stall']; });
+    const refused = ok(t.run(['status', 'S1', '--ask'])).stdout;
+    assert.match(refused, /^asked: no: .*agent is blocked/);
+    assert.strictEqual(t.row(1).pending, null, 'an explicit refusal did not leave a probe');
     const timedOut = ok(t.run(['status', 'S1', '--ask'])).stdout;
-    assert.match(timedOut, /^asked: yes, but .*timed out/);
-    assert.doesNotMatch(timedOut, /its turn ended/);
+    assert.match(timedOut, /^asked: Herdr did not confirm a settled worker: .*timed out/);
+    const stalled = ok(t.run(['status', 'S1', '--ask'])).stdout;
+    assert.match(stalled, /^asked: Herdr did not confirm a settled worker: .*no working state observed/);
+    assert.strictEqual(t.row(1).pending, null, 'Herdr ended both RPCs with a known wait failure');
 
     t.patchHerdr(s => { s.promptPlan = ['unknown']; });
     const unclear = json(t.run(['status', 'S1', '--ask', '--json']));
@@ -2774,6 +2828,86 @@ test('status --ask is a best-effort request that never claims the summary is fre
     assert.strictEqual(t.herdrState().prompts.length, prompts);
   } finally { t.cleanup(); }
 });
+
+// Model work appearing behind the probe while its RPC is outstanding. Compare
+// the raw queue to prove that success or owner recovery touches only that claim.
+async function askWithHeldWork(t) {
+  const { result } = t.startCommand(['status', 'S1', '--ask', '--json']);
+  const work = { ...held('[orchestrator S1] real work'), request: 'real work' };
+  let probe;
+  try {
+    assert.ok(waitFor(t.lookupStarted), 'the probe reached the fake Herdr wait after pane verification');
+    probe = store.probeOf(t.row(1));
+    assert.strictEqual(probe.state, 'sending');
+    t.patchRow(1, { pending: JSON.stringify([probe, work]) });
+  } finally {
+    t.releaseLookup();
+    await result;
+  }
+  return { probe, work, status: json(await result) };
+}
+
+const promptReply = result => JSON.stringify({ id: 'cli:agent:prompt', result });
+for (const [name, reply] of [
+  ['empty stdout', () => ''],
+  ['non-JSON stdout', () => 'connection reset'],
+  ['a null envelope', () => 'null'],
+  ['no result', () => promptReply(undefined)],
+  ['a null result', () => promptReply(null)],
+  ['the fake’s old shorthand', () => promptReply({ status: 'idle' })],
+  ['an unrelated result type', pane_id => promptReply({ type: 'agent_started', agent: { pane_id, agent_status: 'idle' } })],
+  ['a different pane', () => promptReply({ type: 'agent_prompted', agent: { pane_id: 'w1:p0', agent_status: 'idle' } })],
+  ['no observed status', pane_id => promptReply({ type: 'agent_prompted', agent: { pane_id } })],
+  ['an unsettled status', pane_id => promptReply({ type: 'agent_prompted', agent: { pane_id, agent_status: 'working' } })],
+  ['the right result without an envelope', pane_id => JSON.stringify({ type: 'agent_prompted', agent: { pane_id, agent_status: 'idle' } })],
+  ['the wrong reply ID', pane_id => JSON.stringify({ id: 'cli:agent:get', result: { type: 'agent_prompted', agent: { pane_id, agent_status: 'idle' } } })],
+  ['an exit-zero error envelope', () => JSON.stringify({ id: 'cli:agent:prompt', error: { code: 'timeout', message: 'timed out' } })],
+]) {
+  test(`status --ask retains its exact probe after ${name}`, async () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.holdPromptWait = true; s.waitReply = reply(pane_id); });
+      const { probe, work, status } = await askWithHeldWork(t);
+      assert.match(status.asked, /^unconfirmed: no valid Herdr wait reply/);
+      assert.match(status.status_probe, /settle S1 --drop-probe/);
+      const pending = t.row(1).pending;
+      assert.deepStrictEqual(JSON.parse(pending), [{ ...probe, state: 'unknown' }, work]);
+      const trace = t.trace();
+      assert.deepStrictEqual(trace.at(-2), ['pane', 'get', pane_id]);
+      assert.deepStrictEqual(trace.at(-1).slice(0, 3), ['agent', 'prompt', pane_id]);
+      assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
+      assert.match(t.run(['status', 'S1', '--ask']).stderr, /do not repeat --ask/);
+      assert.deepStrictEqual(t.trace(), trace, 'no second prompt RPC');
+      assert.strictEqual(t.row(1).pending, pending);
+      assert.ok(t.waitFinished(), 'verify the prior fake RPC finished before settling');
+      assert.strictEqual(t.run(['settle', 'S1', '--drop-probe'], { HERDR_PANE_ID: 'w1:other' }).status, 3);
+      ok(t.run(['settle', 'S1', '--drop-probe']));
+      assert.deepStrictEqual(JSON.parse(t.row(1).pending), [work]);
+      assert.deepStrictEqual(t.trace(), trace, 'dropping the probe never contacts Herdr');
+    } finally { t.cleanup(); }
+  });
+}
+
+for (const observed of ['done', 'blocked']) {
+  test(`a real-shaped status wait reporting ${observed} clears only its claim`, async () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.holdPromptWait = true; s.waitStatus = observed; });
+      const { work, status } = await askWithHeldWork(t);
+      assert.match(status.asked, new RegExp(`Herdr observed the worker ${observed}`));
+      if (observed === 'blocked') assert.match(status.asked, /assignment completion is not confirmed/);
+      assert.strictEqual(status.live, observed);
+      assert.strictEqual(status.status, 'open');
+      assert.strictEqual(status.summary_at, null);
+      assert.strictEqual(status.status_probe, undefined);
+      assert.deepStrictEqual(JSON.parse(t.row(1).pending), [work]);
+    } finally { t.cleanup(); }
+  });
+}
 
 test('status --ask rejects invalid timeouts before any claim or Herdr call', () => {
   const t = setup();
@@ -2821,7 +2955,7 @@ test('status --ask reserves transport time inside the effective local Herdr dead
     assert.ok(!fs.existsSync(path.dirname(nonexistent)), 'the record was not opened');
 
     const result = json(t.run(['status', 'S1', '--ask', '--timeout', '250', '--json'], env));
-    assert.strictEqual(result.asked, 'yes, and its turn ended');
+    assert.strictEqual(result.asked, 'yes, Herdr observed the worker idle');
     assert.deepStrictEqual(promptCalls(t).at(-1).slice(4), ['--wait', '--timeout', '250']);
     assert.strictEqual(t.row(1).pending, null);
     assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'completed markers are removed');
@@ -2835,7 +2969,7 @@ test('a genuine local transport timeout leaves a status probe unconfirmed even w
     ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
     t.patchHerdr(s => { s.promptPlan = ['timeoutThenHang']; });
     const unclear = json(t.run(['status', 'S1', '--ask', '--timeout', '250', '--json'], { ORCHESTRATOR_HERDR_TIMEOUT_MS: '1250' }));
-    assert.match(unclear.asked, /^unconfirmed:/);
+    assert.match(unclear.asked, /^unconfirmed: .*local Herdr transport deadline expired/);
     assert.match(unclear.status_probe, /settle S1 --drop-probe/);
     assert.strictEqual(store.probeOf(t.row(1)).state, 'unknown');
     assert.strictEqual(t.herdrState().prompts.filter(p => p.text.includes('Status check')).length, 1, 'the fake accepted the probe');
@@ -2876,7 +3010,7 @@ test('a live status probe does not block reads or invite settlement, resend, or 
       t.releaseLookup();
       await result;
     }
-    assert.match(ok(await result).stdout, /yes, and its turn ended/);
+    assert.match(ok(await result).stdout, /yes, Herdr observed the worker idle/);
     ok(t.run(send));
     assert.strictEqual(t.herdrState().prompts.filter(p => p.text.endsWith('real work')).length, 1);
     assert.strictEqual(t.row(1).pending, null);
@@ -2979,6 +3113,47 @@ test('status probe settlement fails closed for legacy live PIDs or unverified ca
       assert.strictEqual(refused.status, 1);
       assert.match(refused.stderr, message);
       assert.strictEqual(t.row(1).pending, pending);
+    }
+  } finally { t.cleanup(); }
+});
+
+test('settlement never creates a marker missing before or at the SQLite open', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const caller = store.startProbeCaller(t.db);
+    caller.close();
+    const marker = `${fs.realpathSync(t.db)}.probe-${caller.id}`;
+    const raced = path.join(t.dir, 'marker-unlinked-at-open');
+    const preload = path.join(t.dir, 'race-marker.cjs');
+    fs.writeFileSync(preload, `
+      const fs = require('node:fs');
+      const sqlite = require('node:sqlite');
+      sqlite.DatabaseSync = class extends sqlite.DatabaseSync {
+        constructor(location, ...args) {
+          if (String(location).includes('.probe-')) {
+            fs.unlinkSync(process.env.TEST_PROBE_MARKER);
+            fs.writeFileSync(process.env.TEST_PROBE_RACED, '');
+          }
+          super(location, ...args);
+        }
+      };
+    `);
+    const probe = { text: 'Status check', state: 'sending', claim_id: crypto.randomUUID(),
+      probe: { caller: caller.id, pid: process.pid, pane: t.row(1).pane_id } };
+    const pending = JSON.stringify([probe, held('held work')]);
+    t.patchRow(1, { pending });
+    const files = fs.readdirSync(path.dirname(t.db)).filter(name => !name.includes('.probe-'));
+    const trace = t.trace();
+    for (const env of [{ NODE_OPTIONS: `--require "${preload}"`, TEST_PROBE_MARKER: marker, TEST_PROBE_RACED: raced }, {}]) {
+      const refused = t.run(['settle', 'S1', '--drop-probe'], env);
+      assert.strictEqual(refused.status, 1);
+      assert.match(refused.stderr, /cannot verify the status probe caller has ended/);
+      assert.ok(fs.existsSync(raced), 'the marker was deleted inside the SQLite constructor seam');
+      assert.deepStrictEqual(fs.readdirSync(path.dirname(t.db)), files, 'a missing marker was not recreated');
+      assert.strictEqual(t.row(1).pending, pending);
+      assert.deepStrictEqual(t.trace(), trace);
     }
   } finally { t.cleanup(); }
 });

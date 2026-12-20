@@ -157,7 +157,7 @@ function excludeFromGit(root, db) {
 
 // ─── Herdr ────────────────────────────────────────────────────────────────────
 
-function herdr(args) {
+function herdr(args, { replyId } = {}) {
   const bin = process.env.ORCHESTRATOR_HERDR || 'herdr';
   let out;
   try {
@@ -166,13 +166,19 @@ function herdr(args) {
     const detail = String(err.stdout || '').trim() || String(err.stderr || '').trim() || err.message;
     let parsed;
     try { parsed = JSON.parse(detail); } catch { /* not JSON */ }
-    const failure = new CliError(`herdr ${args.slice(0, 2).join(' ')} failed: ${parsed && parsed.error ? parsed.error.message : detail}`);
+    const localTimeout = err.code === 'ETIMEDOUT';
+    const matchingError = replyId && err.status === 1 && parsed?.id === replyId && !Object.hasOwn(parsed, 'result') &&
+      typeof parsed.error?.code === 'string' && typeof parsed.error.message === 'string';
+    const error = !replyId || matchingError ? parsed?.error : null;
+    const message = replyId && localTimeout ? 'local Herdr transport deadline expired' : (error ? error.message : detail);
+    const failure = new CliError(`herdr ${args.slice(0, 2).join(' ')} failed: ${message}`);
     // A local timeout is not Herdr's: nothing says whether the request landed.
-    failure.herdrCode = err.code === 'ETIMEDOUT' ? 'local_timeout' : (parsed?.error?.code || 'failed');
+    failure.herdrCode = localTimeout ? 'local_timeout' : (error?.code || 'failed');
     throw failure;
   }
   let json;
-  try { json = JSON.parse(out); } catch { return { text: out }; }
+  try { json = JSON.parse(out); } catch { return replyId ? null : { text: out }; }
+  if (replyId) return json?.id === replyId && !Object.hasOwn(json, 'error') ? json.result : null;
   if (json && json.error) {
     const failure = new CliError(`herdr ${args.slice(0, 2).join(' ')}: ${json.error.message}`);
     failure.herdrCode = json.error.code;
@@ -487,11 +493,24 @@ function applyPlacement(db, row, fields, events, site, options) {
 
 // The claim has committed before this call. Even if completion or release now
 // wins, only this submission is authorized; never hold a lock around Herdr.
-function submitClaim(db, claim, { wait, discardIfRefused = false } = {}) {
+function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
   let error;
   let state;
+  let observed;
   try {
-    herdr(['agent', 'prompt', claim.queue.pane_id, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])]);
+    const pane = claim.queue.pane_id;
+    const reply = herdr(['agent', 'prompt', pane, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])],
+      statusProbe ? { replyId: 'cli:agent:prompt' } : undefined);
+    if (statusProbe) {
+      // Herdr 0.9.5's default wait settles at idle, done, or blocked.
+      const status = reply?.agent?.agent_status;
+      if (reply?.type === 'agent_prompted' && reply.agent?.pane_id === pane && ['idle', 'done', 'blocked'].includes(status)) {
+        observed = status;
+      } else {
+        state = 'unknown';
+        error = `no valid Herdr wait reply for pane ${pane}`;
+      }
+    }
   } catch (err) {
     error = err.message;
     if (!ACCEPTED.has(err.herdrCode)) {
@@ -500,12 +519,12 @@ function submitClaim(db, claim, { wait, discardIfRefused = false } = {}) {
   }
   let settlement;
   try {
-    settlement = store.finishPrompt(db, claim, discardIfRefused && state === 'pending' ? undefined : state);
+    settlement = store.finishPrompt(db, claim, statusProbe && state === 'pending' ? undefined : state);
   } catch (err) {
     throw Object.assign(new CliError(`could not record the result of the prompt submission (${err.message}); check status S${claim.queue.id} before routing again`),
       { outcome: 'unknown' });
   }
-  return { ...settlement, state, error };
+  return { ...settlement, state, error, observed };
 }
 
 // Keep the original route and advance only the expected queue, one claim at
@@ -1273,6 +1292,7 @@ const commands = {
       // --ask is a best-effort request: the summary below is whatever the record
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
+      let observed;
       if (opts.ask) {
         if (!live) throw new CliError(`S${id} has no live worker; read status without --ask or check whether it can be resumed`);
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
@@ -1287,11 +1307,14 @@ const commands = {
                 '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
             if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
             else {
-              const sent = submitClaim(db, claim, { wait, discardIfRefused: true });
+              const sent = submitClaim(db, claim, { wait, statusProbe: true });
+              if (sent.settled) observed = sent.observed;
               asked = !sent.settled ? 'check the record: the status probe claim changed'
                 : sent.state === 'pending' ? `no: ${sent.error}`
                   : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
-                    : sent.error ? `yes, but ${sent.error}` : 'yes, and its turn ended';
+                    : sent.error ? `Herdr did not confirm a settled worker: ${sent.error}`
+                      : observed === 'blocked' ? 'yes, but Herdr observed the worker blocked; assignment completion is not confirmed'
+                        : `yes, Herdr observed the worker ${observed}`;
             }
             finished = true;
           } finally {
@@ -1306,7 +1329,7 @@ const commands = {
       const prompts = store.recentPrompts(db, id, 5);
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
-      const liveState = live ? (pane.agent_status || 'live') : cleanupDeferred(row) && !gone ? 'unknown' : 'closed';
+      const liveState = live ? (observed || pane.agent_status || 'live') : cleanupDeferred(row) && !gone ? 'unknown' : 'closed';
       const probe = store.probeOf(row);
       if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(cleanupDeferred(row) && gone ? { note: cleanupNote(row, true) } : {}),
         live: liveState, asked, ...(probe ? { status_probe: probeNote(file, row, probe) } : {}), prompts, events, decisions }, opts);
@@ -1494,6 +1517,7 @@ Anyone:
 Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
 
+Requires ${store.NODE_REQUIREMENT}.
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
 new, resume, relaunch, deliver, and status --ask can wait minutes; give them a ten-minute tool timeout.
 status --ask defaults to a ${PROMPT_WAIT_MS} ms Herdr wait. The wait must be a positive integer and leave ${STATUS_TRANSPORT_MARGIN_MS} ms for\ntransport within the local deadline (330000 ms by default; ORCHESTRATOR_HERDR_TIMEOUT_MS overrides it).
@@ -1511,14 +1535,12 @@ function main(argv) {
     process.stderr.write(`unknown command: ${command}\n\n${HELP}\n`);
     return EXIT.usage;
   }
-  if (command === 'hook') {
-    try { handler(rest); } catch { /* a hook never fails the session */ }
-    return 0;
-  }
   try {
+    store.assertSupportedNode();
     handler(rest);
     return 0;
   } catch (err) {
+    if (command === 'hook') return 0; // A hook never fails the worker's session.
     process.stderr.write(`orchestrator: ${err.message}\n`);
     return err.exitCode || EXIT.error;
   }

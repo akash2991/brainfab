@@ -26,7 +26,7 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 
 ## Use it
 
-Run this **inside the repository that wants the brain** (Node.js 22+, npm, and Git):
+Run this **inside the repository that wants the brain** (Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+; npm and Git):
 
 ```bash
 npx --yes --package=github:akash2991/brainfab#main agent-brain pull

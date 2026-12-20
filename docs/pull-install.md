@@ -6,7 +6,7 @@ From the **consuming repository's root**, run:
 npx --yes --package=github:akash2991/brainfab#main agent-brain pull
 ```
 
-Requires Node.js 22+, npm/npx, and Git. Review the package source before running it. Replace `main` with a version tag (`#brain-v1.0.0`) or a reviewed commit SHA to pin a version. Rerun the command to update; the brain itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
+Requires Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+, plus npm/npx and Git. Review the package source before running it. Replace `main` with a version tag (`#brain-v1.0.0`) or a reviewed commit SHA to pin a version. Rerun the command to update; the brain itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
 
 Preview without changing files:
 

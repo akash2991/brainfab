@@ -13,8 +13,18 @@ const { randomUUID } = require('node:crypto');
 const SCHEMA_VERSION = 5;
 const PROMPT_LIMIT = 4000;
 const ORCHESTRATOR_MARK = /\[orchestrator S\d+\]/;
+const NODE_REQUIREMENT = 'Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+ with node:sqlite enabled';
+
+function assertSupportedNode() {
+  // These are the first releases on each line that open SQLite URI filenames.
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 15) || (major === 23 && minor < 10)) {
+    throw new Error(`${process.version} is unsupported; the orchestrator needs ${NODE_REQUIREMENT}`);
+  }
+}
 
 function loadSqlite() {
+  assertSupportedNode();
   // node:sqlite prints an ExperimentalWarning on load; it is noise in a hook.
   const emit = process.emitWarning;
   process.emitWarning = function (warning, ...rest) {
@@ -25,7 +35,7 @@ function loadSqlite() {
   try {
     return require('node:sqlite');
   } catch {
-    throw new Error(`node:sqlite is unavailable in Node ${process.version}; the orchestrator needs Node 22.5 or newer`);
+    throw new Error(`node:sqlite is unavailable in ${process.version}; the orchestrator needs ${NODE_REQUIREMENT}`);
   } finally {
     process.emitWarning = emit;
   }
@@ -369,7 +379,8 @@ function probeCallerState(record, caller) {
   let lock;
   try {
     const file = pathToFileURL(probeCallerFile(record, caller));
-    // Never recreate a missing marker; it isn't proof its caller ended.
+    // Use SQLite's atomic read/write, no-create open, not an existence check
+    // followed by a create-capable open. A missing marker proves nothing.
     file.searchParams.set('mode', 'rw');
     const { DatabaseSync } = loadSqlite();
     lock = new DatabaseSync(file.href);
@@ -562,6 +573,7 @@ function recordHookEvent(db, sessionId, event) {
 module.exports = {
   open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot, routingMatches, queueMatches,
   addEvent, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor, recentPrompts, promptCount, recentEvents, recordHookEvent,
+  NODE_REQUIREMENT, assertSupportedNode,
   pendingOf, probeOf, setPending, claimPrompt, finishPrompt, settleUnknown, dropProbe, startProbeCaller, probeCallerState, removeProbeCaller,
   getOwner, sameOwner, claimOwner, releaseOwner,
   setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
