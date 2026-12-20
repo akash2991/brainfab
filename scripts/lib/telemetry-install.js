@@ -17,6 +17,7 @@ const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWri
   mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
 const { validateManagedRelPath } = require('./install-paths');
 const { checkout, hasToolOutcomeSignal, physicalDirectory, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
+const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
 
 const TELEMETRY_PATH = '.agent-brain/telemetry';
 const SOURCE_PATH = 'runtime/telemetry';
@@ -43,6 +44,8 @@ const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const usesCodexSchema = (name, entry) => name === 'codex' || entry.hookSchema === 'codex-0.172.0';
 const CODEX_HOOK_EVENTS = new Set(['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse',
   'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt']);
+const COMMAND_EVENT_KINDS = new Set(['session.start', 'session.end', 'prompt', 'invoke', 'tool', 'tool.fail', 'permission',
+  'notify', 'subagent.start', 'subagent.stop', 'turn.end', 'turn.fail', 'compact', 'compact.completed']);
 const U64_MAX = (1n << 64n) - 1n;
 const I64_MAX = (1n << 63n) - 1n;
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
@@ -107,6 +110,28 @@ function readRegistryBytes(file, { allowMissing = false } = {}) {
   } finally { fs.closeSync(fd); }
 }
 
+function validateEventMap(name, entry) {
+  const mapping = Object.hasOwn(entry, 'events') ? entry.events : undefined;
+  // The extension reads only harnesses.pi; there is no native adapter for an alias.
+  if ((name === 'pi') !== (entry.format === 'pi-extension')) {
+    throw new Error(`Harness ${name}: the pi-extension format and the built-in pi registry role must be used together`);
+  }
+  if (name === 'pi') {
+    if (!isObject(mapping) || !validPiEventMap(mapping)) {
+      throw new Error(`Harness ${name} has an invalid Pi event map; only supported native/canonical pairs with session_shutdown are accepted`);
+    }
+    return;
+  }
+  if (!isObject(mapping)) throw new Error(`Harness ${name} must define a nonempty event map object`);
+  const pairs = Object.entries(mapping);
+  if (!pairs.length) throw new Error(`Harness ${name} must define a nonempty event map object`);
+  for (const [native, kind] of pairs) {
+    if (!native.trim() || !COMMAND_EVENT_KINDS.has(kind)) {
+      throw new Error(`Harness ${name} event map must use native event names and supported canonical event strings`);
+    }
+  }
+}
+
 function readRegistry(root, dir = SOURCE_PATH, options) {
   const file = path.join(root, dir, 'harnesses.json');
   const bytes = readRegistryBytes(file, options);
@@ -127,7 +152,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
       || (entry.format === 'antigravity-hooks') !== (entry.layout === 'config-dir'))) throw new Error(`Invalid launcher layout for ${name}`);
     assertDistinctConfig(entry.config, configs);
     configs.add(entry.config);
-    if (!entry.events || typeof entry.events !== 'object' || !Object.keys(entry.events).length) throw new Error(`Harness ${name} maps no events`);
+    validateEventMap(name, entry);
   }
   return { file, registry, fingerprint: createHash('sha256').update(bytes).digest('hex') };
 }
@@ -521,6 +546,7 @@ function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registr
   for (const [name, entry] of Object.entries(registry.harnesses)) {
     if (only && name !== only) continue;
     const merge = mergeFor(name, entry.format);
+    validateEventMap(name, entry);
     const file = path.join(installRoot, entry.config);
     const current = readProjectedSettings(scope, projected, file, {}, usesCodexSchema(name, entry) ? parseCodexHookSettings : undefined);
     const next = merge(current.value, name, entry, dir, installRoot);

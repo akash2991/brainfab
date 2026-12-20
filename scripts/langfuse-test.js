@@ -177,12 +177,45 @@ test('user bootstrap and legacy-user-package removal require explicit option', t
     }
     return result;
   };
-  assert.match(installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }), /user bootstrap installed/);
+  assert.match(installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }), /Pi bootstrap: personal registration verified/);
   assert.deepEqual(json(path.join(f.target, '.pi/settings.json')).packages, [], 'no ineffective project shadow');
   assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'remove' && args[1] === LEGACY_PI_PACKAGE && !args.includes('--local')));
   assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'install' && args[1].endsWith('/bootstrap') && !args.includes('--local')));
   assert.deepEqual(json(profile), { theme: 'updated concurrently', packages: ['npm:keep', bootstrap] }, 'post-verification preserves unrelated edits');
   for (const [, args] of calls) assert.ok(!args.includes('--approve') && !args.includes('--api-key'));
+});
+
+test('Pi bootstrap success verifies the personal declaration, not a project filter overriding selection', t => {
+  const f = fixture(t); runtime(f.target);
+  const bootstrap = path.join(f.home, '.cache/agent-brain/bootstrap');
+  const projectDir = path.join(f.target, '.pi');
+  const projectFile = path.join(projectDir, 'settings.json');
+  const profile = path.join(f.options.agentDir, 'settings.json');
+  const projectPackage = { source: path.relative(projectDir, bootstrap), extensions: [] };
+  const personalPackage = { source: path.relative(f.options.agentDir, bootstrap), extensions: ['+bootstrap.js'] };
+  write(projectFile, { theme: 'project', packages: [projectPackage] });
+  const native = runner();
+  const message = installLangfuse(f.target, (command, args, options) => {
+    if (command === 'pi' && args[0] === 'install') {
+      assert.equal(args[1], bootstrap);
+      write(profile, { theme: 'personal', packages: [personalPackage] });
+    }
+    return native(command, args, options);
+  }, { ...f.options, worktreeBootstrap: true });
+  const project = json(projectFile), personal = json(profile);
+  assert.deepEqual(project.packages, [projectPackage]);
+  assert.deepEqual(personal, { theme: 'personal', packages: [personalPackage] });
+  assert.ok(project.extensions.includes('../.agent-brain/observability/pi.js'));
+  // Narrow in-memory fixture for Pi 1.10: the same local identity with a non-delta
+  // project package wins over the user's enabled entry, and [] selects no extensions.
+  const userEntry = personal.packages[0], projectEntry = project.packages[0];
+  assert.deepEqual(userEntry.extensions, ['+bootstrap.js']);
+  const samePackage = path.resolve(f.options.agentDir, userEntry.source) === path.resolve(projectDir, projectEntry.source);
+  assert.ok(samePackage);
+  const selected = samePackage && projectEntry.autoload !== false ? projectEntry : userEntry;
+  assert.deepEqual(selected.extensions, []);
+  assert.match(message, /Pi bootstrap: personal registration verified; project selection was not verified and project package settings can override or disable it/);
+  assert.match(message, /The direct project Pi adapter is separate/);
 });
 
 test('zero-exit Pi package setup must leave an enabled bootstrap and no legacy exporter', t => {
@@ -212,7 +245,7 @@ test('zero-exit Pi package setup must leave an enabled bootstrap and no legacy e
       return native(command, args, options);
     };
     const setup = () => installLangfuse(f.target, run, { ...f.options, agentDir, worktreeBootstrap: true });
-    if (scenario === 'enabled exact filter') assert.match(setup(), /user bootstrap installed/);
+    if (scenario === 'enabled exact filter') assert.match(setup(), /personal registration verified/);
     else if (scenario === 'other settings drift') {
       assert.throws(setup, { code: 'NATIVE_SETTINGS_CONFLICT' });
       assert.deepEqual(json(path.join(f.options.claudeDir, 'settings.json')), { fixture: 'unrelated edit' });

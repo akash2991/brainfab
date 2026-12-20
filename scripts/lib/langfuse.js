@@ -55,7 +55,7 @@ function validatePiSettings(settings) {
   }
 }
 
-function verifyPiBootstrap(target, settings, bootstrap) {
+function verifyPersonalPiBootstrap(target, settings, bootstrap) {
   const file = settings.snapshots.globalPi.file;
   try {
     // Pi can create the profile during install. Verify the resulting path without following
@@ -319,13 +319,16 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
     const file = settings.snapshots.globalPi.file;
     if (!Object.entries(settings.snapshots).some(([key, snapshot]) => key !== 'globalPi' && snapshot.file === file)) expected.delete(file);
     revalidate();
-    verifyPiBootstrap(target, settings, bootstrap);
+    verifyPersonalPiBootstrap(target, settings, bootstrap);
     revalidate();
   }
   const policyNotice = markerPolicy.captureMode === 'full-content'
     ? 'Full-content consent: available prompt/response/tool JSON includes PII. Credential redaction is best effort, not a guarantee. Private durable content may retry after marker removal/downgrade; kill switches stop delivery. Limits and unavailable native fields apply.'
     : 'Metadata-only policy: new prompt/response/tool bodies are not captured. Previously consented content may still retry; kill switches stop delivery.';
-  return `Brain tracing: first-party Pi extension and Claude hooks registered; ${markerPolicy.enabled ? markerPolicy.captureMode : `disabled (configured ${markerPolicy.captureMode}; existing refusal preserved)`}.\n${policyNotice}\nKnown legacy project exporter declarations were reconciled; no credentials were copied.\n${options.worktreeBootstrap ? 'Explicit project-gated Pi user bootstrap installed for old worktree bases; known legacy user package removed if present.' : 'For old worktree bases without the adapter, explicitly add --worktree-bootstrap (changes native Pi user package registration).'}\nConfigure shared private credentials and restart both harnesses. Registration/transport acceptance is not proof of Langfuse ingestion.\nDisable both adapters for a run with BRAIN_TRACING_ENABLED=false.`;
+  const bootstrapNotice = options.worktreeBootstrap
+    ? 'Pi bootstrap: personal registration verified; project selection was not verified and project package settings can override or disable it. The direct project Pi adapter is separate. Known legacy user package removed if present.'
+    : 'For old worktree bases without the adapter, explicitly add --worktree-bootstrap (changes native Pi user package registration).';
+  return `Brain tracing: first-party Pi extension and Claude hooks registered; ${markerPolicy.enabled ? markerPolicy.captureMode : `disabled (configured ${markerPolicy.captureMode}; existing refusal preserved)`}.\n${policyNotice}\nKnown legacy project exporter declarations were reconciled; no credentials were copied.\n${bootstrapNotice}\nConfigure shared private credentials and restart both harnesses. Registration/transport acceptance is not proof of Langfuse ingestion.\nDisable both adapters for a run with BRAIN_TRACING_ENABLED=false.`;
 }
 
 module.exports = { RUNTIME_PATH, LEGACY_PI_PACKAGE, LEGACY_CLAUDE_PLUGIN, CLAUDE_HOOK_COMMAND, HOOK_EVENTS, checkNativeSettings, planLangfuseMarker, planLangfuseSettings, preflightLangfuse, installLangfuse };

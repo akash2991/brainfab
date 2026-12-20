@@ -14,15 +14,19 @@ const supportedEvents = new Map([
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
 const ownObject = (object, key) => isObject(object) && Object.hasOwn(object, key) && isObject(object[key]) ? object[key] : undefined;
 
+function validPiEventMap(mapping) {
+  return !!isObject(mapping) && Object.hasOwn(mapping, 'session_shutdown') &&
+    Object.entries(mapping).every(([native, kind]) => supportedEvents.has(native) && supportedEvents.get(native) === kind);
+}
+
 module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
   let prepareRecord, storeDir, entry, events, writer;
   try {
     const core = require('./core.cjs');
     entry = ownObject(ownObject(core.REGISTRY, 'harnesses'), 'pi');
     const mapping = ownObject(entry, 'events');
-    if (entry?.format !== 'pi-extension' || !mapping || !Object.hasOwn(mapping, 'session_shutdown')) return;
+    if (entry?.format !== 'pi-extension' || !validPiEventMap(mapping)) return;
     events = Object.keys(mapping);
-    if (!events.every(native => supportedEvents.has(native) && supportedEvents.get(native) === mapping[native])) return;
     ({ prepareRecord, storeDir } = core);
     writer = (createWriter || require('./pi-writer.cjs').createPiWriter)();
     if (!writer) return; // A standalone or otherwise unsupported host must not launch another Pi.
@@ -74,3 +78,6 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
     } : capture);
   }
 };
+
+// Installer preflight uses the release adapter's contract without initializing telemetry.
+module.exports.validPiEventMap = validPiEventMap;

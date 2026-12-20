@@ -16,6 +16,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Pi factory telemetry runs its writer only on plain Node.js 22 or newer and skips standalone/Bun hosts. The onboarding probe covers the Node writer, not native Pi delivery. Session summaries and tentative launch matches use the harness and session ID together. Pi preserves validated native ID spelling, so case-distinct IDs stay separate; older folded IDs are read as recorded.
 - FAC-57 — Telemetry registration refuses unsupported hook formats or non-object settings merges before writing. Summaries ignore malformed act and target lists without losing the rest of the history. Pi silently skips telemetry when its registry or event mapping is invalid.
 - FAC-57 — Plain `pull --langfuse` refuses a known legacy Pi exporter in the selected personal profile instead of claiming an empty project delta disables it. Pull keeps and checks initial native settings snapshots across no-op stages without rewriting unchanged files. Pi manual compaction cancels only the pending idle gap.
+- FAC-57 — Pull and `onboard` reject malformed telemetry event maps before writing settings, using the Pi adapter's exact event pairs and required shutdown. `--worktree-bootstrap` reports verified personal registration separately from unverified project selection, which project package settings can override.
 
 ## 2.1.0 - 2026-12-16
 

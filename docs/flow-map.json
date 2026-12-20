@@ -1188,7 +1188,7 @@
           ""
         ],
         [
-          "After explicit Pi package setup, re-read the bounded effective profile and require an enabled bootstrap without conflicting legacy settings; keep unrelated edits",
+          "After explicit Pi package setup, verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
           "det",
           "scripts/lib/langfuse.js",
           ""
@@ -1336,7 +1336,7 @@
       "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
       "steps": [
         [
-          "Require a hook format with an installer implementation and a merged settings object before planning a write",
+          "Before planning a write, require an implemented hook format, a supported canonical event map, and a merged settings object; use the Pi adapter's event contract, including required shutdown",
           "det",
           "scripts/lib/telemetry-install.js",
           ""

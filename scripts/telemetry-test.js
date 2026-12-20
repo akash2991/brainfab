@@ -2155,6 +2155,53 @@ test('registry and telemetry preflight refuse a declared but unsupported hook fo
   assert.deepEqual(treeSnapshot(target), before);
 });
 
+test('pull and onboarding preflight refuse malformed event maps before changing settings', () => {
+  const brain = brainFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const stable = install.readRegistry(ROOT).registry;
+  const claude = { PostToolUse: 'tool', SessionEnd: 'session.end' };
+  const pi = { tool_execution_end: 'tool', session_shutdown: 'session.end' };
+  const foreign = { tool: 'fixture', enabled: false };
+  writeJson(path.join(target, '.claude/settings.json'), foreign);
+  writeJson(path.join(target, '.pi/settings.json'), foreign);
+  for (const [name, eventMap, error] of [
+    ['claude', ['tool', 'session.end'], /nonempty event map object/],
+    ['claude', {}, /nonempty event map object/],
+    ['claude', { ...claude, SessionEnd: { kind: 'session.end' } }, /supported canonical event strings/],
+    ['claude', { ...claude, SessionEnd: 'fixture.unsupported' }, /supported canonical event strings/],
+    ['pi', { ...pi, session_shutdown: 'prompt' }, /invalid Pi event map/],
+    ['pi', { tool_execution_end: 'tool' }, /invalid Pi event map/],
+    ['pi', { ...pi, fixture_start: 'session.start' }, /invalid Pi event map/],
+  ]) {
+    const registry = structuredClone(stable);
+    registry.harnesses[name].events = eventMap;
+    writeJson(sourceRegistry, registry);
+    writeJson(installedRegistry, registry);
+    const before = treeSnapshot(target);
+    assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
+    for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
+      const out = cli(brain, [...args, '--target', target]);
+      assert.equal(out.status, 2, `${args}: ${out.stderr}`);
+      assert.match(out.stderr, error);
+      assert.equal(out.stdout, '', 'no registration report or probe');
+      assert.deepEqual(treeSnapshot(target), before);
+    }
+  }
+  writeJson(sourceRegistry, stable);
+  const supported = cli(brain, ['pull', '--target', target]);
+  assert.equal(supported.status, 0, supported.stderr);
+  assert.deepEqual(install.readRegistry(target, install.TELEMETRY_PATH).registry, stable);
+  const before = treeSnapshot(target);
+  for (const name of ['claude', 'pi']) {
+    const out = cli(brain, ['onboard', name, '--target', target]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /already registered/);
+    assert.match(out.stdout, /skipped.*--allow-target-code/);
+    assert.deepEqual(treeSnapshot(target), before);
+  }
+});
+
 test('registration adds only its own entries, keeps everything else, and is stable when repeated', () => {
   const target = projectFixture();
   const theirs = { type: 'command', command: 'node their-hook.js', timeout: 3 };
@@ -2424,7 +2471,7 @@ test('default pinned probes bind the interpreter and helpers before spawning, wi
   }
 });
 
-test('unverified collector and Pi probes require explicit consent, including a misleading registry layout', () => {
+test('unverified collector and Pi probes require explicit consent, and unsupported Pi aliases are refused', () => {
   const target = projectFixture();
   install.applyTelemetry(install.planTelemetry(target, { sourceRoot: ROOT }));
   let shells = 0, extensions = 0;
@@ -2446,8 +2493,10 @@ test('unverified collector and Pi probes require explicit consent, including a m
   const registry = readJson(registryFile);
   registry.harnesses.impostor = { ...registry.harnesses.pi, config: '.impostor/settings.json', layout: 'installation', hookSchema: 'codex-0.172.0' };
   writeJson(registryFile, registry);
-  assert.equal(install.probe(target, 'impostor', spies).consentRequired, true);
-  assert.deepEqual([shells, extensions], [2, 1], 'pin-like metadata cannot bypass the guard on actual Pi loads');
+  for (const allowTargetCode of [false, true]) {
+    assert.throws(() => install.probe(target, 'impostor', { ...spies, allowTargetCode }), /pi-extension format and the built-in pi registry role must be used together/);
+  }
+  assert.deepEqual([shells, extensions], [2, 1], 'neither consent nor pin-like metadata establishes an adapter for an alias');
 });
 
 test('launchers return exactly one quiet no-op even when Node or the collector fails to start', () => {
@@ -2632,7 +2681,7 @@ test('bootstrap refuses an overlapping unchanged custom hook path before native 
   assert.deepEqual(treeSnapshot(target), before);
   const safeApply = pull(distinct, [], '1');
   assert.equal(safeApply.status, 0, safeApply.stderr);
-  assert.match(safeApply.stdout, /Pi user bootstrap installed/);
+  assert.match(safeApply.stdout, /Pi bootstrap: personal registration verified; project selection was not verified/);
   const calls = fs.readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(calls.map(([, verb]) => verb), ['--version', '--version', 'ci', 'install']);
   assert.ok(readJson(path.join(distinct, 'settings.json')).packages.length);
@@ -2669,7 +2718,7 @@ test('bootstrap preflight rejects absent settings-file ancestors in either direc
     const real = pull(profile, [], siblings ? '1' : '');
     assert.equal(real.status, siblings ? 0 : 2, real.stderr);
     if (siblings) {
-      assert.match(real.stdout, /Pi user bootstrap installed/);
+      assert.match(real.stdout, /Pi bootstrap: personal registration verified; project selection was not verified/);
       assert.ok(readJson(nativeSettings).hooks);
       assert.ok(readJson(piSettings).packages.length);
     } else {
