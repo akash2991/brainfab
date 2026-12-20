@@ -101,8 +101,13 @@ function projectSettingsScope(root) {
         binding: snapshot.binding,
       }));
     },
-    // Managed writes and prunes must not mutate a bound parent under a different spelling.
-    checkManagedParentSpellings(file) { parents(file).forEach(dir => checkSettingsDirectorySpelling(spellings, dir)); },
+    checkManagedFile(file) {
+      // A bound settings parent is a directory role even if it is absent during preflight.
+      const dir = spellings.get(file.toLowerCase());
+      if (dir !== undefined) throw new Error(`Managed file ${file} conflicts with bound settings directory ${dir}`);
+      // Managed writes and prunes must not mutate a bound parent under a different spelling.
+      parents(file).forEach(parent => checkSettingsDirectorySpelling(spellings, parent));
+    },
     // Managed files may need a directory that settings have already observed as absent.
     ensureManagedParents(file) { ensure(parents(file).filter(dir => expected.has(dir))); },
     tracksDirectory(dir) { return expected.has(dir); },

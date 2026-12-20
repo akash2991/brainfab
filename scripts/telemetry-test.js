@@ -1038,6 +1038,34 @@ test('shared Claude child rows cannot create or suppress tentative owner pane ma
   assert.equal(Object.hasOwn(separate.get('owner'), 'unconfirmedSpawnFrom'), false, 'an independent child session still constrains pane occupancy');
 });
 
+test('successful Claude child spawns count as activity but cannot nominate the owner as the caller', () => {
+  const native = (sec, harness, session, pane, hook_event_name, payload) => ({
+    ...core.normalize(harness, { hook_event_name, session_id: session, ...payload }),
+    pane, t: new Date(sec * 1000).toISOString(),
+  });
+  const shell = { tool_name: 'Bash', tool_input: { command: 'herdr agent start worker --kind pi --pane w1:p2' } };
+  const source = native(95, 'claude', 'owner', 'w1:p1', 'SessionStart', { source: 'startup' });
+  const child = native(98, 'claude', 'owner', 'w1:p1', 'PostToolUse', { ...shell, agent_id: 'shared-child' });
+  const root = native(99, 'claude', 'owner', 'w1:p1', 'PostToolUse', shell);
+  const destination = { ...core.normalize('pi', { event: 'session_start', sessionId: 'destination', reason: 'new' }),
+    pane: 'w1:p2', t: new Date(100_000).toISOString() };
+  assert.deepEqual([child.ok, child.acts, child.targets, child.launchHarness], [true, ['spawn'], ['w1:p2'], 'pi']);
+  const rows = events => new Map(summarize(events).map(row => [row.session, row]));
+  const without = rows([source, child, destination]);
+  assert.equal(Object.hasOwn(without.get('destination'), 'unconfirmedSpawnFrom'), false, 'a child action is not owner launch evidence');
+  assert.deepEqual([without.get('owner').tools, without.get('owner').acts.spawn], [1, 1]);
+  const withOwner = rows([source, child, root, destination]);
+  assert.equal(withOwner.get('destination').unconfirmedSpawnFrom, 'owner', 'child evidence cannot suppress the genuine owner match');
+  assert.equal(withOwner.get('destination').unconfirmedSpawnFromHarness, 'claude');
+  assert.deepEqual([withOwner.get('owner').tools, withOwner.get('owner').acts.spawn], [2, 2]);
+
+  const codex = native(97, 'codex', 'codex-child', 'w1:p3', 'PostToolUse', { ...shell, agent_id: 'native-child' });
+  const separate = rows([source, codex, root, destination]);
+  assert.deepEqual([separate.get('codex-child').pane, separate.get('codex-child').tools, separate.get('codex-child').acts.spawn], ['w1:p3', 1, 1]);
+  assert.equal(separate.get('owner').acts.spawn, 1, 'the distinct Codex session contributes only its own activity');
+  assert.equal(separate.get('destination').unconfirmedSpawnFrom, 'owner');
+});
+
 test('tab ticket evidence survives a Git winner and updates only on observed tab changes or successful lookups', () => {
   const root = path.join(tmpDir('tab-ticket'), 'repo');
   fs.mkdirSync(path.join(root, '.git'), { recursive: true });
@@ -3099,6 +3127,46 @@ test('bootstrap preflight rejects absent settings-file ancestors in either direc
       assert.deepEqual(treeSnapshot(target), beforeTarget);
       assert.deepEqual(treeSnapshot(home), beforeHome);
     }
+  });
+});
+
+test('pull rejects managed files that a target-local Pi profile needs as directories before writing', async t => {
+  const brain = brainFixture({ pull: true });
+  for (const [managed, profile] of [
+    ['AGENTS.md', 'AGENTS.md'],
+    ['AGENTS.md', 'agents.MD/deeper'],
+    ['.agent-brain/install-state.json', '.agent-brain/install-state.json/profile'],
+  ]) await t.test(profile, () => {
+    const target = tmpDir('fresh-managed-file-role'), home = tmpDir('managed-file-role-home');
+    const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+    const mtime = fs.statSync(target, { bigint: true }).mtimeNs;
+    for (const flags of [['--dry-run'], []]) {
+      const out = pull(profile, flags, flags.length ? '' : '1');
+      assert.equal(out.status, 2, out.stderr);
+      assert.match(out.stderr, /Managed file .* conflicts with bound settings directory/);
+      assert.ok(out.stderr.includes(path.join(target, managed)), 'identify the managed file');
+      assert.equal(out.stdout, '');
+      assert.deepEqual(fs.readdirSync(target), [], 'no managed files, install state, or settings were written');
+      assert.equal(fs.statSync(target, { bigint: true }).mtimeNs, mtime);
+      if (flags.length) assert.equal(fs.existsSync(ledger), false);
+      else assert.deepEqual(fs.readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
+        [['pi', '--version'], ['claude', '--version']], 'inert version checks only; no cache or profile mutations');
+    }
+  });
+  await t.test('noncolliding target-local profile', () => {
+    const target = tmpDir('safe-target-local-profile'), home = tmpDir('safe-local-profile-home');
+    const profile = '.agent-brain/local-pi-profile';
+    const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+    const dryRun = pull(profile, ['--dry-run']);
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    assert.deepEqual(fs.readdirSync(target), []);
+    assert.equal(fs.existsSync(ledger), false);
+    const real = pull(profile, [], '1');
+    assert.equal(real.status, 0, real.stderr);
+    assert.match(real.stdout, /Pi bootstrap: personal registration verified/);
+    assert.ok(readJson(path.join(target, profile, 'settings.json')).packages.length);
+    assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
+    assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.agent-brain/telemetry/pi.cjs'));
   });
 });
 

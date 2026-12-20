@@ -512,8 +512,8 @@ function pullInstall(options = {}) {
       throw err;
     }
     options.checkStagedAssets?.(plan.desired, additionalSettings);
-    for (const rel of [...plan.writes, ...plan.prunes, STATE_PATH]) {
-      settingsScope.checkManagedParentSpellings(path.join(targetRoot, rel));
+    for (const rel of new Set([...plan.desired.keys(), ...plan.prunes, STATE_PATH])) {
+      settingsScope.checkManagedFile(path.join(targetRoot, rel));
     }
     const initialSettings = settingsScope.settingsInputs();
     assertInitialSettings(initialSettings);

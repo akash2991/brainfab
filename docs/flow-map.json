@@ -1440,7 +1440,7 @@
         [
           "Verify ownership, modes and current Darwin ACLs on the directory chain and opened shard; allow verified deny-only ACLs and refuse grants or inconclusive checks",
           "det",
-          "runtime/telemetry/collect.cjs",
+          "runtime/telemetry/core.cjs",
           ""
         ],
         [
@@ -1456,7 +1456,7 @@
           ""
         ],
         [
-          "Group summaries by harness and native session ID; exclude shared-session Claude children from owner occupancy, retain separate Codex child occupancy, and discard ambiguous or cyclic launch links",
+          "Group summaries by harness and native session ID; count shared-child activity without using it as owner occupancy or launch evidence, retain separate Codex child occupancy, and discard ambiguous or cyclic links",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1522,7 +1522,7 @@
           ""
         ],
         [
-          "Reject conflicting spellings of case-folded settings parents before pull or onboarding writes, including collisions with directories touched by managed files",
+          "Reject conflicting spellings of settings parents; before dry-run success or writes, refuse managed file or install-state paths needed as settings directories, including case-folded collisions",
           "det",
           "scripts/lib/native-settings.js",
           ""

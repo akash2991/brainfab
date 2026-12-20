@@ -363,9 +363,9 @@ function summarize(events) {
           if (typeof event.ok !== 'boolean') delete s.testFails;
           else if (event.ok === false && s.testFails !== undefined) s.testFails += 1;
         }
-        // Even historical dispatch targets/foreground flags have no reliable receipt or recipient identity.
-        // A reported positive status can support only an unconfirmed spawn match, never a parent edge.
-        if (act === 'spawn' && event.ok === true && event.launchHarness) for (const target of historyList(event.targets, historyPane)) {
+        // Dispatch cannot identify a recipient. A reported success supports only an unconfirmed spawn match.
+        // A shared child can contribute counts but cannot nominate a launch from the owner row.
+        if (!sharedChild && act === 'spawn' && event.ok === true && event.launchHarness) for (const target of historyList(event.targets, historyPane)) {
           if (!launchesByPane.has(target)) launchesByPane.set(target, []);
           launchesByPane.get(target).push({ at, by: s, launchHarness: event.launchHarness });
         }
