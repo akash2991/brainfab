@@ -508,7 +508,8 @@
       ['agent', 'The current worker launch reports <code>--resolved</code> when its ticket is Done, its PR is merged, or it fully answered a ticketless assignment. The owner uses <code>resolve</code> when the user says the work is done.', ['worker', 'report', 'db']],
       ['det', 'A status report checks the current launch token and original recorded pane. Re-adopting that pane allows reports again; adopting a different pane never authorizes them. Resolution records completion and reports <code>cleanup: deferred</code> without contacting Herdr.', ['cli', 'db']],
       ['human', 'Herdr 0.9.5 cannot atomically verify the conversation and settlement when closing. The user reads the answer and may close just its pane in Herdr after verifying the conversation. No CLI command, hook or waiter closes it.', ['user', 'herdr']],
-      ['det', '<code>start</code> and <code>reconcile</code> clear an unchanged resolved placement only when Herdr confirms its pane is gone. For unresolved work they can detach or adopt, but skip a conflict without a success event. Failed lookups do not prevent later rows from reconciling.', ['cli', 'herdr', 'db']],
+      ['det', '<code>start</code> and <code>reconcile</code> clear an unchanged resolved pane placement only when Herdr confirms its pane is gone. For unresolved work they can detach or adopt, but skip a conflict without a success event. Failed lookups do not prevent later rows from reconciling.', ['cli', 'herdr', 'db']],
+      ['det', 'After a v3 upgrade, the owner runs <code>reconcile</code> for a legacy tab without a recorded pane. Only <code>tab_not_found</code> for the exact tab and a matching owner claim and route permit clearing the placement. Held prompts and conversation identity remain; an eligible open session can resume, and a resolved session stays resolved. Nothing is closed in Herdr.', ['cli', 'herdr', 'db']],
     ]},
   };
   const tabs = document.getElementById('flowtabs');
@@ -566,7 +567,7 @@
     ['status', 'anyone; --ask needs the orchestrator', 'Record, prompts, events and decisions; --ask asks an idle worker to update', 44],
     ['stop', 'orchestrator', 'Record a missing or detached unresolved pane; never close a pane, even with --force', 25],
     ['resolve · reopen', 'orchestrator', 'Change session status; reopen bumps succession', null],
-    ['reconcile', 'orchestrator', 'Match the record to live Herdr agents', 7],
+    ['reconcile', 'orchestrator', 'Match the record to Herdr, including confirmed absence of a legacy tab without a pane', 7],
     ['report', 'worker', 'Summary, title, ticket, worktree (git-validated), resolved or open', 36],
     ['hook', 'recorder', 'Write one hook event; always exits 0, prints nothing', 35],
   ];

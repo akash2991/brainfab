@@ -1004,7 +1004,13 @@
           ""
         ],
         [
-          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved placement only on pane_not_found",
+          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved pane placement only on pane_not_found",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Recover a legacy tab-only placement with reconcile: require tab_not_found for the exact recorded tab and the same owner claim and route. Clear placement in SQLite without closing anything or changing status, conversation or held work",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

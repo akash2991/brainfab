@@ -27,6 +27,7 @@ const ok = result => { save(); process.stdout.write(JSON.stringify({ id: 'fake',
 const okRead = result => process.stdout.write(JSON.stringify({ id: 'fake', result }));
 const [group, verb, paneId] = args;
 const promptId = 'cli:agent:prompt';
+const tabGetId = 'cli:tab:get';
 const fail = (code, message) => {
   save();
   const isPrompt = group === 'agent' && verb === 'prompt';
@@ -59,6 +60,21 @@ if (group === 'pane' && verb === 'get') {
   if (s.holdAgentList) hold();
   if (s.failAgentList) { process.stdout.write(JSON.stringify({ id: 'fake', error: { code: 'failed', message: 'socket error' } })); process.exit(1); }
   okRead({ agents: agents() });
+} else if (group === 'tab' && verb === 'get') {
+  const tabId = args[2];
+  if (s.holdTabGet === tabId) hold();
+  if (s.tabGetReply) {
+    const { status, body } = s.tabGetReply;
+    fs.writeSync(status ? 2 : 1, body);
+    process.exit(status);
+  }
+  // Real Herdr v0.9.5 uses this envelope on stdout for success and stderr for failure.
+  if (Object.values(s.panes).some(p => p.tab_id === tabId)) {
+    process.stdout.write(JSON.stringify({ id: tabGetId, result: { type: 'tab_info', tab: { tab_id: tabId } } }));
+  } else {
+    fs.writeSync(2, JSON.stringify({ id: tabGetId, error: { code: 'tab_not_found', message: 'tab ' + tabId + ' not found' } }));
+    process.exit(1);
+  }
 } else if (group === 'tab' && verb === 'create') {
   if (s.holdTabCreate) hold();
   if (s.failTabCreate) fail('failed', 'server unavailable');
@@ -2611,6 +2627,154 @@ test('a v3 migration binds only placements that were still owned', () => {
     ok(t.run(['report', '--resolved', '--summary', 'still owned'], t.worker(1)));
     assert.strictEqual(t.run(['report', '--resolved'], t.worker(2)).status, 3);
   } finally { t.cleanup(); }
+});
+
+// The v3 CLI could adopt an agent with a matching conversation and a tab ID
+// but no pane ID, retaining the original launch token and clearing agent_name.
+function v3TabOnly(t, status) {
+  const { DatabaseSync } = require('node:sqlite');
+  const native = '8c92b52a-94a7-4dc5-8bd1-beec686397ac';
+  const tab = 'w2:t17'; // Not the owner's workspace or tab.
+  const transcript = path.join(t.dir, `${native}.jsonl`);
+  const worktree = path.join(t.dir, 'legacy-worktree');
+  const pending = [held('[orchestrator S1] Continue held work')];
+  const resolvedAt = status === 'resolved' ? '2026-12-01T11:00:00.000Z' : null;
+  fs.mkdirSync(worktree);
+  fs.writeFileSync(transcript, '{}\n');
+  fs.mkdirSync(path.dirname(t.db), { recursive: true });
+  const old = new DatabaseSync(t.db);
+  try {
+    old.exec(store.MIGRATIONS.slice(1, 4).join('\n'));
+    old.exec('PRAGMA user_version = 3');
+    old.prepare(`INSERT INTO owner (id, pane_id, tab_id, workspace_id, agent_session, at)
+      VALUES (1, 'w1:p0', 'w1:t0', 'w1', 'orch-session', 'v3')`).run();
+    old.prepare(`INSERT INTO sessions (title, intent, harness, cwd, started_at, last_active_at,
+      status, resolved_at, tab_id, native_session_id, transcript_path, pending, worktree, launches, launch_token, summary, ticket)
+      VALUES ('Legacy', 'Fix a bug', 'claude', ?, 'a', 'a', ?, ?, ?, ?, ?, ?, ?, 1, 'old-launch', 'Saved work', 'FAC-1')`)
+      .run(t.dir, status, resolvedAt, tab, native, transcript, JSON.stringify(pending), worktree);
+    store.addPrompt(old, 1, 'Original work');
+  } finally { old.close(); }
+  return { tab, native, transcript, pending, worktree, resolvedAt };
+}
+
+for (const status of ['open', 'resolved']) {
+  test(`a migrated v3 ${status} tab-only placement can be reconciled without changing the work`, () => {
+    const t = setup();
+    try {
+      const { tab, native, transcript, pending, worktree, resolvedAt } = v3TabOnly(t, status);
+      const inspected = json(t.run(['status', 'S1', '--json'])); // Normal CLI migration.
+      assert.strictEqual(inspected.live, 'unknown');
+      assert.strictEqual(inspected.cleanup, status === 'resolved' ? 'deferred' : undefined);
+      assert.match(inspected.note, /legacy tab w2:t17.*run reconcile/);
+      const before = t.row(1);
+      assert.strictEqual(before.tab_id, tab);
+      assert.strictEqual(before.pane_id, null);
+      assert.strictEqual(before.launch_pane_id, null);
+      assert.strictEqual(before.native_session_id, native);
+      assert.strictEqual(before.transcript_path, transcript);
+      assert.strictEqual(before.worktree, worktree);
+      assert.strictEqual(before.resolved_at, resolvedAt);
+      assert.deepStrictEqual(store.pendingOf(before), pending);
+
+      for (const flags of [[], ['--force']]) {
+        const stop = t.run(['stop', 'S1', ...flags]);
+        assert.strictEqual(stop.status, 1);
+        assert.match(stop.stderr, /legacy tab w2:t17.*run reconcile/);
+      }
+      if (status === 'open') {
+        for (const [cmd, flags] of [['resume', []], ['relaunch', ['--request', 'continue']]]) {
+          const launch = t.run([cmd, 'S1', '--reason', 'r', ...flags]);
+          assert.strictEqual(launch.status, 1);
+          assert.match(launch.stderr, /legacy tab w2:t17.*run reconcile/);
+        }
+      }
+      assert.deepStrictEqual(t.row(1), before);
+      assert.deepStrictEqual(t.trace(), [], 'the blocked commands do not contact Herdr');
+
+      assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: ['S1'], adopted: [] });
+      const expected = { ...before, tab_id: null, routing_rev: before.routing_rev + 1 };
+      assert.deepStrictEqual({ ...t.row(1) }, expected);
+      const cleared = json(t.run(['status', 'S1', '--json']));
+      assert.strictEqual(cleared.cleanup, undefined);
+      assert.deepStrictEqual(cleared.prompts, inspected.prompts);
+      assert.ok(cleared.events.some(e => e.kind === 'tab-gone' && e.detail === tab));
+      assert.strictEqual(cleared.status, status);
+      assert.deepStrictEqual(t.trace(), [['agent', 'list'], ['tab', 'get', tab]], 'recovery is read-only in Herdr');
+
+      if (status === 'open') {
+        t.patchHerdr(s => { s.written = [native]; });
+        const resumed = json(t.run(['resume', 'S1', '--reason', 'continue held work', '--json']));
+        assert.strictEqual(resumed.session, 'S1');
+        assert.strictEqual(resumed.action, 'resumed');
+        assert.deepStrictEqual(t.herdrState().panes[resumed.pane_id].args.slice(0, 2), ['--resume', native]);
+        assert.deepStrictEqual(t.herdrState().prompts.map(p => p.text), pending.map(p => p.text));
+        assert.strictEqual(t.row(1).native_session_id, native);
+        assert.strictEqual(t.row(1).pending, null);
+      } else {
+        assert.match(t.run(['resume', 'S1', '--reason', 'r']).stderr, /S1 is resolved/);
+        assert.deepStrictEqual({ ...t.row(1) }, expected);
+      }
+      assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+    } finally { t.cleanup(); }
+  });
+}
+
+test('legacy recovery requires a definitive tab.get error for the exact tab, not an empty agent list', () => {
+  const t = setup();
+  try {
+    const { tab } = v3TabOnly(t, 'open');
+    const before = t.row(1);
+    t.patchHerdr(s => {
+      s.hideAgentFromList = 'w1:p0';
+      s.panes.other = { pane_id: 'w2:p2', tab_id: tab, agent: null };
+    });
+    assert.deepStrictEqual(json(t.run(['reconcile', '--json'])), { closed: [], adopted: [] }, 'an agentless tab remains recorded');
+    assert.deepStrictEqual(t.row(1), before);
+    t.patchHerdr(s => { delete s.panes.other; });
+    const id = 'cli:tab:get';
+    const error = { code: 'tab_not_found', message: `tab ${tab} not found` };
+    for (const [status, body] of [
+      [1, 'socket error'], [0, ''], [0, { id, result: {} }],
+      [0, { id, result: { tab: { tab_id: 'w2:t18' } } }],
+      [1, { id: 'cli:tab:close', error }], [0, { id, error }], [2, { id, error }],
+      [1, { id, error: { ...error, message: 'tab w2:t18 not found' } }],
+    ]) {
+      t.patchHerdr(s => { s.tabGetReply = { status, body: typeof body === 'string' ? body : JSON.stringify(body) }; });
+      const out = json(t.run(['reconcile', '--json']));
+      assert.deepStrictEqual(out.closed, []);
+      assert.match(out.unchecked[0], /^S1: herdr/);
+      assert.deepStrictEqual(t.row(1), before);
+      assert.deepStrictEqual(t.trace().slice(-2), [['agent', 'list'], ['tab', 'get', tab]]);
+    }
+    assert.ok(!t.events(1).includes('tab-gone'));
+    assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+  } finally { t.cleanup(); }
+});
+
+test('a confirmed missing legacy tab cannot clear a newer owner claim or placement', async () => {
+  for (const [status, winner] of [['open', 'owner'], ['resolved', 'placement'], ['open', 'placement ABA']]) {
+    const t = setup();
+    try {
+      const { tab } = v3TabOnly(t, status);
+      const before = t.row(1);
+      t.patchHerdr(s => { s.holdTabGet = tab; });
+      let current;
+      const out = json(await duringHerdrCall(t, ['reconcile'], () => {
+        if (winner === 'owner') reacquire(t);
+        else {
+          t.patchRow(1, { tab_id: 'w3:t9', pane_id: 'w3:p4' });
+          if (winner === 'placement ABA') t.patchRow(1, { tab_id: tab, pane_id: null });
+        }
+        current = t.row(1);
+      }));
+      assert.deepStrictEqual(out.closed, []);
+      assert.match(out.unchecked[0], winner === 'owner' ? /owner claim changed/ : /changed while checking/);
+      assert.deepStrictEqual(t.row(1), current);
+      assert.strictEqual(current.pending, before.pending);
+      assert.ok(!t.events(1).includes('tab-gone'));
+      assert.deepStrictEqual(t.trace(), [['agent', 'list'], ['tab', 'get', tab]]);
+    } finally { t.cleanup(); }
+  }
 });
 
 test('a v4 migration preserves the owner and held queue without authorizing interrupted sends', () => {

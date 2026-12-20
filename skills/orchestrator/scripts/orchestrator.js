@@ -18,7 +18,8 @@
 //   before submission. Its result settles only that claim. An interrupted
 //   submission is `unknown`: it is neither resent nor dropped automatically.
 // - Resolution records completion; it never closes or schedules a close.
-//   A resolved placement is retained until Herdr confirms its pane is gone.
+//   A resolved placement is retained until Herdr confirms its pane is gone
+//   (or its exact tab, for a legacy record with no pane).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -174,6 +175,7 @@ function herdr(args, { replyId } = {}) {
     const failure = new CliError(`herdr ${args.slice(0, 2).join(' ')} failed: ${message}`);
     // A local timeout is not Herdr's: nothing says whether the request landed.
     failure.herdrCode = localTimeout ? 'local_timeout' : (error?.code || 'failed');
+    failure.herdrMessage = error?.message;
     throw failure;
   }
   let json;
@@ -319,10 +321,12 @@ const STATUS_ORDER = { open: 0, superseded: 1, resolved: 2 };
 
 // A durable resolved row with a recorded placement is the entire cleanup state.
 // Herdr 0.9.5 cannot check conversation and settlement atomically with close.
+const tabOnly = row => !row.pane_id && !!row.tab_id;
+const tabOnlyNote = row => `legacy tab ${row.tab_id} has no recorded pane; run reconcile to clear its placement once Herdr confirms that tab is gone`;
 const cleanupDeferred = row => row.status === 'resolved' && !!(row.pane_id || row.tab_id);
-const cleanupNote = (row, gone = false) => gone
+const cleanupNote = (row, gone = false) => tabOnly(row) ? tabOnlyNote(row) : gone
   ? `Herdr confirms pane ${row.pane_id} is gone; run reconcile to clear its record`
-  : `recorded ${row.pane_id ? `pane ${row.pane_id}` : `tab ${row.tab_id}`} left as is; ` +
+  : `recorded pane ${row.pane_id} left as is; ` +
     'after reading the answer, verify the conversation and close only its pane in Herdr if wanted; if already gone, run reconcile';
 const cleanupStatus = row => cleanupDeferred(row) ? { cleanup: 'deferred' } : {};
 const cleanupResult = row => cleanupDeferred(row) ? { ...cleanupStatus(row), note: cleanupNote(row) } : {};
@@ -336,7 +340,7 @@ function candidates(db, opts) {
     const doc = [row.title, row.intent, row.summary, row.ticket, row.persona, ...prompts.map(p => p.text)].join(' ');
     const pane = row.pane_id ? byPane.get(row.pane_id) : null;
     const live = isLive(row, pane) ? (pane.agent_status || 'live')
-      : cleanupDeferred(row) || (row.pane_id && agents === null) ? 'unknown' : 'closed';
+      : tabOnly(row) || cleanupDeferred(row) || (row.pane_id && agents === null) ? 'unknown' : 'closed';
     return { row, prompts, live, score: opts.query ? score(opts.query, doc) : null, promptCount: store.promptCount(db, row.id) };
   });
   scored.sort((a, b) => (b.score || 0) - (a.score || 0)
@@ -364,6 +368,7 @@ function describe(c, file) {
   if (last) lines.push(`  last prompt (${last.source}, ${ago(last.at)}): ${oneLine(last.text)}`);
   if (r.status === 'resolved') lines.push(`  resolved ${ago(r.resolved_at)}: do not resume; start new with --from S${r.id} if related`);
   if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r, c.gone)}`);
+  else if (tabOnly(r)) lines.push(`  ${tabOnlyNote(r)}`);
   if (r.status === 'superseded') lines.push('  superseded by a newer session');
   const probe = store.probeOf(r);
   if (probe) lines.push(`  ${probeNote(file, r, probe)}`);
@@ -787,9 +792,13 @@ function clearForLaunch(db, row, owner) {
     apply(null);
     throw new CliError(`S${row.id} is already running in pane ${row.pane_id}; use send`);
   }
-  if ((pane && !pane.agent) || (!row.pane_id && row.tab_id)) {
+  if (tabOnly(row)) {
     apply(null);
-    throw new CliError(`S${row.id}'s earlier placement (${row.pane_id || row.tab_id}) is still recorded without a verified worker; ${manualClose} before trying again`);
+    throw new CliError(`S${row.id}: ${tabOnlyNote(row)}`);
+  }
+  if (pane && !pane.agent) {
+    apply(null);
+    throw new CliError(`S${row.id}'s earlier placement (${row.pane_id}) is still recorded without a verified worker; ${manualClose} before trying again`);
   }
   const agents = liveAgents();
   if (agents === null) throw new CliError(`cannot check whether S${row.id} is already running elsewhere (herdr agent list failed); try again`);
@@ -879,6 +888,20 @@ function reconcileResolved(db, row, owner) {
   return applyPlacement(db, row, NO_PLACEMENT, [['pane-gone', row.pane_id]], 'reconcile-resolved', { owner });
 }
 
+// Older versions could adopt an agent with a tab ID but no pane ID. A list
+// cannot distinguish a missing tab from one with no visible agent. Require
+// Herdr v0.9.5's exact tab.get error before forgetting just the placement.
+function reconcileTabOnly(db, row, owner) {
+  try {
+    const tab = herdr(['tab', 'get', row.tab_id], { replyId: 'cli:tab:get' })?.tab;
+    if (tab?.tab_id !== row.tab_id) throw new CliError(`herdr did not verify tab ${row.tab_id}`);
+    return false;
+  } catch (err) {
+    if (err.herdrCode !== 'tab_not_found' || err.herdrMessage !== `tab ${row.tab_id} not found`) throw err;
+  }
+  return applyPlacement(db, row, NO_PLACEMENT, [['tab-gone', row.tab_id]], 'reconcile-tab-only', { owner });
+}
+
 // The record is the truth about intent; Herdr is the truth about what is
 // present. Reconcile placements; never close a resolved pane or replace its
 // recorded placement with one the user opened by hand.
@@ -891,16 +914,17 @@ function reconcile(db, owner) {
   const adopted = [];
   const unchecked = [];
   for (const row of rows) {
-    if (row.status === 'resolved') {
-      if (!row.pane_id || byPane.has(row.pane_id)) continue;
+    const legacy = tabOnly(row);
+    if (legacy || row.status === 'resolved') {
+      if (!legacy && (!row.pane_id || byPane.has(row.pane_id))) continue;
       try {
-        const cleared = reconcileResolved(db, row, owner);
+        const cleared = legacy ? reconcileTabOnly(db, row, owner) : reconcileResolved(db, row, owner);
         if (cleared) closed.push(`S${row.id}`);
         else if (cleared === null) unchecked.push(routingConflict(db, row, owner));
       } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); }
       continue;
     }
-    if ((!row.pane_id && row.tab_id) || isLive(row, byPane.get(row.pane_id))) continue;
+    if (isLive(row, byPane.get(row.pane_id))) continue;
     let pane;
     try { pane = paneInfo(row.pane_id); } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); continue; }
     if (pane && (!pane.agent || isLive(row, pane))) continue;
@@ -1329,9 +1353,11 @@ const commands = {
       const prompts = store.recentPrompts(db, id, 5);
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
-      const liveState = live ? (observed || pane.agent_status || 'live') : cleanupDeferred(row) && !gone ? 'unknown' : 'closed';
+      const liveState = live ? (observed || pane.agent_status || 'live')
+        : tabOnly(row) || (cleanupDeferred(row) && !gone) ? 'unknown' : 'closed';
       const probe = store.probeOf(row);
-      if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(cleanupDeferred(row) && gone ? { note: cleanupNote(row, true) } : {}),
+      const note = tabOnly(row) ? tabOnlyNote(row) : cleanupDeferred(row) && gone ? cleanupNote(row, true) : null;
+      if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(note ? { note } : {}),
         live: liveState, asked, ...(probe ? { status_probe: probeNote(file, row, probe) } : {}), prompts, events, decisions }, opts);
       const c = { row, prompts, gone, live: liveState, score: null, promptCount: store.promptCount(db, id) };
       print([
@@ -1355,6 +1381,7 @@ const commands = {
         if (cleanupDeferred(row)) throw new CliError(`S${id}: cleanup deferred; ${cleanupNote(row)}`);
         return print({ session: `S${id}`, action: 'already closed' }, opts);
       }
+      if (tabOnly(row)) throw new CliError(`S${id}: ${tabOnlyNote(row)}`);
       const pane = paneInfo(row.pane_id);
       const detached = !!pane?.agent && !isLive(row, pane);
       const gone = !!row.pane_id && !pane;
@@ -1366,7 +1393,7 @@ const commands = {
       if (!pane && (gone || !row.tab_id)) return print({ session: `S${id}`, action: 'already closed' }, opts);
       // Herdr 0.9.5 has no identity- and settlement-conditional close. --force
       // stays accepted for existing callers but cannot bypass that limitation.
-      throw new CliError(`S${id}'s recorded ${row.pane_id ? `pane ${row.pane_id}` : `tab ${row.tab_id}`} was not closed (even with --force); ${manualClose}`);
+      throw new CliError(`S${id}'s recorded pane ${row.pane_id} was not closed (even with --force); ${manualClose}`);
     });
   },
 
@@ -1499,6 +1526,7 @@ Orchestrator (needs ownership; run inside Herdr):
   resume S<id> [--request R] --reason W [--considered ...]  reopen an open session's conversation in a new tab
   relaunch S<id> --request R --reason W [--considered ...]  give an open session a new conversation, seeded from the record
       An earlier pane without a verified worker may need manual cleanup before either command.
+      For a legacy placement with a tab ID but no pane ID, run reconcile first.
   send S<id> --request R --reason W [--considered ...]      message a live session
   deliver S<id>              send prompts held while a tab waited for the user or the worker
   settle S<id> --resend|--drop   resolve work prompts whose delivery is unknown, after checking the worker
@@ -1509,6 +1537,7 @@ Orchestrator (needs ownership; run inside Herdr):
   reopen S<id>               mark a session open again
   status S<id> [--ask [--timeout MS]]  show the record; --ask asks an idle worker for an update and waits for its turn (best effort)
   reconcile                  update recorded placements from Herdr without closing anything
+      Clear a legacy tab-only placement only when Herdr confirms the exact recorded tab is gone.
 
 Anyone:
   find [--query TEXT] [--all] [--limit N]   rank sessions against a request
