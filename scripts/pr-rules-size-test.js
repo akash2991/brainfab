@@ -32,8 +32,14 @@ function consumerPr(t) {
       git('commit', '-qm', 'fixture base');
       git('update-ref', 'refs/remotes/origin/main', 'HEAD');
     },
-    check(body = '') {
+    check(body = '', indexEntries = []) {
       git('add', '.');
+      // Write raw names directly into the Git index: macOS cannot create these paths on disk.
+      for (const entry of indexEntries) {
+        const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'design\n' }).toString().trim();
+        const input = Buffer.concat([Buffer.from(`100644 ${oid}\t`), entry, Buffer.from('\0')]);
+        execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: dir, input });
+      }
       if (git('diff', '--cached', '--name-only')) {
         git('commit', '-qm', 'docs(design): update wording [ENG-123]\n\nModel: test\nThinking-effort: low\nHarness: test');
       }
@@ -116,4 +122,13 @@ test('consumer pr-rules: literal tree paths preserve pairing and P13 for non-ASC
   result = pr.check();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /8 changed lines, 5 physical files, 3 logical files/);
+});
+
+test('consumer pr-rules: distinct raw Git paths cannot pair after lossy UTF-8 decoding', t => {
+  const pr = consumerPr(t);
+  pr.base();
+  pr.write('docs/CHANGELOG.md', 'update designs\n');
+  const result = pr.check('', [Buffer.from('service\xff/docs/HLD.md', 'latin1'), Buffer.from('service\xfe/docs/HLD.html', 'latin1')]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /3 changed lines, 3 physical files, 3 logical files/);
 });

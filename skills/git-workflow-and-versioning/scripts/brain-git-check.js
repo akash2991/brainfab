@@ -137,7 +137,9 @@ function parseNumstat(numstat) {
 const DESIGN_DOC = /(?:^|\/)docs\/(?:[^/]+\/)*(ARCHITECTURE|PRD|HLD|LLD)(-[^/]+)?\.md$/;
 
 function designFileDiscount(changed, tracked) {
-  const changedSet = new Set(changed);
+  // UTF-8 decoding can replace distinct raw Git path bytes with the same character. Never
+  // use such a path as evidence of a sibling; it still counts toward both budgets.
+  const changedSet = new Set(changed.filter(f => !f.includes('\uFFFD')));
   let discount = 0;
   for (const md of tracked) {
     const design = DESIGN_DOC.exec(md);
