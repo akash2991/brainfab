@@ -13,7 +13,7 @@ const TTL_MS = 30000;
 const { createHash } = require('node:crypto');
 function uiVersion() {
   const hash = createHash('sha256');
-  for (const file of ['index.html','app.js','worker.js','delivery.js','skills.js','style.css','orchestrator.js','outcome-brief.js','orchestrator.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
+  for (const file of ['index.html','app.js','worker.js','delivery.js','skills.js','style.css','orchestrator.js','prompt-actions.js','outcome-brief.js','orchestrator.css']) hash.update(fs.readFileSync(path.join(PUBLIC, file)));
   return hash.digest('hex').slice(0, 20);
 }
 
@@ -26,8 +26,8 @@ function serve({ port = 4517 } = {}) {
   };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
-    if (req.method !== 'GET') { res.writeHead(405).end(); return; }
-    if (['/api/orchestrator', '/orchestrator.html', '/orchestrator.js'].includes(url.pathname)) {
+    const promptApi=url.pathname==='/api/orchestrator'||url.pathname.startsWith('/api/orchestrator/');
+    if (promptApi || ['/orchestrator.html', '/orchestrator.js'].includes(url.pathname)) {
       const host = req.headers.host;
       if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '') ||
           req.socket.remoteAddress !== '127.0.0.1' ||
@@ -35,20 +35,8 @@ function serve({ port = 4517 } = {}) {
           (req.headers.origin && req.headers.origin !== `http://${host}`) ||
           req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403).end(); return; }
     }
-    if (url.pathname === '/api/orchestrator') {
-      res.setHeader('Cache-Control','no-store');
-      res.setHeader('X-Content-Type-Options','nosniff');
-      res.setHeader('Content-Type','application/json');
-      try {
-        const config = process.env.FACTORY_PRIVATE_PARENT;
-        if (!config) throw Error();
-        const scope=url.searchParams.get('scope') || 'all';
-        const root=scope==='all'?undefined:require('./lib/registry').load().find(f=>f.id===scope)?.root;
-        if(scope!=='all' && !root) throw Error('Unconfigured scope');
-        res.end(JSON.stringify(require('./lib/orchestrator').capture(config,root)));
-      } catch { res.end(JSON.stringify({gaps:['Private parent not configured, unavailable, or identity changed. No fallback source.']})); }
-      return;
-    }
+    if (promptApi) return require('./lib/prompt-api').promptApi(req,res,url);
+    if (req.method !== 'GET') { res.writeHead(405).end(); return; }
     if (url.pathname === '/api/ui-version') {
       try { res.writeHead(200, {'Cache-Control':'no-store','Content-Type':'text/plain'}).end(uiVersion()); }
       catch { res.end(); }

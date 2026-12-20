@@ -21,7 +21,8 @@ const brainfabTimeline=(()=>{
     host.replaceChildren();
     const anchor=(p,title,id)=>{const e=add(p,'a',title);e.href=base+(id?'/'+encodeURIComponent(id):'');return e;};
     const notes=d.gaps||[],latest=t=>Number.isFinite(Date.parse(t?.at))?Date.parse(t.at):-Infinity;
-    const users=(d.turns||[]).filter(t=>t.role==='user').sort((a,b)=>latest(b)-latest(a));
+    const all=(d.turns||[]).filter(t=>t.role==='user').sort((a,b)=>latest(b)-latest(a));
+    const archived=host.dataset.archived==='true',users=all.filter(t=>Boolean(t.state?.archived)===archived);
     const topics=d.topics||{},sessions=d.sessions||{};
     const members=t=>(t.sessions||[]).filter(id=>sessions[id]);
     const notice=brainfabBrief.updateNotice(d);
@@ -29,6 +30,7 @@ const brainfabTimeline=(()=>{
     const section=mode==='brief'?'brief':mode==='asks'||mode.startsWith('ask-')?'asks':mode==='sessions'||mode.startsWith('session-')?'sessions':'';
     for(const [id,title] of [['','Timeline'],['asks','By intent'],['sessions','By session']]){const a=anchor(nav,title,id);if(section===id)a.setAttribute('aria-current','page');}
     add(host,'p','Intent groups prompts by goal; session groups them by the worker assignment they were actually sent to, even if its tab later closed or reopened.','note');
+    if(section!=='brief')promptActions.tools(host,all,archived,()=>{host.dataset.archived=String(!archived);paint(host,scope,d);},t=>{host.dataset.archived=String(Boolean(t.state?.archived));host.dataset.lookup=t.id;host.dataset.jump='';if(location.hash===base+'/turn-'+t.id)paint(host,scope,d);else location.hash=base+'/turn-'+t.id;},host.dataset.status==='true',()=>{host.dataset.status=String(host.dataset.status!=='true');paint(host,scope,d);},ref=>{const k=Object.keys(topics).find(k=>ref===`BF:${d.parent}:I:${k}`||ref==='intent:'+k),i=Object.keys(sessions).find(i=>ref===`BF:${d.parent}:S:${i}`||ref==='S'+i);if(!k&&!i)return false;const target=k?'ask-'+k:'session-'+i;host.dataset.selected=target;if(location.hash===base+'/'+target)paint(host,scope,d);else location.hash=base+'/'+target;return true;});
     function list(p,items,prefix=''){
       let lastDay='',ul;
       for(const t of items){
@@ -39,10 +41,13 @@ const brainfabTimeline=(()=>{
         const content=add(li,'div','','prompt-content'),full=t.text??'Text unavailable.';
         const compact=full.replace(/\s+/g,' ').trim(),long=compact.length>180||full.split('\n').length>5;
         const preview=compact.length>180?(compact.slice(0,180).replace(/\s+\S*$/,'')||compact.slice(0,180))+'…':compact;
-        const body=add(content,'p',long?preview:full,'prompt-body');body.id=li.id+'-body';
-        if(long){const b=add(content,'button','','prompt-expand');b.type='button';b.id=li.id+'-expand';b.setAttribute('aria-controls',body.id);
-          const show=on=>{body.textContent=on?full:preview;b.textContent=on?'Show less':'Read full prompt';b.setAttribute('aria-expanded',String(on));};
-          b.onclick=()=>show(b.getAttribute('aria-expanded')!=='true');show(expanded.has(b.id));}
+        const body=add(content,'button','','prompt-body prompt-open');body.type='button';body.id=li.id+'-body';body.title='Show response and prompt actions';
+        const more=long?add(content,'button','','prompt-expand'):null;if(more)more.type='button';
+        const panel=add(content,'section','','prompt-response');panel.id=li.id+'-response';body.setAttribute('aria-controls',panel.id);
+        const show=on=>{body.textContent=on||!long?full:preview;body.setAttribute('aria-expanded',String(on));panel.hidden=!on;
+          if(more){more.textContent=on?'Show less':'Read full prompt';more.setAttribute('aria-expanded',String(on));more.setAttribute('aria-controls',panel.id);}
+          if(on)promptActions.details(panel,t,d,scope,()=>paint(host,scope,d));else panel.replaceChildren();};
+        body.onclick=()=>show(panel.hidden);if(more)more.onclick=body.onclick;show(expanded.has(body.id)||host.dataset.lookup===t.id);if(host.dataset.status==='true')promptActions.summary(content,t,d,scope);
 
       }
     }
@@ -54,11 +59,12 @@ const brainfabTimeline=(()=>{
       const sorted=[...groups].sort(([a,x],[b,y])=>a==='unassigned'?1:b==='unassigned'?-1:latest(y[0])-latest(x[0])||(byAsk?a.localeCompare(b):Number(a)-Number(b)));
       for(const [key,items] of sorted){if(selected&&selected!==key)continue;const s=!byAsk&&sessions[key],label=key==='unassigned'?(byAsk?'Intent not categorized':'No verified worker assignment'):byAsk?topics[key]?.[0]||key:`S${key}${s?.name?' · '+s.name:''}`;
         const group=disclosure(host,`${label} · ${items.length} ${items.length===1?'prompt':'prompts'}`,prefix+key);if(selected)group.open=true;
+        if(key!=='unassigned')promptActions.reference(group,`BF:${d.parent}:${byAsk?'I':'S'}:${key}`);
         if(s&&!items.length)add(group,'p','No reviewed prompt was linked to this session.','note');
         list(group,items,prefix+key+'-');}
       if(selected&&!groups.has(selected))add(host,'p','No reviewed prompts linked to this group.','note');
     }else{
-      list(host,users);if(!users.length)add(host,'p','No authorized prompts available.','empty');
+      list(host,users);if(!users.length)add(host,'p',archived?'No archived prompts.':'No active prompts available.','empty');
 
     }
     if(section!=='brief')anchor(host,notice?'Progress and delays · changes available':'Progress and delays','brief');
@@ -66,10 +72,11 @@ const brainfabTimeline=(()=>{
       const gaps=[!users.length?'The private prompt history is unavailable.':null,missing?`${missing} prompt${missing===1?' is':'s are'} awaiting privacy review.`:null,notes.some(n=>n.includes('routing decisions'))?'Newer session links have not been verified.':null,notes.some(n=>/missing|incomplete|unavailable/i.test(n))&&users.length?'Some source records are unavailable.':null].filter(Boolean);
       if(gaps.length)add(host,'p',gaps.join(' '),'note');}
     for(const n of host.querySelectorAll('details[id]'))if(open.has(n.id))n.open=open.get(n.id);
+    if(host.dataset.selected){const selected=document.getElementById(host.dataset.selected);if(selected)selected.open=true;delete host.dataset.selected;}
     if(focusedButton)document.getElementById(focusedButton)?.focus({preventScroll:true});
     else if(bookmark){const n=[...host.querySelectorAll('a')].find(a=>a.getAttribute('href')===bookmark)||document.getElementById(bookmark)?.querySelector('summary');n?.focus({preventScroll:true});}
     if(mode.startsWith('turn-')&&host.dataset.jump!==mode){const target=document.getElementById(mode);if(target){for(let n=target.parentElement;n&&n!==host;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;target.scrollIntoView();target.tabIndex=-1;target.focus({preventScroll:true});}}
-    host.dataset.jump=mode;
+    host.dataset.jump=mode;delete host.dataset.lookup;
   }
   return async function mount(host,scope){host.dataset.scope=scope;const hash=location.hash;let s=state.get(host);if(!s){s={};state.set(host,s);add(host,'p','Loading reviewed prompts…','muted');}
     if(s.hash!==hash&&s.data){paint(host,scope,s.data);s.hash=hash;}

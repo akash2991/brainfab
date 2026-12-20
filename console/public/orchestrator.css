@@ -4,7 +4,7 @@
 #prompt-stream .prompt-list{list-style:none;margin:0;padding:0}
 #prompt-stream .prompt-list li{display:grid;grid-template-columns:5.3rem minmax(0,1fr);gap:.5rem;padding:.55rem 0;border-bottom:1px solid var(--line);scroll-margin:5rem}
 #prompt-stream .prompt-time{font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums;padding-top:.15rem}
-#prompt-stream .prompt-content{min-width:0}
+#prompt-stream .prompt-content{min-width:0}#prompt-stream .prompt-open{display:block;text-align:left;border:0;background:transparent;padding:0;font:inherit;cursor:pointer}#prompt-stream .prompt-open:hover{text-decoration:underline;text-decoration-color:var(--line)}#prompt-stream .prompt-response{border-left:2px solid var(--line);padding:.4rem .75rem;margin:.4rem 0}#prompt-stream .prompt-response code{overflow-wrap:anywhere;white-space:normal}#prompt-stream .prompt-controls{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}#prompt-stream input{max-width:100%;min-width:0}
 #prompt-stream .prompt-body{margin:0;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;color:inherit}
 #prompt-stream .prompt-expand{border:0;background:none;color:var(--muted);font:inherit;font-size:.82rem;padding:0;text-decoration:underline;cursor:pointer}
 #prompt-stream summary{cursor:pointer}#prompt-stream #timeline-options>summary{color:var(--muted);font-size:.9rem}

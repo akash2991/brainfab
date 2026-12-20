@@ -15,6 +15,9 @@ function verifiedDispatches(turn, note, observed) {
     return digest(JSON.stringify([d.request,d.session_id,d.action,d.outcome]))===signature?[d.session_id]:[];
   }))];
 }
+// Pi entry IDs identify entries inside one transcript (not content hashes).
+function promptId(parent,id){if(!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(parent)||!/^[-\w]{1,64}$/.test(id))throw Error('Unusable source identity');return `BF:${parent}:${id}`;}
+function ownerOfEntry(owners,e){if(!e.id)return null;if(owners.has(e.id))throw Error('Ambiguous transcript entry ID');const user=e.type==='message'&&e.message?.role==='user'?e.id:owners.get(e.parentId)||null;owners.set(e.id,user);return user;}
 function capture(config, scopedRoot) {
   const st=fs.lstatSync(config);
   if (!st.isFile() || st.uid!==process.getuid() || (st.mode & 0o077)) throw Error('Private owner-only manifest required');
@@ -31,9 +34,10 @@ function capture(config, scopedRoot) {
     const header = JSON.parse(rows.shift());
     if (header.type!=='session' || header.id!==c.parent || header.cwd!==c.root) throw Error('Parent identity mismatch');
     let started = false;
-    const seen = new Set();
+    const seen = new Set(), owners=new Map();
     for (const line of rows) {
       let e; try { e=JSON.parse(line); } catch { gaps.push('Incomplete transcript record'); continue; }
+      const owningUser=ownerOfEntry(owners,e);
       if (e.id===c.first) started=true;
       if (!started || e.type!=='message' || seen.has(e.id)) continue;
       const m=e.message;
@@ -42,7 +46,7 @@ function capture(config, scopedRoot) {
       if (!text) continue;
       seen.add(e.id);
       const note=c.turns[e.id], verified=note && note.digest===digest(text);
-      turns.push({id:e.id,at:e.timestamp,role:m.role,text:verified?note.text:null,topics:verified?note.topics:[]});
+      turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,text:verified?note.text:null,topics:verified?note.topics:[]});
       if (!verified) gaps.push(`${e.id}: text and routing await privacy review`);
     }
     if (!started) gaps.push('First handoff missing');
@@ -56,11 +60,17 @@ function capture(config, scopedRoot) {
       if(s) {observed[id]=r; reportDigests[s.id]=digest(s.summary||'');}
       if(s) sessions[s.id]={name:c.workerLabels?.[s.id]||null,reportedAt:s.summary_at,status:s.status,ticket:s.ticket,at:s.summary_at||s.last_active_at,prs:[...new Set((s.summary||'').match(/(?:PR\s*#)\d+/gi)||[])],summary:c.summaries?.[digest(s.summary||'')]||null};
     }
-    for(const t of turns) if(t.role==='user') t.sessions=verifiedDispatches(t,c.turns[t.id],observed);
+    for(const t of turns) if(t.role==='user') {
+      const note=c.turns[t.id];t.sessions=verifiedDispatches(t,note,observed);
+      const review=note?.progress,r=review&&turns.find(x=>x.role==='assistant'&&x.id===review.reply&&x.replyTo===t.id&&x.text);
+      if(t.text&&r&&c.turns[r.id]?.digest===review.digest){t.progress={outcome:review.outcome,remaining:review.remaining,blocked:review.blocked,at:r.at};
+        if(!t.sessions.length&&review.noDispatchUntilReply&&db.prepare('SELECT count(*) n FROM decisions WHERE at BETWEEN ? AND ?').get(t.at,r.at).n===0)t.noDispatchUntil=r.at;
+      }
+    }
     const latest=db.prepare('select max(id) as id from decisions').get().id;
     if(latest>Math.max(0,...Object.keys(c.routes).map(Number))) gaps.push('New routing decisions await verified turn attribution');
     const brief=require('./outcome-brief').buildBrief(c,{turns,routes,sessions},reportDigests);
     return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps, brief};
   } finally {db.close();}
 }
-module.exports={capture,digest,verifiedDispatches};
+module.exports={capture,digest,verifiedDispatches,promptId,ownerOfEntry};
