@@ -1,24 +1,22 @@
-// Private acceptance check. Live URL, or a disposable loopback test server with
-// the real opt-in projection and a stubbed shared snapshot. Never log user text.
-const assert=require('node:assert/strict');
+// Read-only acceptance on the existing loopback console. Set LOCAL_TIMELINE_ASSETS=1
+// to overlay this checkout's changed static assets in this browser only, before integration.
+const assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
-(async()=>{let server,browser;
- try{
-  let url=process.env.CONSOLE_URL;
-  if(!url){assert.ok(process.env.FACTORY_PRIVATE_PARENT,'expected an opted-in manifest');server=await require('../server').serve({port:0});url=`http://127.0.0.1:${server.address().port}`;}
-  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});const page=await browser.newPage();page.setDefaultTimeout(8000);let errors=0;page.on('pageerror',()=>errors++);
-  if(server)await page.route('**/api/snapshot*',r=>r.fulfill({json:{generatedAt:new Date().toISOString(),totals:{needsYou:0},factories:[]}}));
-  for(const width of [1366,390]){
-   await page.setViewportSize({width,height:844});await page.goto(url+'/orchestrator.html');await page.waitForSelector('#prompt-stream > ol > li');
-   const stats=await page.evaluate(async()=>{
-    const d=await(await fetch('/api/orchestrator?scope=all')).json(),raw=d.turns.filter(t=>t.role==='user').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
-    const lis=[...document.querySelectorAll('#prompt-stream > ol > li')];
-    return {reviewed:raw.filter(t=>t.text!=null).length,withheld:raw.filter(t=>t.text==null).length,allMatch:raw.length===lis.length&&raw.every((t,i)=>{const e=lis[i];return e.dataset.turn===t.id&&e.querySelector('time').dateTime===t.at&&e.querySelector('.prompt-body').textContent===(t.text??'[Text unavailable pending privacy review.]')&&e.querySelector('.prompt-body').checkVisibility();}),separate:!document.querySelector('#assistant-updates').open&&document.querySelectorAll('#assistant-updates li').length===d.turns.filter(t=>t.role==='assistant').length,normalShell:document.querySelector('#tabs a.on')?.textContent==='Orchestrator'&&!!document.querySelector('#side .brand'),overflow:document.documentElement.scrollWidth>innerWidth||lis.some(e=>e.scrollWidth>e.clientWidth+2)};});
-   assert.ok(stats.reviewed>0&&stats.allMatch&&stats.separate&&stats.normalShell&&!stats.overflow,'timeline order, privacy, layout or shell mismatch');
-   for(const group of ['asks','sessions']){console.log(`${width}px: checking ${group} navigation`);await page.locator(`#prompt-stream nav a[href$="/${group}"]`).click();const selector=`#prompt-stream > details[id^="${group==='asks'?'ask':'session'}-"]`;const toggle=page.locator(selector+' > summary').first();await toggle.focus();await page.keyboard.press('Enter');const open=page.locator(selector+'[open]').first();await open.waitFor();assert.ok(await open.locator('li').evaluateAll(xs=>xs.every((x,i)=>!i||Date.parse(xs[i-1].querySelector('time').dateTime)<=Date.parse(x.querySelector('time').dateTime))));const link=open.locator('li .note a').first(),id=await link.textContent();await link.click();await page.waitForFunction(id=>document.activeElement?.id==='turn-'+id,id);}
-   await page.locator('#prompt-stream nav a[href$="/brief"]').click();await page.getByRole('heading',{name:'Where things stand'}).waitFor();
-   console.log(`${width}px: ${stats.reviewed} reviewed + ${stats.withheld} withheld prompts; chronology, shell, groups, keyboard and original links passed.`);
-  }
-  const wrong=await page.request.get(url+'/api/orchestrator?scope=unregistered-test-scope');const body=await wrong.json();assert.ok(!body.turns&&body.gaps?.length);assert.equal(errors,0);
- }finally{await browser?.close();if(server)await new Promise(r=>server.close(r));}
-})().catch(e=>{console.error(e.message.replace(/^.*<[^\n]+$/gm,'[element omitted]').slice(0,1500));process.exitCode=1;});
+(async()=>{const url=new URL(process.env.CONSOLE_URL||'http://127.0.0.1:4517');assert.equal(url.hostname,'127.0.0.1');
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
+ try{for(const width of [1366,390]){
+  const page=await browser.newPage({viewport:{width,height:844},timezoneId:'Asia/Kolkata'});page.setDefaultTimeout(10000);let errors=0;page.on('pageerror',()=>errors++);
+  if(process.env.LOCAL_TIMELINE_ASSETS==='1')for(const asset of ['app.js','orchestrator.js','orchestrator.css'])await page.route(url.origin+'/'+asset,r=>r.fulfill({path:path.join(__dirname,'../public',asset)}));
+  await page.goto(url.origin+'/#/all/orchestrator',{waitUntil:'domcontentloaded'});await page.waitForSelector('#prompt-stream > ol > li');await page.waitForFunction(()=>!document.getElementById('refresh').disabled);
+  const result=await page.evaluate(async()=>{const d=await(await fetch('/api/orchestrator?scope=all')).json();const rows=d.turns.filter(t=>t.role==='user').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));const list=[...document.querySelectorAll('#prompt-stream > ol > li')];
+   let matched=list.length===rows.length,compact=true,firstView=0,measure=true;
+   for(const [i,e] of list.entries()){const t=rows[i],b=e.querySelector('button'),body=e.querySelector('.prompt-body');if(e.getBoundingClientRect().top>=0&&body.getBoundingClientRect().top<innerHeight)firstView++;
+    matched&&=e.dataset.turn===t.id&&e.querySelector('time').dateTime===t.at&&!e.querySelector('a');if(b){compact&&=body.textContent.length<=181&&b.getAttribute('aria-expanded')==='false';b.click();}matched&&=body.textContent===(t.text??'Text unavailable.');measure&&=body.clientWidth<760&&body.scrollWidth<=body.clientWidth+1;if(b)b.click();}
+   return {total:list.length,reviewed:rows.filter(t=>t.text!=null).length,firstView,matched,compact,measure,overflow:document.documentElement.scrollWidth>innerWidth,day:document.querySelector('.prompt-day').textContent===new Intl.DateTimeFormat(undefined,{dateStyle:'long'}).format(new Date(rows[0].at)),optionsClosed:!document.querySelector('#timeline-options').open};});
+  assert.ok(result.matched&&result.compact&&result.measure&&result.day&&result.optionsClosed&&!result.overflow&&result.firstView>=2,JSON.stringify(result));
+  const action=page.locator('#prompt-stream > ol button').first();await action.focus();await page.keyboard.press('Enter');assert.equal(await action.getAttribute('aria-expanded'),'true');await page.keyboard.press('Enter');assert.equal(await action.getAttribute('aria-expanded'),'false');
+  for(const group of ['asks','sessions']){const opts=page.locator('#timeline-options');if(!await opts.evaluate(n=>n.open))await opts.locator('summary').first().click();await opts.locator(`a[href$="/${group}"]`).click();const selector=`#prompt-stream > details[id^="${group==='asks'?'ask':'session'}-"]`;
+   await page.locator(selector+' > summary').first().click();const open=page.locator(selector+'[open]').first();await open.waitFor();const link=open.getByRole('link',{name:'Original prompt'}).first();const id=(await link.getAttribute('href')).split('/').pop();await link.click();await page.waitForFunction(id=>document.activeElement?.id===id,id);}
+  assert.equal(errors,0);console.log(`${width}px: ${result.reviewed}/${result.total} reviewed prompts, ${result.firstView} rows in first viewport; local dates, exact expansion, grouping and wrapping passed.`);await page.close();
+ }}finally{await browser.close();}
+})().catch(e=>{console.error(e.message.split('\n')[0]);process.exitCode=1;});

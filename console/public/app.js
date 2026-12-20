@@ -249,7 +249,7 @@ async function load(fresh) {
     sessionStorage.removeItem('brainfab:view');
     snap = body; render();
     if (state?.hash === location.hash) {
-      document.querySelectorAll('#view details').forEach((el,i) => { el.open = Boolean(state.open[i]); });
+      if(route().page!=='orchestrator') document.querySelectorAll('#view details').forEach((el,i) => { el.open = Boolean(state.open[i]); });
       window.scrollTo(0, state.y);
     }
   } catch (e) { document.getElementById('stamp').textContent = 'refresh failed: ' + e.message; }
