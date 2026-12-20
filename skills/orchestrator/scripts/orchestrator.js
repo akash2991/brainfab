@@ -39,6 +39,7 @@ const TRACKED = new Set(['claude', 'pi']);
 // Herdr's answers after which the agent accepted the prompt, and before which
 // it certainly did not. Anything else leaves the submission unknown.
 const ACCEPTED = new Set(['timeout', 'agent_prompt_stalled']);
+const PROMPT_WAIT_MS = 300000;
 const NOT_SENT = new Set(['agent_blocked', 'agent_not_found', 'pane_not_found', 'agent_not_ready']);
 const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS) || 330000;
 const HOOK_BUSY_MS = { claude: 1500, pi: 5000 };
@@ -357,10 +358,12 @@ function describe(c) {
   if (r.status === 'resolved') lines.push(`  resolved ${ago(r.resolved_at)}: do not resume; start new with --from S${r.id} if related`);
   if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r, c.gone)}`);
   if (r.status === 'superseded') lines.push('  superseded by a newer session');
+  const probe = store.probeOf(r);
+  if (probe) lines.push(`  ${probeNote(r, probe)}`);
   const held = store.pendingOf(r);
   const unknown = held.filter(e => e.state === 'unknown').length;
-  if (unknown) lines.push(`  ${unknown} prompt(s) of unknown delivery: check the worker, then settle S${r.id} --resend or --drop`);
-  if (held.length > unknown) lines.push(`  ${held.length - unknown} prompt(s) held: run deliver S${r.id} once its tab is ready`);
+  if (unknown) lines.push(`  ${unknown} prompt(s) of unknown delivery${probe ? '' : `: check the worker, then settle S${r.id} --resend or --drop`}`);
+  if (held.length > unknown) lines.push(`  ${held.length - unknown} prompt(s) held${r.status === 'open' && !probe ? `: run deliver S${r.id} once its tab is ready` : ''}`);
   return lines.join('\n');
 }
 
@@ -433,12 +436,14 @@ function brief(row, request, { context } = {}) {
       "session's before working there; if it is gone, create it again for the same branch.");
   }
   if (context) lines.push('', context);
-  const text = lines.join('\n');
+  // Keep the exact user request with the brief: neither its first line nor
+  // anything in the appended context proves that another request is held.
+  const assignment = { text: lines.join('\n'), request, state: 'pending' };
   // A multi-line prompt arrives as pasted text, and a slash command inside a
   // paste is not run. So the persona is adopted with its own one-line
   // /brain prompt, and the brief follows once that turn settles.
-  if (!row.persona || !['claude', 'pi'].includes(row.harness)) return [text];
-  return [`/brain ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, text];
+  if (!row.persona || !['claude', 'pi'].includes(row.harness)) return [assignment];
+  return [{ text: `/brain ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
 }
 
 // `related`: the row is an earlier session, not the one being briefed, so its
@@ -515,7 +520,7 @@ function deliverPending(db, seen, owner, { text, startup } = {}) {
             : placementChanged(seen);
       return { blocked: true, error };
     }
-    const sent = submitClaim(db, claim, { wait: claim.more ? 300000 : null });
+    const sent = submitClaim(db, claim, { wait: claim.more ? PROMPT_WAIT_MS : null });
     if (!sent.settled || (claim.more && !sent.next)) return { blocked: true, submitted: true, error: 'the held queue changed during submission' };
     if (sent.state || (sent.error && claim.more)) return { unknown: sent.state === 'unknown', error: sent.error };
     if (!claim.more) return { ok: true };
@@ -525,18 +530,38 @@ function deliverPending(db, seen, owner, { text, startup } = {}) {
 
 // What an unconfirmed launch failure left behind, for the orchestrator to check.
 function uncertainNote(err, what = 'the agent') {
-  if (err.routeChanged || err.tabClosed) return err.recovery;
+  if (err.beforeStaging || err.routeChanged || err.tabClosed) return err.recovery;
   if (err.tabRecorded) return `Its pane stays recorded, because ${what} may have started; check it before anything else. ${err.recovery}`;
   return `Nothing changed in the launch record, but ${emptyTabCause(err)}. ${unrecordedPaneNote(err)}`;
 }
 
 const emptyTabCause = err => (err.emptyTab ? 'its new pane was left open after recording it failed' : 'Herdr did not confirm creating the tab');
 const unrecordedPaneNote = err => `No agent was started by this command. Verify ${err.emptyTab ? `pane ${err.emptyTab}` : 'any pane left by the attempt'} in Herdr and close only that pane manually if wanted`;
+const holdsExactRequest = (held, id, request) => held.some(e =>
+  e.request !== undefined ? e.request === request : e.text === `[orchestrator S${id}] ${request}`);
 
-const unknownHeld = row => store.pendingOf(row).filter(e => e.state === 'unknown');
+// An owner pane can issue several commands: the pane is not a liveness
+// check for the particular CLI waiting on this RPC. Check the local PID;
+// anything but definitive absence is conservatively treated as still live.
+function probeInFlight(entry) {
+  if (entry.state !== 'sending') return false;
+  try { process.kill(entry.probe.pid, 0); return true; } catch (err) { return err.code !== 'ESRCH'; }
+}
+
+function probeNote(row, entry) {
+  if (probeInFlight(entry)) return `status probe in progress (caller PID ${entry.probe.pid}); use status S${row.id} without --ask and wait for the existing call, do not settle or repeat it`;
+  return `status probe interrupted or unconfirmed; do not repeat --ask. Once the previous Herdr prompt call for pane ${entry.probe.pane} has ended ` +
+    `and you have checked the worker, run settle S${row.id} --drop-probe (only discards the status check)`;
+}
+
+function requireNoProbe(row) {
+  const probe = store.probeOf(row);
+  if (probe) throw new CliError(`S${row.id}: ${probeNote(row, probe)}`);
+}
 
 function requireSettled(row) {
-  const unknown = unknownHeld(row);
+  requireNoProbe(row);
+  const unknown = store.pendingOf(row).filter(e => e.state === 'unknown');
   if (unknown.length) {
     throw new CliError(`S${row.id} holds ${unknown.length} prompt(s) whose delivery is unknown (an interrupted send): ` +
       `"${oneLine(unknown[0].text, 120)}". Check the worker's conversation (status S${row.id}, or its tab), ` +
@@ -553,7 +578,7 @@ function parentDisposition(db, before) {
 
 // `before` is the checked snapshot. `row` can propose a replacement conversation
 // for relaunch, but only the snapshot and original owner authorize placement.
-function launch(db, dbFile, row, { before = row, owner, resume, prompts, commitEvent }) {
+function launch(db, dbFile, row, { before = row, owner, resume, prompts, request, commitEvent }) {
   requireOpen(before, 'launching');
   const restore = Object.fromEntries(RESTORE.map(k => [k, before[k]]));
   const generation = before.launches + 1;
@@ -577,6 +602,20 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, commitE
     throw failure;
   }
   const agentName = `orch-s${row.id}-${crypto.randomBytes(2).toString('hex')}`;
+  const beforeStagingFailure = (error, routeChanged) => Object.assign(new CliError(error), {
+    startFailed: true, confirmed: true, tabRecorded: false, beforeStaging: true, routeChanged,
+    recovery: unrecordedPaneNote({ emptyTab: pane }),
+  });
+  // Prepare settings before committing any placement or supersession. If
+  // this fails, no start was attempted and no restore can overwrite a writer.
+  let args;
+  try {
+    args = harnessArgs(row, resume, { settingsFile: row.harness === 'claude' ? claudeSettingsFile(dbFile) : undefined });
+  } catch (err) {
+    const current = store.getSession(db, row.id);
+    const routeChanged = !store.sameOwner(store.getOwner(db), owner) || !store.routingMatches(current, before) || !store.queueMatches(current, before);
+    throw beforeStagingFailure(`preparing ${row.harness} launch settings failed: ${err.message}${routeChanged ? `; ${routingConflict(db, row, owner)}` : ''}`, routeChanged);
+  }
   // Recorded with the tab, as one routing change: the new placement, and for a
   // session's first worker, its parent's supersession (new --from). A launch
   // rolled back below restores both.
@@ -588,7 +627,7 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, commitE
         native_session_id: row.native_session_id, transcript_path: row.transcript_path,
         tab_id: tabId, pane_id: pane, agent_name: agentName, launches: generation, identity_seq: 0,
         launch_token: token, launch_pane_id: pane,
-        pending: JSON.stringify(prompts.map(text => ({ text, state: 'pending' }))), last_active_at: store.now(),
+        pending: JSON.stringify(prompts), last_active_at: store.now(),
       });
       store.addEvent(db, row.id, 'tab-created', `${pane} launch ${generation}`);
       if (commitEvent) store.addEvent(db, row.id, commitEvent.kind, commitEvent.detail);
@@ -609,12 +648,9 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, commitE
   }
   // The empty pane may already be in use. Do not start anything in it or try
   // to close it after a conflict in the placement write.
-  if (!staged) throw new CliError(`${routingConflict(db, row, owner)}. ${unrecordedPaneNote({ emptyTab: pane })}`);
+  if (!staged) throw beforeStagingFailure(routingConflict(db, row, owner), true);
   const placed = { tab_id: tabId, pane_id: pane, label: tabLabel(row) };
-  let startAttempted = false;
   try {
-    const args = harnessArgs(row, resume, { settingsFile: row.harness === 'claude' ? claudeSettingsFile(dbFile) : undefined });
-    startAttempted = true;
     herdr(['agent', 'start', agentName, '--kind', row.harness, '--pane', pane, '--timeout', '120000', '--', ...args]);
   } catch (err) {
     if (err.herdrCode === 'agent_not_ready') {
@@ -655,11 +691,12 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, commitE
       !store.queueMatches(current, expected);
     if (routeChanged) err.message += `; ${routingConflict(db, row, owner)}`;
     const failure = Object.assign(new CliError(`${err.message}${gone ? '' : `; pane ${pane} was not confirmed gone`}`), {
-      startFailed: true, startAttempted, confirmed: !!restored, tabRecorded: !restored, tabClosed: gone && !restored, routeChanged,
+      startFailed: true, startAttempted: true, confirmed: !!restored, tabRecorded: !restored, tabClosed: gone && !restored, routeChanged,
       parentNote: parentDisposition(db, before),
     });
     if (routeChanged) {
-      const holdsRequest = store.pendingOf(current).some(e => e.text === prompts.at(-1));
+      const held = store.pendingOf(current);
+      const holdsRequest = request ? holdsExactRequest(held, row.id, request) : held.some(e => e.text === prompts.at(-1).text);
       failure.recovery = `${gone ? `The attempted pane ${pane} is gone.` : `Check the attempted pane ${pane} in Herdr.`} ` +
         `The routing record or its owner changed; check status S${row.id} before routing again. ` +
         (holdsRequest ? 'The record still holds this request; do not send it again.' : 'Do not replay the request without checking its delivery and what is still held.');
@@ -949,7 +986,7 @@ const commands = {
         const context = parent ? priorContext(db, parent, 'Related earlier session', { related: true }) : null;
         const prompts = brief(store.getSession(db, id), request, { context });
         // A launch that fails before staging still leaves the brief for resume.
-        store.setPending(db, id, prompts.map(text => ({ text, state: 'pending' })));
+        store.setPending(db, id, prompts);
         return { row: getRow(db, id), prompts };
       }, 'new');
       const id = row.id;
@@ -964,6 +1001,12 @@ const commands = {
             throw err;
           }
           err.parentNote = parentNote;
+          if (err.beforeStaging) {
+            const retry = err.routeChanged
+              ? `The current owner should check status S${id}. If it is still open with its brief held and no worker, resume S${id} without --request; do not repeat new.`
+              : `Retry with resume S${id}, without --request; its brief is still held.`;
+            throw fromLaunch(err, `S${id} is recorded, but its launch did not reach agent start: ${err.message}. ${err.recovery}. ${retry}`);
+          }
           const retry = `resume S${id}, without --request`;
           const lead = err.routeChanged ? `S${id}'s start was attempted` : `S${id} is recorded with its brief held, but ${noWorker(err)
             ? (err.startAttempted ? 'no worker remains in the attempted pane' : 'no agent started') : 'whether its agent started is uncertain'}`;
@@ -990,11 +1033,12 @@ const commands = {
       requireOpen(row, 'resuming');
       requireSettled(row);
       row = clearForLaunch(db, row, owner);
-      const held = store.pendingOf(row).map(e => e.text);
+      const held = store.pendingOf(row);
       if (!request && !held.length) throw usageError('--request is required: the session holds nothing to deliver');
       // Refusals come before the decision, so only a route that runs is recorded.
       const fresh = !TRACKED.has(row.harness) || row.launches === 0;
-      if (!fresh && !request && row.transcript_path && !fs.existsSync(row.transcript_path)) {
+      const needsBrief = !fresh && row.transcript_path && !fs.existsSync(row.transcript_path);
+      if (needsBrief && !request) {
         throw usageError(`--request is required: S${id}'s conversation is gone, so it starts again from a new brief`);
       }
       if (!fresh && !row.transcript_path && row.harness === 'pi') {
@@ -1003,15 +1047,18 @@ const commands = {
       const decision = { request: request || '(deliver held prompts)', action: 'resume', sessionId: id, considered: opts.considered, reason };
       print(decided(db, decision, () => {
         const ask = request && `[orchestrator S${id}] ${request}`;
-        const asks = [...held, ...(ask ? [ask] : [])];
+        const alreadyHeld = !!ask && holdsExactRequest(held, id, request);
+        const asks = [...held, ...(ask && !alreadyHeld ? [{ text: ask, state: 'pending' }] : [])];
         const fail = (err, what) => {
           if (!err.startFailed) return err;
-          const retry = ask && held.some(text => text === ask || text.startsWith(ask + '\n'))
-            ? `Do not send the request again; resume S${id} without --request, or relaunch S${id} with a continuation request to carry held work`
+          const retry = alreadyHeld
+            ? needsBrief
+              ? `Do not send the request again; relaunch S${id} with a continuation request to carry held work`
+              : `Do not send the request again; resume S${id} without --request, or relaunch S${id} with a continuation request to carry held work`
             : `Retry resume S${id} ${ask ? 'with the same --request' : 'without --request'}, or relaunch S${id} for a new conversation`;
           return fromLaunch(err, `${what} S${id} failed: ${err.message}. ${err.confirmed && !err.routeChanged
-            ? `Nothing changed: its conversation and held prompts are as they were. ${retry}.`
-            : uncertainNote(err)}`);
+            ? `${err.beforeStaging ? `${err.recovery}. ` : ''}Nothing changed: its conversation and held prompts are as they were. ${retry}.`
+            : err.beforeStaging ? `${err.recovery}. Check status S${id} before routing again.` : uncertainNote(err)}`);
         };
 
         if (fresh) {
@@ -1019,15 +1066,16 @@ const commands = {
           // held brief, or a new one when there is none.
           const prompts = held.length ? asks : brief(row, request, { context: priorContext(db, row, 'This continues the work of session') });
           let launched;
-          try { launched = launch(db, file, row, { owner, resume: false, prompts }); } catch (err) { throw fail(err, 'starting'); }
+          try { launched = launch(db, file, row, { owner, resume: false, prompts, request }); } catch (err) { throw fail(err, 'starting'); }
           return launchResult(id, 'started', launched);
         }
-        if (row.transcript_path && !fs.existsSync(row.transcript_path)) {
+        if (needsBrief) {
           // Its recorded transcript is gone: start the same id fresh, with the
           // brief and everything the record knows.
           let launched;
           try {
-            launched = launch(db, file, row, { owner, resume: false, prompts: brief(row, request, { context: priorContext(db, row, 'This continues the work of session') }) });
+            launched = launch(db, file, row, { owner, resume: false, request, prompts: brief(row, alreadyHeld ? 'Continue from the held messages below.' : request,
+              { context: priorContext(db, row, 'This continues the work of session') }) });
           } catch (err) { throw fail(err, 'restarting'); }
           return launchResult(id, 'restarted', launched, { why: `its transcript ${row.transcript_path} is gone` });
         }
@@ -1035,7 +1083,7 @@ const commands = {
         // (where the transcript lives is Claude's to find).
         let launched;
         try {
-          launched = launch(db, file, row, { owner, resume: true, prompts: asks });
+          launched = launch(db, file, row, { owner, resume: true, prompts: asks, request });
         } catch (err) {
           const unknownPlace = err.startFailed && !err.tabClosed && !err.routeChanged && !row.transcript_path
             ? ' Its transcript location was never recorded; if Herdr confirms the pane is gone and the conversation was never written, relaunch it.' : '';
@@ -1083,7 +1131,7 @@ const commands = {
           const disposition = err.routeChanged ? 'left the current record unchanged; the' : kept ? 'kept the new conversation; the' : 'restored the';
           logEvent(db, id, 'relaunch-failed', `${disposition} ${previousText} (${err.message})`);
           throw fromLaunch(err, `relaunching S${id} failed: ${err.message}. ${err.confirmed && !err.routeChanged
-            ? 'Its previous conversation is still the recorded one.'
+            ? `${err.beforeStaging ? `${err.recovery}. ` : ''}Its previous conversation is still the recorded one.`
             : `${uncertainNote(err, 'the new agent')}${kept ? ' The previous conversation is in its events.' : ''}`}`);
         }
         logEvent(db, id, 'relaunched', previousText);
@@ -1095,22 +1143,37 @@ const commands = {
   // Resolve prompts whose delivery is unknown, after checking the worker's
   // conversation: --resend if it never arrived, --drop if it did.
   settle(argv) {
-    const opts = parseArgs(argv, ['resend', 'drop', 'json']);
+    const opts = parseArgs(argv, ['resend', 'drop', 'drop-probe', 'json']);
     const id = sessionArg(opts);
-    if (!!opts.resend === !!opts.drop) throw usageError('pass exactly one of --resend or --drop');
+    if ([opts.resend, opts.drop, opts['drop-probe']].filter(Boolean).length !== 1) {
+      throw usageError('pass exactly one of --resend or --drop, or use --drop-probe for an interrupted status check');
+    }
     return withDb(opts, db => {
-      const count = store.transaction(db, () => {
+      if (opts['drop-probe']) {
+        const owner = requireOwner(db);
+        const row = getRow(db, id);
+        const probe = store.probeOf(row);
+        if (!probe) throw new CliError(`S${id} has no status probe to discard`);
+        if (probeInFlight(probe)) throw new CliError(`S${id}: ${probeNote(row, probe)}`);
+        store.transaction(db, () => {
+          if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
+          if (!store.dropProbe(db, getRow(db, id), probe.claim_id)) throw new CliError(`S${id}'s status probe changed; check status again`);
+        }, 'settle-probe');
+        logEvent(db, id, 'settled-probe', 'discarded only the status probe');
+        return print({ session: `S${id}`, settled: 'status probe discarded; user prompts unchanged' }, opts);
+      }
+      const { count, status } = store.transaction(db, () => {
         requireOwner(db);
-        const entries = store.pendingOf(getRow(db, id));
-        const unknown = entries.filter(e => e.state === 'unknown');
-        if (!unknown.length) throw new CliError(`S${id} has no prompt of unknown delivery`);
-        store.setPending(db, id, opts.resend
-          ? entries.map(e => (e.state === 'unknown' ? { ...e, state: 'pending' } : e))
-          : entries.filter(e => e.state !== 'unknown'));
-        return unknown.length;
+        const row = getRow(db, id);
+        requireNoProbe(row);
+        const count = store.settleUnknown(db, row, opts.resend);
+        if (!count) throw new CliError(`S${id} has no prompt of unknown delivery`);
+        return { count, status: row.status };
       }, 'settle');
       logEvent(db, id, opts.resend ? 'settled-resend' : 'settled-drop', `${count} prompt(s)`);
-      print({ session: `S${id}`, settled: `${count} prompt(s) ${opts.resend ? `held to resend: run deliver S${id}, or resume S${id} if its tab is gone (with --request if a new request is waiting)` : 'dropped as delivered'}` }, opts);
+      const disposition = !opts.resend ? 'dropped as delivered' : status !== 'open' ? `held; S${id} is ${status}`
+        : `held to resend: run deliver S${id}, or resume S${id} if its tab is gone (with --request if a new request is waiting)`;
+      print({ session: `S${id}`, settled: `${count} prompt(s) ${disposition}` }, opts);
     });
   },
 
@@ -1122,8 +1185,8 @@ const commands = {
       const owner = requireOwner(db);
       const row = getRow(db, id);
       requireOpen(row, 'delivering to');
-      if (!store.pendingOf(row).length) throw new CliError(`S${id} has no held prompt`);
       requireSettled(row);
+      if (!store.pendingOf(row).length) throw new CliError(`S${id} has no held prompt`);
       const pane = paneInfo(row.pane_id);
       if (!isLive(row, pane)) throw new CliError(`S${id} has no live worker; resume it to carry its held prompts. If its earlier pane still exists without a worker, ${manualClose}`);
       if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
@@ -1155,6 +1218,7 @@ const commands = {
       const owner = requireOwner(db);
       const row = getRow(db, id);
       requireOpen(row, 'messaging');
+      requireNoProbe(row);
       if (!isLive(row, paneInfo(row.pane_id))) throw new CliError(`S${id} has no live tab; use resume S${id} --request with this request, which carries it: nothing was kept`);
       requireSettled(row);
       if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; run deliver S${id} before sending more`);
@@ -1178,6 +1242,10 @@ const commands = {
     return withDb(opts, db => {
       let row = getRow(db, id);
       const owner = opts.ask ? requireOwner(db) : null;
+      if (opts.ask) {
+        requireOpen(row, 'asking for status from');
+        requireNoProbe(row);
+      }
       let pane = null;
       let gone = false;
       if (row.pane_id && process.env.HERDR_ENV === '1') {
@@ -1188,21 +1256,21 @@ const commands = {
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
       if (opts.ask) {
-        requireOpen(row, 'asking for status from');
         if (!live) throw new CliError(`S${id} has no live worker; read status without --ask or check whether it can be resumed`);
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
         if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
           asked = `no: the worker is ${pane.agent_status}`;
         } else {
-          const claim = store.claimPrompt(db, row, owner, { text: `[orchestrator S${id}] Status check from the user: update the record with ` +
-            '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
+          const claim = store.claimPrompt(db, row, owner, { probe: { pid: process.pid, pane: row.pane_id },
+            text: `[orchestrator S${id}] Status check from the user: update the record with ` +
+              '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
           if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
           else {
-            const sent = submitClaim(db, claim, { wait: Number(opts.timeout || 300000), discardIfRefused: true });
-            asked = !sent.settled ? 'check the record: the prompt claim was already settled'
+            const sent = submitClaim(db, claim, { wait: Number(opts.timeout || PROMPT_WAIT_MS), discardIfRefused: true });
+            asked = !sent.settled ? 'check the record: the status probe claim changed'
               : sent.state === 'pending' ? `no: ${sent.error}`
-                : sent.error ? `yes, but ${sent.error}${sent.state === 'unknown' ? '; delivery is unknown, check and settle the probe' : ''}`
-                  : 'yes, and its turn ended';
+                : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
+                  : sent.error ? `yes, but ${sent.error}` : 'yes, and its turn ended';
           }
         }
         row = getRow(db, id);
@@ -1211,8 +1279,9 @@ const commands = {
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
       const liveState = live ? (pane.agent_status || 'live') : cleanupDeferred(row) && !gone ? 'unknown' : 'closed';
+      const probe = store.probeOf(row);
       if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(cleanupDeferred(row) && gone ? { note: cleanupNote(row, true) } : {}),
-        live: liveState, asked, prompts, events, decisions }, opts);
+        live: liveState, asked, ...(probe ? { status_probe: probeNote(row, probe) } : {}), prompts, events, decisions }, opts);
       const c = { row, prompts, gone, live: liveState, score: null, promptCount: store.promptCount(db, id) };
       print([
         ...(asked ? [`asked: ${asked}`] : []),
@@ -1381,7 +1450,8 @@ Orchestrator (needs ownership; run inside Herdr):
       An earlier pane without a verified worker may need manual cleanup before either command.
   send S<id> --request R --reason W [--considered ...]      message a live session
   deliver S<id>              send prompts held while a tab waited for the user or the worker
-  settle S<id> --resend|--drop   resolve prompts whose delivery is unknown, after checking the worker
+  settle S<id> --resend|--drop   resolve work prompts whose delivery is unknown, after checking the worker
+  settle S<id> --drop-probe     discard only an interrupted status check after its Herdr call has ended and you checked the worker; never resend it
   stop S<id> [--force]       forget a missing or detached unresolved placement; never close a pane (even with --force)
       Verify the conversation and close only its pane manually in Herdr if wanted, then run reconcile.
   resolve S<id>              record completion without closing anything
@@ -1397,7 +1467,8 @@ Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
 
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
-new, resume, relaunch, and deliver can wait minutes for an agent to start and settle; give them a long tool timeout.
+new, resume, relaunch, deliver, and status --ask can wait minutes; give them a ten-minute tool timeout.
+status --ask waits up to five minutes by default in Herdr. While a probe is running, read status without --ask; don't settle or repeat the probe.
 A value of - reads it from stdin. --json prints JSON. --db overrides the record path.`;
 
 function main(argv) {

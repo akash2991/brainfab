@@ -926,13 +926,13 @@
           ""
         ],
         [
-          "Stage the worker's original pane binding, launch token, and held prompts only on the same owner claim and routing snapshot; then issue agent start outside the lock",
+          "Prepare Claude settings before staging; record the original pane binding, launch token, held brief and any parent supersession only on the same owner claim and routing snapshot, then issue agent start outside the lock",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "After a failed start, restore only on confirmed absence and the same claim, route, and held queue; allow routine startup metadata, preserve newer changes, and report held-work recovery and parent status without closing anything",
+          "Name the recorded session and any unstarted pane on pre-start failure; after an attempted start restore only on confirmed absence and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -962,7 +962,13 @@
           ""
         ],
         [
-          "Settle a prompt of unknown delivery after checking the worker (resend or drop)",
+          "Distinguish a running status probe from an interrupted or unconfirmed one; refuse another claim and let only the current owner discard the abandoned probe without modifying work prompts",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read status without asking while a probe is in progress; after an interrupted probe's Herdr call ends, check the worker and drop only the probe. For user work of unknown delivery, check the worker before settling (resend or drop)",
           "judgment",
           null,
           ""

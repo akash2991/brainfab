@@ -335,14 +335,20 @@ function recentEvents(db, sessionId, limit = 10) {
 // or `unknown` (its submission was interrupted, so it may or may not have
 // reached the worker). An unknown entry is never resent or dropped on its
 // own; the orchestrator settles it. `sending` is written just before a
-// submission, so one found later is unknown.
+// submission, so ordinary work found in that state is unknown. A status
+// probe is not work: its own claim records the waiting process, and the
+// orchestrator can abandon it separately without touching user prompts.
 
 function queueOf(row) {
   try { return row?.pending ? JSON.parse(row.pending) : []; } catch { return []; }
 }
 
+const probeOf = row => queueOf(row).find(e => e.probe);
+
 function pendingOf(row) {
-  return queueOf(row).map(({ text, state }) => ({ text, state: state === 'pending' ? 'pending' : 'unknown' }));
+  return queueOf(row).filter(e => !e.probe).map(({ text, state, request }) => ({
+    text, state: state === 'pending' ? 'pending' : 'unknown', ...(request !== undefined ? { request } : {}),
+  }));
 }
 
 function setPending(db, id, entries) {
@@ -351,7 +357,7 @@ function setPending(db, id, entries) {
 
 // One claim authorizes exactly one RPC. A new request enters an empty queue
 // and is claimed in the same write; held work must still be the expected queue.
-function claimPrompt(db, seen, owner, { text, startup } = {}) {
+function claimPrompt(db, seen, owner, { text, startup, probe } = {}) {
   if (!owner) return null;
   const claimId = randomUUID();
   return withRoutingSnapshot(db, seen, 'prompt-claim', row => {
@@ -359,7 +365,7 @@ function claimPrompt(db, seen, owner, { text, startup } = {}) {
     const entries = queueOf(row);
     if (text !== undefined) {
       if (row.pending !== null) return null;
-      entries.push({ text, state: 'pending' });
+      entries.push({ text, state: 'pending', ...(probe ? { probe } : {}) });
     }
     if (!entries.length || entries.some(e => e.state !== 'pending')) return null;
     const [head, ...tail] = entries;
@@ -377,11 +383,35 @@ function finishPrompt(db, claim, state) {
     const entries = queueOf(row);
     const index = entries.findIndex(e => e.state === 'sending' && e.claim_id === claim.id);
     if (index < 0) return { settled: false };
-    entries.splice(index, 1, ...(state ? [{ text: claim.text, state }] : []));
+    const { claim_id, ...entry } = entries[index];
+    // Keep the probe id when delivery is unclear so recovery can target it.
+    entries.splice(index, 1, ...(state ? [{ ...entry, state, ...(entry.probe ? { claim_id } : {}) }] : []));
     setPending(db, row.id, entries);
     const { pending, pending_rev } = getSession(db, row.id);
     return { settled: true, next: queueMatches(row, claim.queue) ? { pending, pending_rev } : null };
   }, 'prompt-finish');
+}
+
+// Called under the settle lock. Do not reinterpret a status probe as work,
+// and do not strip metadata from any entry this operation didn't settle.
+function settleUnknown(db, row, resend) {
+  let count = 0;
+  const entries = queueOf(row).flatMap(e => {
+    if (e.probe || e.state === 'pending') return [e];
+    count++;
+    const { claim_id, ...work } = e;
+    return resend ? [{ ...work, state: 'pending' }] : [];
+  });
+  if (count) setPending(db, row.id, entries);
+  return count;
+}
+
+function dropProbe(db, row, claimId) {
+  const entries = queueOf(row);
+  const kept = entries.filter(e => !e.probe || e.claim_id !== claimId);
+  if (kept.length === entries.length) return false;
+  setPending(db, row.id, kept);
+  return true;
 }
 
 // ─── Ownership: one orchestrator per project ────────────────────────────────
@@ -484,6 +514,6 @@ function recordHookEvent(db, sessionId, event) {
 module.exports = {
   open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot, routingMatches, queueMatches,
   addEvent, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor, recentPrompts, promptCount, recentEvents, recordHookEvent,
-  pendingOf, setPending, claimPrompt, finishPrompt, getOwner, sameOwner, claimOwner, releaseOwner,
+  pendingOf, probeOf, setPending, claimPrompt, finishPrompt, settleUnknown, dropProbe, getOwner, sameOwner, claimOwner, releaseOwner,
   setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
 };

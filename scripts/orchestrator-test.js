@@ -121,6 +121,10 @@ if (group === 'pane' && verb === 'get') {
   if (step.startsWith('hang')) { save(); const end = Date.now() + Number(step.split(':')[1]); while (Date.now() < end) {} process.exit(0); }
   if (step === 'stall') fail('agent_prompt_stalled', 'no working state observed');
   if (step === 'timeout') fail('timeout', 'timed out');
+  if (wait && s.holdPromptWait) {
+    save(); hold(); fs.writeFileSync(file + '.finished', '');
+    return okRead({ status: 'idle' });
+  }
   if (wait && s.onPromptWait) { save(); execSync(s.onPromptWait, { stdio: 'ignore' }); return process.stdout.write(JSON.stringify({ id: 'fake', result: { status: 'idle' } })); }
   ok({ submitted: true });
 } else if (verb === 'close') {
@@ -149,13 +153,17 @@ function setup() {
   delete env.ORCHESTRATOR_LAUNCH;
   const run = (args, extra = {}, input, options = {}) => spawnSync(process.execPath, [CLI, ...args],
     { env: { ...env, ...extra }, encoding: 'utf8', input, cwd: dir, ...options });
-  const runAsync = (args, extra = {}) => new Promise(resolve => {
+  const startCommand = (args, extra = {}) => {
     const child = spawn(process.execPath, [CLI, ...args], { env: { ...env, ...extra }, cwd: dir });
-    let stdout = '', stderr = '';
-    child.stdout.on('data', d => { stdout += d; });
-    child.stderr.on('data', d => { stderr += d; });
-    child.on('close', status => resolve({ status, stdout, stderr }));
-  });
+    const result = new Promise(resolve => {
+      let stdout = '', stderr = '';
+      child.stdout.on('data', d => { stdout += d; });
+      child.stderr.on('data', d => { stderr += d; });
+      child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
+    });
+    return { child, result };
+  };
+  const runAsync = (args, extra) => startCommand(args, extra).result;
   const herdrState = () => JSON.parse(fs.readFileSync(state, 'utf8'));
   const patchHerdr = fn => { const s = herdrState(); fn(s); fs.writeFileSync(state, JSON.stringify(s)); };
   const open = () => store.open(db);
@@ -171,8 +179,9 @@ function setup() {
   const workerCommand = (id, cmd) => Object.entries(worker(id)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ') +
     ` "${process.execPath}" "${CLI}" ${cmd}`;
   const trace = () => fs.existsSync(`${state}.trace`) ? fs.readFileSync(`${state}.trace`, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
-  return { dir, db, env, run, runAsync, herdrState, patchHerdr, open, row, patchRow, events, outcome, owner, worker, workerCommand, trace,
+  return { dir, db, env, run, runAsync, startCommand, herdrState, patchHerdr, open, row, patchRow, events, outcome, owner, worker, workerCommand, trace,
     lookupStarted: () => fs.existsSync(`${state}.looking`), releaseLookup: () => fs.writeFileSync(`${state}.release`, ''),
+    waitFinished: () => fs.existsSync(`${state}.finished`),
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -992,6 +1001,38 @@ test('SessionStart before failed resume permits rollback and the printed retry d
   }
 });
 
+test('confirmed rollback distinguishes an exact held brief from a new request sharing its first line', () => {
+  const original = 'Update the docs\nOnly the API section.';
+  for (const request of ['Update the docs', original]) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      t.patchHerdr(s => { s.failStart = 'failed'; });
+      assert.strictEqual(t.run(['new', '--title', 'Docs', '--request', original, '--reason', 'r']).status, 1);
+      const before = t.row(1);
+      assert.strictEqual(store.pendingOf(before)[0].request, original);
+      const args = ['resume', 'S1', '--request', request, '--reason', 'r'];
+      const failed = t.run(args);
+      assert.strictEqual(failed.status, 1);
+      assert.match(t.outcome(1), /^failed: /);
+      assert.strictEqual(t.row(1).pending, before.pending, 'the prior brief was restored exactly');
+      t.patchHerdr(s => { s.failStart = null; });
+      if (request === original) {
+        assert.match(failed.stderr, /Do not send the request again; resume S1 without --request/);
+        ok(t.run(['resume', 'S1', '--reason', 'follow printed held-brief retry']));
+      } else {
+        assert.match(failed.stderr, /Retry resume S1 with the same --request/);
+        ok(t.run(args));
+      }
+      const texts = t.herdrState().prompts.map(p => p.text);
+      assert.strictEqual(texts.filter(text => text.includes(original)).length, 1);
+      assert.strictEqual(texts.filter(text => text === '[orchestrator S1] Update the docs').length, request === original ? 0 : 1);
+      assert.strictEqual(texts.length, request === original ? 1 : 2);
+      assert.strictEqual(t.row(1).pending, null);
+    } finally { t.cleanup(); }
+  }
+});
+
 test('a failed start cannot roll back an intervening conversation switch or resolve/reopen on the same token', () => {
   for (const change of ['conversation', 'status']) {
     const t = setup();
@@ -1598,13 +1639,58 @@ test('release or replacement during tab creation leaves the named empty pane alo
       const result = await duringHerdrCall(t, ['new', '--from', 'S1', '--title', 'Child', '--request', 'R', '--reason', 'r'], () =>
         replacement ? reacquire(t, { pane: replacement }) : ok(t.run(['release'])));
       assert.strictEqual(result.status, 1);
-      assert.match(result.stderr, /owner claim changed[\s\S]*No agent was started[\s\S]*Verify pane w1:p2/);
+      assert.match(result.stderr, /S2 is recorded[\s\S]*owner claim changed[\s\S]*No agent was started[\s\S]*Verify pane w1:p2/);
+      assert.match(result.stderr, /current owner should check status S2[\s\S]*still open with its brief held[\s\S]*resume S2 without --request; do not repeat new/);
+      assert.match(result.stderr, /Parent S1 is open/);
       assert.strictEqual(t.row(1).status, 'open');
       assert.strictEqual(t.row(2).pane_id, null);
       assert.strictEqual(t.row(2).launches, 0);
       assert.match(store.pendingOf(t.row(2))[0].text, /\[orchestrator S2\] R/);
       assert.strictEqual(t.herdrState().panes['w1:p2'].agent, null);
       assert.deepStrictEqual(t.trace().slice(since).map(x => x.slice(0, 2)), [['tab', 'create']]);
+      if (!replacement) ok(t.run(['start']));
+      const asOwner = { HERDR_PANE_ID: replacement || 'w1:p0' };
+      assert.match(ok(t.run(['status', 'S2'], asOwner)).stdout, /S2 · open[\s\S]*1 prompt\(s\) held/);
+      ok(t.run(['resume', 'S2', '--reason', 'follow the pre-start recovery'], asOwner));
+      assert.strictEqual(t.row(3), null, 'retry did not create a second child');
+      assert.strictEqual(t.row(1).status, 'superseded');
+      assert.strictEqual(t.herdrState().prompts.filter(p => p.text.startsWith('[orchestrator S2] R')).length, 1);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('settings failure before staging leaves an unstarted pane, child and parent accurately recorded', async () => {
+  for (const competing of [false, true]) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Parent', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.holdTabCreate = true; });
+      const settings = `${t.db}.claude-settings.json`;
+      const parent = t.row(1);
+      let child;
+      const since = t.trace().length;
+      const result = await duringHerdrCall(t, ['new', '--from', 'S1', '--title', 'Child', '--request', 'R', '--reason', 'r'], () => {
+        fs.unlinkSync(settings);
+        fs.symlinkSync(path.join(t.dir, 'absent', 'settings.json'), settings); // write fails with ENOENT
+        if (competing) t.patchRow(2, { status: 'resolved', pending: JSON.stringify([held('competing work')]) });
+        child = t.row(2);
+      });
+      assert.strictEqual(result.status, 1);
+      assert.match(t.outcome(2), /^failed: /);
+      assert.match(result.stderr, /S2 is recorded[\s\S]*preparing claude launch settings failed[\s\S]*No agent was started[\s\S]*Verify pane w1:p2[\s\S]*Parent S1 is open/);
+      if (competing) assert.match(result.stderr, /current owner should check status S2[\s\S]*If it is still open/);
+      else assert.match(result.stderr, /Retry with resume S2, without --request; its brief is still held/);
+      assert.doesNotMatch(result.stderr, /may have started|uncertain/);
+      assert.deepStrictEqual(t.row(1), parent, 'no parent supersession happened');
+      assert.deepStrictEqual(t.row(2), child, 'the failure neither staged nor restored over the current record');
+      assert.deepStrictEqual(t.trace().slice(since).map(x => x.slice(0, 2)), [['tab', 'create']]);
+      assert.strictEqual(t.herdrState().panes['w1:p2'].agent, null);
+      if (!competing) {
+        fs.unlinkSync(settings);
+        ok(t.run(['resume', 'S2', '--reason', 'follow the printed retry']));
+        assert.strictEqual(t.herdrState().prompts.filter(p => p.text.startsWith('[orchestrator S2] R')).length, 1);
+      }
     } finally { t.cleanup(); }
   }
 });
@@ -2606,11 +2692,107 @@ test('status --ask is a best-effort request that never claims the summary is fre
     t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['timeout']; });
     assert.match(ok(t.run(['status', 'S1', '--ask'])).stdout, /^asked: yes, but .*timed out/);
 
+    t.patchHerdr(s => { s.promptPlan = ['unknown']; });
+    const unclear = json(t.run(['status', 'S1', '--ask', '--json']));
+    assert.match(unclear.asked, /^unconfirmed:/);
+    assert.match(unclear.status_probe, /settle S1 --drop-probe/);
+    assert.deepStrictEqual(store.pendingOf(t.row(1)), []);
+    ok(t.run(['settle', 'S1', '--drop-probe']));
+
     t.patchHerdr(s => { s.panes[first.pane_id].agent_status = 'working'; });
     const prompts = t.herdrState().prompts.length;
     assert.match(ok(t.run(['status', 'S1', '--ask'])).stdout, /^asked: no: the worker is working/);
     assert.strictEqual(t.herdrState().prompts.length, prompts);
   } finally { t.cleanup(); }
+});
+
+test('a live status probe does not block reads or invite settlement, resend, or work loss', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    t.patchHerdr(s => { s.holdPromptWait = true; });
+    const { result } = t.startCommand(['status', 'S1', '--ask']);
+    const send = ['send', 'S1', '--request', 'real work', '--reason', 'r'];
+    const quick = { timeout: 2000 }; // A concurrent CLI must not wait on the paused Herdr call.
+    try {
+      assert.ok(waitFor(t.lookupStarted), 'the probe reached Herdr and is waiting');
+      const read = ok(t.run(['status', 'S1'], {}, undefined, quick)).stdout;
+      assert.match(read, /status probe in progress[\s\S]*without --ask[\s\S]*do not settle or repeat it/);
+      assert.doesNotMatch(read, /interrupted|of unknown delivery/);
+      for (const args of [['status', 'S1', '--ask'], ['settle', 'S1', '--resend'], ['settle', 'S1', '--drop-probe'], send]) {
+        const blocked = t.run(args, {}, undefined, quick);
+        assert.strictEqual(blocked.status, 1, blocked.stderr);
+        assert.match(blocked.stderr, /status probe in progress/);
+      }
+      assert.deepStrictEqual(store.pendingOf(t.row(1)), [], 'the refused request was not kept');
+      assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
+    } finally {
+      t.releaseLookup();
+      await result;
+    }
+    assert.match(ok(await result).stdout, /yes, and its turn ended/);
+    ok(t.run(send));
+    assert.strictEqual(t.herdrState().prompts.filter(p => p.text.endsWith('real work')).length, 1);
+    assert.strictEqual(t.row(1).pending, null);
+  } finally { t.cleanup(); }
+});
+
+test('after a killed status caller, drop only the probe and deliver held work once', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    t.patchHerdr(s => { s.holdPromptWait = true; });
+    const { child, result } = t.startCommand(['status', 'S1', '--ask']);
+    const work = held('[orchestrator S1] real work');
+    try {
+      assert.ok(waitFor(t.lookupStarted));
+      assert.ok(child.kill('SIGKILL'));
+      assert.strictEqual((await result).signal, 'SIGKILL');
+      assert.strictEqual(t.waitFinished(), false, 'the prompt RPC outlives the caller');
+      t.patchRow(1, { pending: JSON.stringify([...JSON.parse(t.row(1).pending), work]) });
+      const status = ok(t.run(['status', 'S1'])).stdout;
+      assert.match(status, /status probe interrupted[\s\S]*do not repeat --ask[\s\S]*previous Herdr prompt call[\s\S]*settle S1 --drop-probe/);
+      assert.match(status, /1 prompt\(s\) held/);
+      assert.doesNotMatch(status, /run deliver|of unknown delivery/);
+      for (const args of [['status', 'S1', '--ask'], ['settle', 'S1', '--resend'], ['settle', 'S1', '--drop']]) {
+        const blocked = t.run(args);
+        assert.strictEqual(blocked.status, 1);
+        assert.match(blocked.stderr, /settle S1 --drop-probe/);
+      }
+    } finally {
+      t.releaseLookup();
+      await result;
+      assert.ok(waitFor(t.waitFinished), 'the orphaned fake Herdr call ended');
+    }
+    assert.match(ok(t.run(['settle', 'S1', '--drop-probe'])).stdout, /status probe discarded; user prompts unchanged/);
+    assert.deepStrictEqual(store.pendingOf(t.row(1)), [work]);
+    assert.match(ok(t.run(['status', 'S1'])).stdout, /run deliver S1/);
+    ok(t.run(['deliver', 'S1']));
+    assert.strictEqual(t.herdrState().prompts.filter(p => p.text === work.text).length, 1);
+    assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
+    assert.strictEqual(t.row(1).pending, null);
+  } finally { t.cleanup(); }
+});
+
+test('status, find --all and settle describe held work without offering routes on non-open sessions', () => {
+  for (const status of ['open', 'resolved', 'superseded']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchRow(1, { status, pending: JSON.stringify([{ text: 'uncertain', state: 'unknown' }, held('already held')]) });
+      const output = ['status S1', 'find --all', 'settle S1 --resend'].map(command => ok(t.run(command.split(' '))).stdout);
+      for (const text of output) {
+        assert.match(text, /1 prompt\(s\) held/);
+        if (status === 'open') assert.match(text, /run deliver S1/);
+        else assert.doesNotMatch(text, /run deliver|or resume|reopen/);
+      }
+      assert.deepStrictEqual(store.pendingOf(t.row(1)), [held('uncertain'), held('already held')]);
+      assert.strictEqual(t.row(1).status, status);
+    } finally { t.cleanup(); }
+  }
 });
 
 // A real git main checkout under the fixture, with a linked worktree `name`

@@ -289,7 +289,7 @@
         <g class="tr"><path d="M60 188 V56" marker-end="url(#sb)"/><text x="66" y="110">settle</text><text x="66" y="124">--resend</text></g>
         <g class="tr"><path d="M120 207 H178" marker-end="url(#sb)" stroke-dasharray="3 3"/><text x="122" y="240">settle --drop</text></g>
       </svg>
-      <p class="sub" style="font-size:13px">A prompt leaves the list once it is accepted or dropped. Each <code>sending</code> entry has a claim ID; an interrupted submission reads as unknown. A late result changes only its own claim, never a replacement. A prompt of unknown delivery is never resent or dropped automatically. <code>send</code>, <code>deliver</code>, <code>resume</code> and <code>relaunch</code> refuse until the orchestrator checks the tab and settles it.</p>
+      <p class="sub" style="font-size:13px">A work prompt leaves the list once it is accepted or dropped. Each <code>sending</code> entry has a claim ID; interrupted work reads as unknown and is never resent or dropped automatically. A late result changes only its own claim, never a replacement. A <code>status --ask</code> probe has its own tagged claim; read status without asking while it is in flight. If interrupted, check that its Herdr call ended and check the worker, then use <code>settle --drop-probe</code> to discard only the probe.</p>
     </div>
     <div class="panel sm" id="sm-placement">
       <h3>Worker placement</h3>
@@ -491,11 +491,11 @@
     launch: { label: 'Launch a worker', steps: [
       ['det', 'Preconditions: this pane owns the project, the session is open, no prompt has unknown delivery, and no live or uncertain tab exists. Resume and relaunch also need Herdr to list the running agents.', ['cli', 'db', 'herdr']],
       ['det', '<code>herdr tab create</code> with the DS2 label and the environment: <code>ORCHESTRATOR_DB</code>, <code>_SESSION</code>, <code>_LAUNCH</code> (a fresh token) and <code>_CLI</code>.', ['cli', 'herdr']],
-      ['det', 'Only if the routing snapshot and exact owner claim still match: commit the placement, original pane binding and launch token, held prompts, and any first-launch supersession. On conflict name the unrecorded pane, but do not start the agent or close it.', ['cli', 'db']],
+      ['det', 'Prepare Claude settings before staging. Commit the placement, original pane binding and launch token, held prompts, and any first-launch supersession only if the routing snapshot and exact owner claim still match. A pre-start failure names the session and any unrecorded pane without starting or closing it.', ['cli', 'db']],
       ['det', '<code>herdr agent start</code> with the harness arguments: Claude <code>--settings</code> hooks and a session id, or Pi <code>-e</code> extension and a session file. Resume reopens the recorded conversation.', ['herdr', 'worker', 'hooks']],
       ['human', 'The agent may ask about trust or login first. The launch returns <code>waiting: user</code>, and after the user answers, <code>orch deliver</code> sends the held prompts.', ['worker', 'user']],
       ['fail', 'Start fails: restore only on confirmed pane absence and the same owner claim, route and queue. Ignore routine startup metadata; preserve newer changes. Report the current parent status and give recovery instructions that do not replay held work.', ['cli', 'herdr', 'db']],
-      ['det', 'Deliver held prompts in order. For a Claude or Pi worker with a persona, a one-line <code>/brain</code> prompt goes first. Then comes the brief, which carries the request and, for <code>new --from</code> or <code>relaunch</code>, earlier context. A resume delivers any held prompts, then the new request. Claim each prompt on the same open route, owner claim and queue before submitting it. Settle only the matching claim as delivered (removed), held, or unknown.', ['cli', 'herdr', 'worker', 'db']],
+      ['det', 'Deliver held prompts in order. For a Claude or Pi worker with a persona, a one-line <code>/brain</code> prompt goes first. Then comes the brief, which carries the request and, for <code>new --from</code> or <code>relaunch</code>, earlier context. A resume delivers the held prompts, then any distinct new request; a matching first line does not make two requests the same. Claim each prompt on the same open route, owner claim and queue before submitting it. Settle only the matching claim as delivered (removed), held, or unknown.', ['cli', 'herdr', 'worker', 'db']],
     ]},
     record: { label: 'Record a worker', steps: [
       ['det', 'The worker\'s harness fires an event: session start, a prompt, a compaction, stop, or end. That includes prompts the user types straight into the tab.', ['worker', 'hooks']],
@@ -562,7 +562,7 @@
     ['relaunch', 'orchestrator', 'Give an open session a new conversation, seeded from the record', 40],
     ['send', 'orchestrator', 'Hold a request and deliver it to a live worker', 24],
     ['deliver', 'orchestrator', 'Send prompts held while the worker or the user was busy', 28],
-    ['settle', 'orchestrator', 'Resolve a prompt of unknown delivery: --resend or --drop', 17],
+    ['settle', 'orchestrator', 'Settle unknown work with --resend or --drop, or discard only an interrupted status check with --drop-probe', 17],
     ['status', 'anyone; --ask needs the orchestrator', 'Record, prompts, events and decisions; --ask asks an idle worker to update', 44],
     ['stop', 'orchestrator', 'Record a missing or detached unresolved pane; never close a pane, even with --force', 25],
     ['resolve · reopen', 'orchestrator', 'Change session status; reopen bumps succession', null],
