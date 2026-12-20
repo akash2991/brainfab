@@ -7,6 +7,11 @@ Every version of the brain a project can install, newest first. The version is `
 ### Changed
 - PR-55 — `/orchestrator` records explicit completion, including fully answered ticketless work, and shows `cleanup: deferred` while a pane is still recorded. **Upgrade:** replace `resolve` followed by `stop` with `resolve` alone. Herdr 0.9.5 cannot safely close resolved workers automatically. After reading the answer, verify the conversation in Herdr and close only its pane if wanted. Only the current worker launch may use `report --resolved` or `report --open`; from the orchestrator use `resolve` or `reopen`.
 
+## 2.1.0 - 2026-12-16
+
+### Added
+- FAC-71 — Run scout’s bounded, report-only `brownfield-adoption` health check through an owner-provisioned isolated runner, manually or on an approved schedule.
+
 ## 2.0.0 - 2026-12-16
 
 ### Added

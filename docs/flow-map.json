@@ -358,7 +358,7 @@
       "id": "linear-intake",
       "name": "Take in a request",
       "area": "Linear",
-      "summary": "M1–M2: the request lands in Triage verbatim, then is classified; every later prompt follows as a verbatim comment.",
+      "summary": "Delivery intake only (a report-only scout health check stays local). M1–M2: the request lands in Triage verbatim, then is classified; every later prompt follows as a verbatim comment.",
       "steps": [
         [
           "Record the prompt verbatim on a Triage issue",
@@ -752,6 +752,19 @@
           null,
           "M6"
         ]
+      ]
+    },
+    {
+      "id": "health-check",
+      "name": "Review codebase health",
+      "area": "Reviews and audits",
+      "summary": "Scout returns a bounded local report, not fixes or a PR verdict.",
+      "steps": [
+        ["Select the bounded inputs; verify and approve the external launcher and any recurring budget", "human"],
+        ["Verify manual and optional timer bindings use the same protected executable; the shipped example is inert", "human"],
+        ["Inspect contracts, tests, workflow decisions, performance evidence and bug paths", "judgment"],
+        ["Rank supported recommendations and distinguish keep decisions from unknowns", "judgment"],
+        ["Decide which findings warrant changes", "human"]
       ]
     },
     {
