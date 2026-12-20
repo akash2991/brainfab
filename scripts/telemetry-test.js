@@ -3275,6 +3275,53 @@ for (const [pin, base] of [
   restored();
 });
 
+test('Codex preflight rejects invalid registry SessionEnd timeouts without writing settings or install state', () => {
+  const brain = brainFixture({ pull: true }), target = projectFixture();
+  const config = path.join(target, '.codex/hooks.json');
+  const state = path.join(target, '.agent-brain/install-state.json');
+  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const foreign = { type: 'command', command: 'echo inert fixture', timeout: 7 };
+  writeJson(config, { hooks: { SessionEnd: [{ hooks: [foreign] }] } });
+  const initial = cli(brain, ['pull', '--target', target]);
+  assert.equal(initial.status, 0, initial.stderr);
+  const stable = install.readRegistry(brain).registry;
+  const stateBytes = fs.readFileSync(state), settingsBytes = fs.readFileSync(config);
+  const error = /sessionEndTimeout must be a nonnegative safe integer/;
+  for (const [name, timeout] of [
+    ['codex', -1], ['codex', '3'], ['codex', 1.5], ['codex', null], ['codex', 9007199254740992], ['codex-like', -1],
+  ]) {
+    const registry = structuredClone(stable);
+    if (name === 'codex-like') registry.harnesses[name] = { ...registry.harnesses.codex, config: '.fixture/hooks.json' };
+    registry.harnesses[name].sessionEndTimeout = timeout;
+    writeJson(sourceRegistry, registry);
+    writeJson(installedRegistry, registry);
+    const before = treeSnapshot(target);
+    assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
+    for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
+      const out = cli(brain, [...args, '--target', target]);
+      assert.equal(out.status, 2, `${args} with ${timeout}: ${out.stderr}`);
+      assert.match(out.stderr, error);
+      assert.equal(out.stdout, '');
+      assert.deepEqual(fs.readFileSync(config), settingsBytes);
+      assert.deepEqual(fs.readFileSync(state), stateBytes);
+      assert.deepEqual(treeSnapshot(target), before);
+    }
+  }
+  for (const [override, expected] of [[undefined, 5], [0, 0], [3, 3]]) {
+    const registry = structuredClone(stable);
+    if (override === undefined) delete registry.harnesses.codex.sessionEndTimeout;
+    else registry.harnesses.codex.sessionEndTimeout = override;
+    writeJson(sourceRegistry, registry);
+    const [plan] = install.planTelemetry(target, { sourceRoot: brain, only: 'codex' });
+    const handlers = plan.next.hooks.SessionEnd.flatMap(group => group.hooks);
+    assert.deepEqual(handlers[0], foreign, 'preserve the project handler and its slot');
+    assert.equal(handlers.length, 2);
+    assert.equal(handlers[1].type, 'command');
+    assert.equal(handlers[1].timeout, expected);
+  }
+});
+
 test('Codex preflight rejects malformed native handlers before pull or onboard writes anything', () => {
   const target = projectFixture();
   const registryFile = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');

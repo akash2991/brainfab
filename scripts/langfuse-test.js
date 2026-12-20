@@ -163,26 +163,56 @@ test('plain tracing refuses a legacy user exporter that remains selected under a
   assert.deepEqual(fs.readFileSync(profile), originalProfile);
 });
 
-test('user bootstrap and legacy-user-package removal require explicit option', t => {
+test('explicit user bootstrap installs once when one Pi removal clears both legacy versions', t => {
   const f = fixture(t); runtime(f.target); const calls = []; const native = runner(calls);
   const profile = path.join(f.options.agentDir, 'settings.json');
-  write(profile, { theme: 'dark', packages: [LEGACY_PI_PACKAGE, 'npm:keep'] });
+  const keep = { source: 'npm:keep', extensions: ['+inert.js'] };
+  write(profile, { theme: 'dark', extensions: ['../inert-local.js'], packages: [LEGACY_PI_PACKAGE, keep, 'npm:@langfuse/pi-observability-plugin@0.1.1'] });
   let bootstrap;
   const run = (command, args, options) => {
     const result = native(command, args, options);
-    if (command === 'pi' && args[0] === 'remove') write(profile, { ...json(profile), packages: ['npm:keep'] });
+    if (command === 'pi' && args[0] === 'remove') {
+      assert.deepEqual(args, ['remove', LEGACY_PI_PACKAGE]);
+      assert.ok(json(profile).packages.includes(LEGACY_PI_PACKAGE), 'do not try to remove an already absent package');
+      write(profile, { ...json(profile), packages: [keep] });
+    }
     if (command === 'pi' && args[0] === 'install') {
       bootstrap = path.relative(f.options.agentDir, args[1]);
-      write(profile, { ...json(profile), theme: 'updated concurrently', packages: ['npm:keep', bootstrap] });
+      assert.deepEqual(json(profile).packages, [keep]);
+      write(profile, { ...json(profile), theme: 'updated concurrently', packages: [keep, bootstrap] });
     }
     return result;
   };
   assert.match(installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }), /Pi bootstrap: personal registration verified/);
   assert.deepEqual(json(path.join(f.target, '.pi/settings.json')).packages, [], 'no ineffective project shadow');
-  assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'remove' && args[1] === LEGACY_PI_PACKAGE && !args.includes('--local')));
-  assert.ok(calls.some(([command, args]) => command === 'pi' && args[0] === 'install' && args[1].endsWith('/bootstrap') && !args.includes('--local')));
-  assert.deepEqual(json(profile), { theme: 'updated concurrently', packages: ['npm:keep', bootstrap] }, 'post-verification preserves unrelated edits');
+  const mutations = calls.filter(([command]) => command === 'pi').map(([, args]) => args);
+  assert.deepEqual(mutations, [['remove', LEGACY_PI_PACKAGE], ['install', path.join(f.home, '.cache/agent-brain/bootstrap')]]);
+  assert.deepEqual(json(profile), { theme: 'updated concurrently', extensions: ['../inert-local.js'], packages: [keep, bootstrap] }, 'post-verification preserves unrelated entries and edits');
   for (const [, args] of calls) assert.ok(!args.includes('--approve') && !args.includes('--api-key'));
+});
+
+test('Pi bootstrap refuses removal without progress and bounds retries even when removals make progress', async t => {
+  for (const progress of [false, true]) await t.test(progress ? 'attempt limit' : 'no progress', sub => {
+    const f = fixture(sub); runtime(f.target);
+    const profile = path.join(f.options.agentDir, 'settings.json');
+    const packages = Array.from({ length: 10 }, (_, i) => `npm:@langfuse/pi-observability-plugin@0.1.${i}`);
+    write(profile, { packages: [...packages, 'npm:keep'] });
+    const native = runner();
+    const calls = [];
+    let latest;
+    const run = (command, args, options) => {
+      if (command !== 'pi') return native(command, args, options);
+      assert.deepEqual(args, ['remove', packages[progress ? calls.length : 0]], 'no install and no stale removal');
+      calls.push(args[1]);
+      latest = { theme: 'unrelated edit', packages: [...packages.slice(progress ? calls.length : 0), 'npm:keep'] };
+      write(profile, latest);
+      return { status: 0 };
+    };
+    assert.throws(() => installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }),
+      progress ? /removal reached its limit/ : /removal made no progress/);
+    assert.equal(calls.length, progress ? 8 : 1);
+    assert.deepEqual(json(profile), latest, 'do not restore bytes from before the native command');
+  });
 });
 
 test('Pi bootstrap stops before the next mutation when removal overlaps a consent or settings edit', async t => {
@@ -465,6 +495,7 @@ cp.spawnSync = (command, args, options) => {
     const agentDir = options.env?.PI_CODING_AGENT_DIR;
     fs.appendFileSync(process.env.FIXTURE_LOG, JSON.stringify([args[0], options.cwd, agentDir, args[1]]) + '\\n');
     if (args[0] === '--version') process.env.PI_CODING_AGENT_DIR = process.env.FIXTURE_OTHER;
+    if (args[0] === 'remove') fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ packages: [] }));
     if (args[0] === 'install' && !process.env.FIXTURE_BAD_RESULT) {
       fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ packages: [path.relative(agentDir, args[1])] }));
     }
@@ -508,8 +539,9 @@ cp.spawnSync = (command, args, options) => {
     assert.equal(inconsistent.status, 2, inconsistent.stderr);
     assert.match(inconsistent.stderr, /Pi profile did not verify an enabled tracing bootstrap/);
     assert.doesNotMatch(inconsistent.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
-    assert.deepEqual(json(profile), { packages: [LEGACY_PI_PACKAGE] });
+    assert.deepEqual(json(profile), { packages: [] });
     fs.unlinkSync(log);
+    write(profile, { packages: [LEGACY_PI_PACKAGE] }); // Start the successful fixture from the original package selection.
     const stable = pull();
     assert.equal(stable.status, 0, `${override}: ${stable.stderr}`);
     assert.match(stable.stdout, /Brain tracing:.*metadata-only/);

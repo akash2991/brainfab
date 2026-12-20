@@ -139,6 +139,13 @@ function validateEventMap(name, entry) {
   }
 }
 
+function validateCodexSessionEndTimeout(name, entry) {
+  if (!usesCodexSchema(name, entry) || !Object.hasOwn(entry, 'sessionEndTimeout')) return;
+  if (!Number.isSafeInteger(entry.sessionEndTimeout) || entry.sessionEndTimeout < 0) {
+    throw new Error(`Harness ${name} sessionEndTimeout must be a nonnegative safe integer`);
+  }
+}
+
 function readRegistry(root, dir = SOURCE_PATH, options) {
   const file = path.join(root, dir, 'harnesses.json');
   const bytes = readRegistryBytes(file, options);
@@ -160,6 +167,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
     assertDistinctConfig(entry.config, configs);
     configs.add(entry.config);
     validateEventMap(name, entry);
+    validateCodexSessionEndTimeout(name, entry);
   }
   return { file, registry, fingerprint: createHash('sha256').update(bytes).digest('hex') };
 }
@@ -477,9 +485,11 @@ function mergeClaudeHooks(settings, name, entry, dir, target) {
         }
       }
     }
-    const wanted = Object.hasOwn(entry.events, event) ? { hooks: [{ type: 'command', command,
-      timeout: event === 'SessionEnd' ? entry.sessionEndTimeout || HOOK_TIMEOUT : HOOK_TIMEOUT,
-      ...(name === 'claude' && !codex && event === 'PermissionRequest' ? { onFailure: 'continue' } : {}) }] } : undefined;
+    const handler = Object.hasOwn(entry.events, event) ? { type: 'command', command,
+      timeout: event === 'SessionEnd' ? entry.sessionEndTimeout ?? HOOK_TIMEOUT : HOOK_TIMEOUT,
+      ...(name === 'claude' && !codex && event === 'PermissionRequest' ? { onFailure: 'continue' } : {}) } : undefined;
+    if (codex && handler && !validCodexHandler(handler)) throw new Error(`${entry.config} hooks.${event}: generated telemetry handler is not a valid Codex handler`);
+    const wanted = handler ? { hooks: [handler] } : undefined;
     const merged = codex ? mergeCodexHookGroups(groups, owned, wanted, `${entry.config} hooks.${event}`) : mergeOwnedHookGroups(groups, owned, wanted);
     if (!merged.length && groups.length) delete hooks[event]; else hooks[event] = merged;
   }
@@ -554,6 +564,7 @@ function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registr
     if (only && name !== only) continue;
     const merge = mergeFor(name, entry.format);
     validateEventMap(name, entry);
+    validateCodexSessionEndTimeout(name, entry);
     const file = path.join(installRoot, entry.config);
     const current = readProjectedSettings(scope, projected, file, {}, usesCodexSchema(name, entry) ? parseCodexHookSettings : undefined);
     const next = merge(current.value, name, entry, dir, installRoot);

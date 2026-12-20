@@ -19,9 +19,11 @@ const CLAUDE_HOOK_COMMAND = 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-
 // other tools are timed by PostToolUse and the transcript.
 const { HOOK_EVENTS, HOOK_MATCHERS } = require('../../runtime/langfuse/claude.cjs');
 const OLD_PI = /^npm:\s*@langfuse\/pi-observability-plugin(?:@|\s*$)/;
+const MAX_LEGACY_PI_REMOVALS = 8;
 const OLD_CLAUDE = /^langfuse-observability@/;
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const sourceOf = entry => typeof entry === 'string' ? entry : entry?.source;
+const legacyPiSources = profile => (profile?.packages || []).map(sourceOf).filter(source => typeof source === 'string' && OLD_PI.test(source));
 
 // Pi expands ~ using its home and opens relative profile paths from the subprocess cwd.
 // Refuse spellings that would require implementing Pi's URL or Windows shell-path normalization.
@@ -68,7 +70,7 @@ function verifyPersonalPiBootstrap(target, settings, bootstrap) {
     const snapshot = readPersonalPiProfile(target, settings.snapshots.globalPi.file);
     const current = snapshot.value;
     if (!current) throw new Error('Pi profile is missing');
-    if ((current.packages || []).some(entry => OLD_PI.test(sourceOf(entry)))) throw new Error('Legacy Pi package remains');
+    if (legacyPiSources(current).length) throw new Error('Legacy Pi package remains');
     // Pi stores local package paths relative to the user agent directory. Accept its usual
     // unfiltered form and an explicit exact inclusion; refuse ambiguous filters/duplicates.
     const matches = (current.packages || []).filter(entry => {
@@ -143,7 +145,7 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
   for (const settings of [pi, globalPi]) validatePiSettings(settings);
   // Pi retains a personal package alongside an autoload:false project delta. Empty
   // delta lists are no overrides, so a project placeholder cannot prove suppression.
-  if (!options.worktreeBootstrap && (globalPi.packages || []).some(entry => OLD_PI.test(sourceOf(entry)))) {
+  if (!options.worktreeBootstrap && legacyPiSources(globalPi).length) {
     throw new Error('Cannot verify suppression of the legacy Pi Langfuse exporter from the selected user profile. Disable or remove it explicitly, use a clean profile, or opt into --worktree-bootstrap. No user settings were changed.');
   }
   for (const settings of [claude, local, globalClaude]) {
@@ -325,14 +327,19 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
       const snapshot = readResult();
       expected.set(file, { file, expected: snapshot.fingerprint, binding: snapshot.binding });
       revalidate();
+      return snapshot.value;
     };
-    for (const entry of settings.globalPi.packages || []) {
-      const source = sourceOf(entry);
-      if (typeof source === 'string' && OLD_PI.test(source)) {
-        mutateProfile(['remove', source],
-          'Project tracing configured, but legacy user-level exporter removal failed. Do not claim safe worktree tracing; reconcile native Pi packages.',
-          () => readPersonalPiProfile(target, file));
-      }
+    let remaining = legacyPiSources(globalPi.value);
+    for (let attempts = 0; remaining.length; attempts += 1) {
+      if (attempts === MAX_LEGACY_PI_REMOVALS) throw new Error('Legacy Pi exporter removal reached its limit. Reconcile native Pi packages before retrying bootstrap setup.');
+      const profile = mutateProfile(['remove', remaining[0]],
+        'Project tracing configured, but legacy user-level exporter removal failed. Do not claim safe worktree tracing; reconcile native Pi packages.',
+        () => readPersonalPiProfile(target, file));
+      // Pi may remove all configured versions of a package in one command. Use the
+      // refreshed profile, and stop on a false success instead of repeatedly mutating it.
+      const next = legacyPiSources(profile);
+      if (next.length >= remaining.length) throw new Error('Legacy Pi exporter removal made no progress. Reconcile native Pi packages before retrying bootstrap setup.');
+      remaining = next;
     }
     mutateProfile(['install', bootstrap],
       'Project tracing configured, but the explicit user-level worktree bootstrap failed. Retry --langfuse --worktree-bootstrap after native Pi reconciliation.',

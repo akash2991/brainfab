@@ -1194,6 +1194,12 @@
           ""
         ],
         [
+          "Choose the next Pi removal from the refreshed profile; proceed when no known legacy packages remain and refuse no-progress or over-limit removal attempts",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
           "After explicit Pi package setup, verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
           "det",
           "scripts/lib/langfuse.js",
@@ -1349,6 +1355,12 @@
         ],
         [
           "Reject registry keys outside Codex 0.172.0's native event set or using Antigravity's reserved enabled flag; leave unrelated project settings alone",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Validate Codex registry SessionEnd timeout and check the generated handler alongside existing handlers before planning registration",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
