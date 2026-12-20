@@ -37,10 +37,11 @@ const DEFAULTS = {
 // Harnesses whose sessions can be named at launch, resumed by id, and recorded
 // by a hook. Any other Herdr agent kind can be launched, untracked.
 const TRACKED = new Set(['claude', 'pi']);
-// Herdr's answers after which the agent accepted the prompt, and before which
-// it certainly did not. Anything else leaves the submission unknown.
+// Herdr's wait errors after which work must not be replayed. They do not
+// confirm a worker observation for a status probe.
 const ACCEPTED = new Set(['timeout', 'agent_prompt_stalled']);
 const PROMPT_WAIT_MS = 300000;
+// Herdr's answers before which the prompt was certainly not submitted.
 const NOT_SENT = new Set(['agent_blocked', 'agent_not_found', 'pane_not_found', 'agent_not_ready']);
 const DEFAULT_HERDR_TIMEOUT_MS = 330000;
 const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS ?? DEFAULT_HERDR_TIMEOUT_MS);
@@ -358,6 +359,7 @@ const STATUS_ORDER = { open: 0, superseded: 1, resolved: 2 };
 
 // A durable resolved row with a recorded placement is the entire cleanup state.
 // Herdr 0.9.5 cannot check conversation and settlement atomically with close.
+const manualClose = 'verify the conversation in Herdr and, if wanted, close only its pane manually; then run reconcile';
 const tabOnly = row => !row.pane_id && !!row.tab_id;
 const tabOnlyNote = row => `legacy tab ${row.tab_id} has no recorded pane; run reconcile to clear its placement once Herdr confirms that tab is gone`;
 const cleanupDeferred = row => row.status === 'resolved' && !!(row.pane_id || row.tab_id);
@@ -368,17 +370,31 @@ const cleanupNote = (row, gone = false) => tabOnly(row) ? tabOnlyNote(row) : gon
 const cleanupStatus = row => cleanupDeferred(row) ? { cleanup: 'deferred' } : {};
 const cleanupResult = row => cleanupDeferred(row) ? { ...cleanupStatus(row), note: cleanupNote(row) } : {};
 
+function placementNote({ row, live, paneState }) {
+  if (cleanupDeferred(row)) return cleanupNote(row, paneState === 'gone');
+  if (tabOnly(row)) return tabOnlyNote(row);
+  if (paneState === 'gone') return `Herdr confirms pane ${row.pane_id} is gone; run reconcile to clear its placement`;
+  if (paneState === 'present' && live === 'unknown') return `recorded pane ${row.pane_id}: ${manualClose}`;
+  if (paneState === 'unverified') return `recorded pane ${row.pane_id} is unverified; check status S${row.id} without --ask in Herdr`;
+  return null;
+}
+
+function placementResult(c) {
+  const note = placementNote(c);
+  return { ...cleanupStatus(c.row), live: c.live, ...(c.paneState ? { pane_state: c.paneState } : {}), ...(note ? { note } : {}) };
+}
+
 function candidates(db, opts) {
-  const agents = liveAgents();
-  const byPane = new Map((agents || []).map(a => [a.pane_id, a]));
+  const byPane = new Map((liveAgents() || []).map(a => [a.pane_id, a]));
   const rows = store.listSessions(db).filter(r => opts.all || r.status === 'open');
   const scored = rows.map(row => {
     const prompts = store.recentPrompts(db, row.id, 10);
     const doc = [row.title, row.intent, row.summary, row.ticket, row.persona, ...prompts.map(p => p.text)].join(' ');
     const pane = row.pane_id ? byPane.get(row.pane_id) : null;
-    const live = isLive(row, pane) ? (pane.agent_status || 'live')
-      : tabOnly(row) || cleanupDeferred(row) || (row.pane_id && agents === null) ? 'unknown' : 'closed';
-    return { row, prompts, live, score: opts.query ? score(opts.query, doc) : null, promptCount: store.promptCount(db, row.id) };
+    const live = isLive(row, pane) ? (pane.agent_status || 'live') : (row.pane_id || tabOnly(row) ? 'unknown' : 'closed');
+    // An agent list can show a worker, but omission cannot prove its pane is gone.
+    const paneState = row.pane_id ? (pane ? 'present' : 'unverified') : null;
+    return { row, prompts, live, paneState, score: opts.query ? score(opts.query, doc) : null, promptCount: store.promptCount(db, row.id) };
   });
   scored.sort((a, b) => (b.score || 0) - (a.score || 0)
     || STATUS_ORDER[a.row.status] - STATUS_ORDER[b.row.status]
@@ -389,7 +405,10 @@ function candidates(db, opts) {
 function describe(c, file) {
   const r = c.row;
   const runtime = [r.harness, r.model, r.effort].filter(Boolean).join(' ');
-  const placement = c.live === 'closed' ? 'tab closed' : c.live === 'unknown' ? 'live state unverified' : `tab live (${c.live})`;
+  const placement = c.paneState === 'gone' ? 'recorded pane gone'
+    : c.live === 'closed' ? 'tab closed'
+      : c.live !== 'unknown' ? `tab live (${c.live})`
+        : c.paneState === 'present' ? 'pane present, no verified worker' : 'live state unverified';
   const head = [`S${r.id}`, r.status, placement, runtime, r.ticket, r.persona]
     .filter(Boolean).join(' · ');
   const last = c.prompts[c.prompts.length - 1];
@@ -404,8 +423,8 @@ function describe(c, file) {
   if (r.summary) lines.push(`  summary: ${oneLine(r.summary, 400)}`);
   if (last) lines.push(`  last prompt (${last.source}, ${ago(last.at)}): ${oneLine(last.text)}`);
   if (r.status === 'resolved') lines.push(`  resolved ${ago(r.resolved_at)}: do not resume; start new with --from S${r.id} if related`);
-  if (cleanupDeferred(r)) lines.push(`  cleanup: deferred — ${cleanupNote(r, c.gone)}`);
-  else if (tabOnly(r)) lines.push(`  ${tabOnlyNote(r)}`);
+  const note = placementNote(c);
+  if (note) lines.push(`  ${cleanupDeferred(r) ? 'cleanup: deferred — ' : ''}${note}`);
   if (r.status === 'superseded') lines.push('  superseded by a newer session');
   const probe = store.probeOf(r);
   if (probe) lines.push(`  ${probeNote(file, r, probe)}`);
@@ -520,7 +539,6 @@ const matchingAgent = (agents, row, excludedPane) => agents.find(a =>
 const placementChanged = row => `S${row.id} changed while checking its worker placement; check status S${row.id} and retry if appropriate`;
 const ownerChanged = 'the orchestrator owner claim changed; only the current owner can route work';
 const routingConflict = (db, row, owner) => store.sameOwner(store.getOwner(db), owner) ? placementChanged(row) : ownerChanged;
-const manualClose = 'verify the conversation in Herdr and, if wanted, close only its pane manually; then run reconcile';
 
 // A detach and adoption based on the same observation are one routing change.
 // The original launch's binding survives a detach; adoption cannot set it.
@@ -560,7 +578,9 @@ function submitClaim(db, claim, { wait, statusProbe = false } = {}) {
     }
   } catch (err) {
     error = err.message;
-    if (!ACCEPTED.has(err.herdrCode)) {
+    // A matched timeout/stall avoids replaying accepted work, but still leaves
+    // the status check unconfirmed and blocks another ask until owner recovery.
+    if (statusProbe || !ACCEPTED.has(err.herdrCode)) {
       state = NOT_SENT.has(err.herdrCode) ? 'pending' : 'unknown';
     }
   }
@@ -1034,7 +1054,7 @@ const commands = {
     const opts = parseArgs(argv, ['all', 'json']);
     return withDb(opts, (db, file) => {
       const found = candidates(db, opts);
-      if (opts.json) return print(found.map(c => ({ ...c.row, ...cleanupStatus(c.row), live: c.live, score: c.score, prompts: c.promptCount, last_prompts: c.prompts })), opts);
+      if (opts.json) return print(found.map(c => ({ ...c.row, ...placementResult(c), score: c.score, prompts: c.promptCount, last_prompts: c.prompts })), opts);
       print(found.length ? found.map(c => describe(c, file)).join('\n\n') : `no ${opts.all ? '' : 'open '}sessions`, opts);
     });
   },
@@ -1237,7 +1257,7 @@ const commands = {
     const opts = parseArgs(argv, ['resend', 'drop', 'drop-probe', 'json']);
     const id = sessionArg(opts);
     if ([opts.resend, opts.drop, opts['drop-probe']].filter(Boolean).length !== 1) {
-      throw usageError('pass exactly one of --resend or --drop, or use --drop-probe for an interrupted status check');
+      throw usageError('pass exactly one of --resend or --drop, or use --drop-probe for an interrupted or unconfirmed status check');
     }
     return withDb(opts, (db, file) => {
       if (opts['drop-probe']) {
@@ -1352,13 +1372,16 @@ const commands = {
         requireNoProbe(file, row);
       }
       let pane = null;
-      let gone = false;
+      let paneState = row.pane_id ? 'unverified' : null;
       if (row.pane_id && process.env.HERDR_ENV === '1') {
-        try { pane = paneInfo(row.pane_id); gone = !pane; } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
+        try {
+          pane = paneInfo(row.pane_id);
+          paneState = pane ? 'present' : 'gone';
+        } catch (err) { if (!cleanupDeferred(row) || opts.ask) throw err; }
       }
       const live = opts.ask ? !!pane?.agent && matchesProbeConversation(row, pane.agent_session) : isLive(row, pane);
       let liveState = live ? (pane.agent_status || 'live')
-        : tabOnly(row) || (cleanupDeferred(row) && !gone) ? 'unknown' : 'closed';
+        : tabOnly(row) || (paneState && paneState !== 'gone') ? 'unknown' : 'closed';
       // --ask is a best-effort request: the summary below is whatever the record
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
@@ -1380,12 +1403,12 @@ const commands = {
               const observed = sent.settled ? sent.observed : undefined;
               // Once the probe was submitted, preflight isn't a wait observation.
               liveState = observed ?? 'unknown';
+              paneState = observed ? 'present' : 'unverified';
               asked = !sent.settled ? 'check the record: the status probe claim changed'
                 : sent.state === 'pending' ? `no: ${sent.error}`
                   : sent.state === 'unknown' ? `unconfirmed: ${sent.error}`
-                    : sent.error ? `Herdr did not confirm a settled worker: ${sent.error}`
-                      : observed === 'blocked' ? 'yes, but Herdr observed the worker blocked; assignment completion is not confirmed'
-                        : `yes, Herdr observed the worker ${observed}`;
+                    : observed === 'blocked' ? 'yes, but Herdr observed the worker blocked; assignment completion is not confirmed'
+                      : `yes, Herdr observed the worker ${observed}`;
             }
             finished = true;
           } finally {
@@ -1401,7 +1424,7 @@ const commands = {
         if (!store.routingMatches(current, row)) {
           liveState = 'unknown';
           asked = `the recorded route changed while checking the worker; read status S${id} without --ask`;
-          gone = false;
+          paneState = current.pane_id ? 'unverified' : null;
         }
         row = current;
       }
@@ -1409,10 +1432,9 @@ const commands = {
       const events = store.recentEvents(db, id, 8);
       const decisions = store.recentDecisions(db, id, 3);
       const probe = store.probeOf(row);
-      const note = tabOnly(row) ? tabOnlyNote(row) : cleanupDeferred(row) && gone ? cleanupNote(row, true) : null;
-      if (opts.json) return print({ ...row, ...cleanupStatus(row), ...(note ? { note } : {}),
-        live: liveState, asked, ...(probe ? { status_probe: probeNote(file, row, probe) } : {}), prompts, events, decisions }, opts);
-      const c = { row, prompts, gone, live: liveState, score: null, promptCount: store.promptCount(db, id) };
+      const c = { row, prompts, paneState, live: liveState, score: null, promptCount: store.promptCount(db, id) };
+      if (opts.json) return print({ ...row, ...placementResult(c), asked,
+        ...(probe ? { status_probe: probeNote(file, row, probe) } : {}), prompts, events, decisions }, opts);
       print([
         ...(asked ? [`asked: ${asked}`] : []),
         `summary last reported: ${row.summary_at ? ago(row.summary_at) : 'never'}`,
@@ -1583,7 +1605,7 @@ Orchestrator (needs ownership; run inside Herdr):
   send S<id> --request R --reason W [--considered ...]      message a live session
   deliver S<id>              send prompts held while a tab waited for the user or the worker
   settle S<id> --resend|--drop   resolve work prompts whose delivery is unknown, after checking the worker
-  settle S<id> --drop-probe     discard only an interrupted status check after its Herdr call has ended and you checked the worker; never resend it
+  settle S<id> --drop-probe     discard only an interrupted or unconfirmed status check after its Herdr call ends and you check the worker; never resend it
   stop S<id> [--force]       forget a missing or detached unresolved placement; never close a pane (even with --force)
       Verify the conversation and close only its pane manually in Herdr if wanted, then run reconcile.
   resolve S<id>              record completion without closing anything

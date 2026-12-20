@@ -1528,22 +1528,24 @@ test('a local herdr timeout leaves the prompt unknown, and settle --resend sends
   } finally { t.cleanup(); }
 });
 
-test('an accepted but stalled persona prompt is not resent; a rejected prompt stays held', () => {
-  const t = setup();
-  try {
-    ok(t.run(['start']));
-    t.patchHerdr(s => { s.promptPlan = ['stall']; });
-    const out = json(t.run(['new', '--json', '--title', 'Slow', '--request', 'go', '--reason', 'r', '--persona', 'scout']));
-    assert.strictEqual(out.action, 'waiting');
-    assert.match(out.note, /still held/);
-    t.patchHerdr(s => { s.promptPlan = ['reject']; });
-    assert.match(t.run(['deliver', 'S1']).stderr, /1 prompt\(s\) still held/);
-    ok(t.run(['deliver', 'S1']));
-    const texts = t.herdrState().prompts.map(p => p.text);
-    assert.strictEqual(texts.length, 2);
-    assert.match(texts[1], /^\[orchestrator S1\] go/);
-  } finally { t.cleanup(); }
-});
+for (const waitFailure of ['stall', 'timeout']) {
+  test(`a persona prompt with Herdr ${waitFailure} is not resent; a rejected work prompt stays held`, () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      t.patchHerdr(s => { s.promptPlan = [waitFailure]; });
+      const out = json(t.run(['new', '--json', '--title', 'Slow', '--request', 'go', '--reason', 'r', '--persona', 'scout']));
+      assert.strictEqual(out.action, 'waiting');
+      assert.match(out.note, /still held/);
+      t.patchHerdr(s => { s.promptPlan = ['reject']; });
+      assert.match(t.run(['deliver', 'S1']).stderr, /1 prompt\(s\) still held/);
+      ok(t.run(['deliver', 'S1']));
+      const texts = t.herdrState().prompts.map(p => p.text);
+      assert.strictEqual(texts.length, 2);
+      assert.match(texts[1], /^\[orchestrator S1\] go/);
+    } finally { t.cleanup(); }
+  });
+}
 
 test('late metadata leaves a user-renamed live tab alone and labels the next tab created', () => {
   const t = setup();
@@ -3195,20 +3197,10 @@ test('status --ask is a best-effort request that never claims the summary is fre
     assert.strictEqual(updated.summary, 'footer done');
     assert.notStrictEqual(updated.summary_at, null);
 
-    t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject', 'timeout', 'timeout', 'stall']; });
+    t.patchHerdr(s => { s.onPromptWait = null; s.promptPlan = ['reject']; });
     const refused = ok(t.run(['status', 'S1', '--ask'])).stdout;
     assert.match(refused, /^asked: no: .*agent is blocked/);
     assert.strictEqual(t.row(1).pending, null, 'an explicit refusal did not leave a probe');
-    const timedOut = ok(t.run(['status', 'S1', '--ask'])).stdout;
-    assert.match(timedOut, /^asked: Herdr did not confirm a settled worker: .*timed out/);
-    assertUnverifiedLive(timedOut);
-    const timedOutJson = json(t.run(['status', 'S1', '--ask', '--json']));
-    assert.match(timedOutJson.asked, /^Herdr did not confirm a settled worker: .*timed out/);
-    assert.strictEqual(timedOutJson.live, 'unknown');
-    assert.strictEqual(timedOutJson.status_probe, undefined);
-    const stalled = ok(t.run(['status', 'S1', '--ask'])).stdout;
-    assert.match(stalled, /^asked: Herdr did not confirm a settled worker: .*no working state observed/);
-    assert.strictEqual(t.row(1).pending, null, 'known wait failures do not leave a probe');
 
     t.patchHerdr(s => { s.promptPlan = ['unknown']; });
     const unclear = json(t.run(['status', 'S1', '--ask', '--json']));
@@ -3246,6 +3238,60 @@ async function askWithHeldWork(t, { text = false, during } = {}) {
     await result;
   }
   return { probe, work, status: text ? ok(await result).stdout : json(await result) };
+}
+
+for (const [step, code, message] of [
+  ['timeout', 'timeout', 'timed out'], ['stall', 'agent_prompt_stalled', 'no working state observed'],
+]) {
+  for (const text of [false, true]) {
+    test(`a matched Herdr ${code} leaves a nonresendable status probe (${text ? 'text' : 'JSON'})`, async () => {
+      const t = setup();
+      try {
+        ok(t.run(['start']));
+        const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+        t.patchHerdr(s => { s.holdPrompt = true; s.promptPlan = [step]; });
+        const { probe, work, status } = await askWithHeldWork(t, { text });
+        const expected = new RegExp(`^${text ? 'asked: ' : ''}unconfirmed: .*${message}`);
+        const recovery = /do not repeat --ask\.[\s\S]*checked the worker[\s\S]*settle S1 --drop-probe/;
+        if (text) {
+          assert.match(status, expected);
+          assertUnverifiedLive(status);
+          assert.match(status, recovery);
+        } else {
+          assert.match(status.asked, expected);
+          assert.strictEqual(status.live, 'unknown');
+          assert.match(status.status_probe, recovery);
+        }
+        const pending = t.row(1).pending;
+        assert.deepStrictEqual(JSON.parse(pending), [{ ...probe, state: 'unknown' }, work]);
+        const trace = t.trace();
+        assert.strictEqual(promptCalls(t).filter(call => call[3].includes('Status check')).length, 1);
+        for (const args of [
+          ['status', 'S1', '--ask'], ['send', 'S1', '--request', 'not kept', '--reason', 'r'],
+          ['settle', 'S1', '--resend'],
+        ]) {
+          const refused = t.run(args);
+          assert.strictEqual(refused.status, 1, refused.stdout + refused.stderr);
+          assert.match(refused.stderr, recovery);
+        }
+        assert.deepStrictEqual(t.trace(), trace, 'none of the refused operations issued another RPC');
+        assert.strictEqual(t.row(1).pending, pending);
+
+        // The CLI and its fake Herdr prompt call have returned. Check the same
+        // pane separately: Herdr still reports idle, despite the wait failure.
+        const checked = json(t.run(['status', 'S1', '--json']));
+        assert.strictEqual(checked.pane_id, pane_id);
+        assert.strictEqual(checked.live, 'idle');
+        assert.match(checked.status_probe, recovery);
+        assert.deepStrictEqual(t.trace().slice(trace.length), [['pane', 'get', pane_id]]);
+        assert.strictEqual(t.run(['settle', 'S1', '--drop-probe'], { HERDR_PANE_ID: 'w1:other' }).status, 3);
+        assert.strictEqual(t.row(1).pending, pending);
+        assert.match(ok(t.run(['settle', 'S1', '--drop-probe'])).stdout, /status probe discarded; user prompts unchanged/);
+        assert.deepStrictEqual(JSON.parse(t.row(1).pending), [work]);
+        assert.deepStrictEqual(t.trace().slice(trace.length), [['pane', 'get', pane_id]], 'dropping the probe never contacts Herdr');
+      } finally { t.cleanup(); }
+    });
+  }
 }
 
 const promptReply = result => JSON.stringify({ id: 'cli:agent:prompt', result });
@@ -3925,6 +3971,68 @@ test('a fresh start of a session that never had a worker states its worktree', (
     assert.strictEqual(json(t.run(['resume', 'S1', '--json', '--request', 'start over', '--reason', 'r'])).action, 'started');
     const text = t.herdrState().prompts.at(-1).text;
     assert.ok(text.includes(`This session last reported its worktree at ${worktree}. Check that it still exists and is this session's before working there`));
+  } finally { t.cleanup(); }
+});
+
+test('status verifies an agentless pane is present; find cannot infer its closure or authorize resume', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const { pane_id } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const row = t.row(1);
+    const worker = t.herdrState().panes[pane_id];
+    t.patchHerdr(s => { s.panes[pane_id] = { ...worker, agent: null }; });
+
+    const status = ['status', 'S1'];
+    const find = ['find', '--all'];
+    const recovery = /recorded pane w1:p1: verify the conversation in Herdr.*close only its pane manually; then run reconcile/;
+    const presentText = ok(t.run(status)).stdout;
+    assert.match(presentText, /pane present, no verified worker/);
+    assert.match(presentText, recovery);
+    assert.doesNotMatch(presentText, /tab closed|pane gone/);
+    const present = json(t.run([...status, '--json']));
+    assert.strictEqual(present.pane_id, pane_id);
+    assert.strictEqual(present.live, 'unknown');
+    assert.strictEqual(present.pane_state, 'present');
+    assert.match(present.note, recovery);
+
+    const trace = t.trace();
+    const unverifiedText = ok(t.run(find)).stdout;
+    assert.match(unverifiedText, /live state unverified[\s\S]*recorded pane w1:p1 is unverified.*check status S1/);
+    assert.doesNotMatch(unverifiedText, /tab closed|pane gone|pane present/);
+    const [unverified] = json(t.run([...find, '--json']));
+    assert.strictEqual(unverified.pane_id, pane_id);
+    assert.strictEqual(unverified.live, 'unknown');
+    assert.strictEqual(unverified.pane_state, 'unverified');
+    assert.match(unverified.note, /recorded pane w1:p1 is unverified/);
+    assert.deepStrictEqual(t.trace().slice(trace.length), [['agent', 'list'], ['agent', 'list']]);
+
+    const refused = t.run(['resume', 'S1', '--request', 'not kept', '--reason', 'r']);
+    assert.strictEqual(refused.status, 1, refused.stdout + refused.stderr);
+    assert.match(refused.stderr, /w1:p1.*without a verified worker.*close only its pane manually; then run reconcile/);
+    assert.deepStrictEqual(t.row(1), row, 'the open record and queue were not cleared or replaced');
+    assert.deepStrictEqual(t.herdrState().panes[pane_id], { ...worker, agent: null });
+    assert.deepStrictEqual(t.trace().slice(trace.length + 2), [['pane', 'get', pane_id]], 'no close or replacement RPC');
+
+    t.patchHerdr(s => { delete s.panes[pane_id]; }); // Exact pane_not_found from the fake.
+    assert.match(ok(t.run(status)).stdout, /recorded pane gone[\s\S]*Herdr confirms pane w1:p1 is gone; run reconcile/);
+    const absent = json(t.run([...status, '--json']));
+    assert.strictEqual(absent.pane_id, pane_id);
+    assert.strictEqual(absent.pane_state, 'gone');
+    assert.strictEqual(absent.live, 'closed');
+    assert.strictEqual(json(t.run([...find, '--json']))[0].pane_state, 'unverified', 'the list still cannot confirm absence');
+
+    t.patchHerdr(s => { s.panes[pane_id] = worker; });
+    for (const args of [status, find]) {
+      assert.match(ok(t.run(args)).stdout, /tab live \(idle\)/);
+      const result = json(t.run([...args, '--json']));
+      const live = Array.isArray(result) ? result[0] : result;
+      assert.strictEqual(live.pane_id, pane_id);
+      assert.strictEqual(live.pane_state, 'present');
+      assert.strictEqual(live.live, 'idle');
+      assert.strictEqual(live.note, undefined);
+    }
+    assert.deepStrictEqual(t.row(1), row);
   } finally { t.cleanup(); }
 });
 

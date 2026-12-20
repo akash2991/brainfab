@@ -968,13 +968,13 @@
           ""
         ],
         [
-          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject known identity mismatches in both preflight and the wait reply using the same exact native ID or Pi transcript match. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane; retain unconfirmed probes. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject known identity mismatches in both preflight and the wait reply using the same exact native ID or Pi transcript match. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane; retain unconfirmed probes, including on matched Herdr timeout or stall, without changing work-prompt replay rules. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Read status without asking while a probe is in progress; after an interrupted probe's Herdr call ends, check the worker and drop only the probe. For user work of unknown delivery, check the worker before settling (resend or drop)",
+          "Read status without asking while a probe is in progress; after an interrupted or unconfirmed probe's Herdr call ends, check the worker and drop only the probe. For user work of unknown delivery, check the worker before settling (resend or drop)",
           "judgment",
           null,
           ""
@@ -1013,6 +1013,12 @@
           "Read the answer and verify the conversation before optionally closing only its pane in Herdr; do not use stop or --force to close it",
           "human",
           null,
+          ""
+        ],
+        [
+          "Report pane existence separately from worker liveness: status distinguishes a present pane without a verified worker from an exact pane_not_found; find treats agent-list omission as unverified and points to status before routing",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
