@@ -896,7 +896,7 @@
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
-          "Claim the project's one orchestrator in the record and reconcile it with live tabs",
+          "Create a distinct owner claim for the project's orchestrator and reconcile the record with live tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -920,19 +920,19 @@
           "M2"
         ],
         [
-          "Resume or relaunch checks earlier placements without closing them; compare the snapshot before updating routing state or starting a worker",
+          "Resume or relaunch checks earlier placements without closing them; compare the owner claim and routing snapshot before updating the placement",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Launch the worker under its session id and original pane binding with hooks and held prompts; message a live one",
+          "Stage the worker's original pane binding, launch token, and held prompts only on the same owner claim and routing snapshot; then issue agent start outside the lock",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "After a failed start, restore the prior launch state only if the pane is confirmed missing and the staged record is unchanged; otherwise report recovery guidance without closing anything",
+          "After a failed start, restore only on confirmed absence and the same claim, route, and held queue; allow routine startup metadata, preserve newer changes, and report held-work recovery and parent status without closing anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -956,7 +956,7 @@
           ""
         ],
         [
-          "Hold prompts until each is accepted, then deliver the rest",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim, then claim again for any remaining prompt",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -968,7 +968,7 @@
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear",
+          "Record every worker prompt, compaction, and /clear; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
@@ -998,7 +998,7 @@
           ""
         ],
         [
-          "Apply stop and reconcile placement changes only if status, launch, conversation and placement still match; clear a resolved placement only on pane_not_found",
+          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved placement only on pane_not_found",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

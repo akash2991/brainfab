@@ -104,13 +104,16 @@ if (group === 'pane' && verb === 'get') {
   pane.agent_status = 'idle';
   // As real Herdr does: Claude's session is its id, Pi's is its session file path.
   pane.agent_session = pane.agent === 'pi'
-    ? { kind: 'path', value: (s.piSessionDir || '/home/.pi/sessions') + '/2026-11-23T10-00-00Z_' + native + '.jsonl' }
+    ? { kind: 'path', value: s.piReportedPath || (rest.includes('--session') ? rest[rest.indexOf('--session') + 1]
+      : (s.piSessionDir || '/home/.pi/sessions') + '/2026-11-23T10-00-00Z_' + native + '.jsonl') }
     : { kind: 'id', value: native };
   if (s.blockStart) { pane.agent_status = 'blocked'; fail('agent_not_ready', 'agent is blocked during startup and is not ready for prompts'); }
   ok({ started: true });
 } else if (group === 'agent' && verb === 'prompt') {
   const step = (s.promptPlan || []).shift() || 'ok';
   const wait = args.includes('--wait');
+  if (s.holdPrompt) hold();
+  if (step === 'unknown') fail('failed', 'transport broke after possible acceptance');
   if (step === 'reject') fail('agent_blocked', 'agent is blocked');
   // Hangs before the worker accepts the prompt, so it never arrives.
   if (step.startsWith('lost')) { save(); const end = Date.now() + Number(step.split(':')[1]); while (Date.now() < end) {} process.exit(0); }
@@ -159,6 +162,8 @@ function setup() {
   const row = id => { const d = open(); try { return store.getSession(d, id); } finally { d.close(); } };
   const patchRow = (id, fields) => { const d = open(); try { store.updateSession(d, id, fields); } finally { d.close(); } };
   const events = id => { const d = open(); try { return store.recentEvents(d, id, 50).map(e => e.kind); } finally { d.close(); } };
+  const outcome = id => { const d = open(); try { return store.recentDecisions(d, id, 1)[0].outcome; } finally { d.close(); } };
+  const owner = () => { const d = open(); try { return store.getOwner(d); } finally { d.close(); } };
   const worker = id => {
     const r = row(id);
     return { ORCHESTRATOR_SESSION: String(id), ORCHESTRATOR_LAUNCH: r.launch_token, HERDR_PANE_ID: r.pane_id };
@@ -166,7 +171,7 @@ function setup() {
   const workerCommand = (id, cmd) => Object.entries(worker(id)).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ') +
     ` "${process.execPath}" "${CLI}" ${cmd}`;
   const trace = () => fs.existsSync(`${state}.trace`) ? fs.readFileSync(`${state}.trace`, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
-  return { dir, db, env, run, runAsync, herdrState, patchHerdr, open, row, patchRow, events, worker, workerCommand, trace,
+  return { dir, db, env, run, runAsync, herdrState, patchHerdr, open, row, patchRow, events, outcome, owner, worker, workerCommand, trace,
     lookupStarted: () => fs.existsSync(`${state}.looking`), releaseLookup: () => fs.writeFileSync(`${state}.release`, ''),
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
@@ -448,7 +453,7 @@ test('new --from supersedes its parent only once the new session has a worker', 
     ok(t.run(['start']));
     json(t.run(['new', '--json', '--title', 'Site', '--request', 'fix the login', '--reason', 'r']));
     t.patchHerdr(s => { s.failStart = 'failed'; });
-    assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'S1 is stale']).stderr, /no agent started/);
+    assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'S1 is stale']).stderr, /no worker remains/);
     assert.strictEqual(t.row(1).status, 'open', 'a confirmed failure leaves the parent open');
     t.patchHerdr(s => { s.failStart = null; });
     ok(t.run(['resume', 'S2', '--reason', 'retry the failed start']));
@@ -625,7 +630,7 @@ test('startup bookkeeping that cannot be written keeps the worker phase, its gui
     failEvent(t, 'start-failed');
     t.patchHerdr(s => { s.keepFailedPane = false; });
     const failed = t.run(['new', '--from', 'S1', '--title', 'Site 4', '--request', 'the logo', '--reason', 'r']);
-    assert.match(failed.stderr, /no agent started[\s\S]*resume S4, without --request/);
+    assert.match(failed.stderr, /no worker remains[\s\S]*resume S4, without --request[\s\S]*Parent S1 is open/);
     assert.match(outcome(4), /^failed: /);
     assert.strictEqual(t.row(1).status, 'open');
     assert.strictEqual(t.row(4).launches, 0);
@@ -698,7 +703,7 @@ test('a rolled-back first launch restores its parent even when the rollback even
     failEvent(t, 'supersession-undone');
     t.patchHerdr(s => { s.failStart = 'failed'; });
     const r = t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']);
-    assert.match(r.stderr, /warning: S1's supersession-undone event was not recorded[\s\S]*no agent started[\s\S]*Retry with resume S2, without --request/);
+    assert.match(r.stderr, /warning: S1's supersession-undone event was not recorded[\s\S]*no worker remains[\s\S]*Retry with resume S2, without --request/);
     assert.strictEqual(t.row(1).status, 'open');
     assert.strictEqual(t.row(2).launches, 0);
     assert.strictEqual(t.row(2).pane_id, null);
@@ -741,7 +746,7 @@ test('a rolled-back first launch leaves its parent with a sibling that supersede
       s.failStart = 'failed';
     });
     const r = t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']);
-    assert.match(r.stderr, /no agent started/);
+    assert.match(r.stderr, /no worker remains[\s\S]*Parent S1 stays superseded/);
     assert.ok(t.row(3).pane_id, 'S3 has a worker');
     assert.strictEqual(t.row(2).pane_id, null);
     assert.strictEqual(t.row(1).status, 'superseded', 'S3 still supersedes S1');
@@ -757,7 +762,7 @@ test('a failed launch of a later sibling leaves its parent with the earlier succ
     json(t.run(['new', '--json', '--title', 'Site', '--request', 'fix the login', '--reason', 'r']));
     json(t.run(['new', '--json', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']));
     t.patchHerdr(s => { s.failStart = 'failed'; });
-    assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']).stderr, /no agent started/);
+    assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']).stderr, /no worker remains/);
     assert.strictEqual(t.row(1).status, 'superseded', 'S2 still supersedes S1');
     assert.match(t.run(['send', 'S1', '--request', 'x', '--reason', 'r']).stderr, /S1 is superseded/);
   } finally { t.cleanup(); }
@@ -796,7 +801,7 @@ test('a parent reopened by any route, even with its event lost, stays open when 
       }
       assert.strictEqual(t.row(1).status, 'open', reopen);
       t.patchHerdr(s => { s.failStart = 'failed'; });
-      assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']).stderr, /no agent started/);
+      assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']).stderr, /no worker remains/);
       t.patchHerdr(s => { s.failStart = null; });
       assert.strictEqual(t.row(1).status, 'open', `${reopen}: S1 is left as it was`);
       ok(t.run(['send', 'S1', '--request', 'one more', '--reason', 'r']));
@@ -827,7 +832,7 @@ test('children that fail in turn leave their parent open: a rolled-back claim is
       s.innerFailStart = 'failed';
       s.failStart = 'failed';
     });
-    assert.match(u.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']).stderr, /no agent started/);
+    assert.match(u.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']).stderr, /no worker remains/);
     u.patchHerdr(s => { s.failStart = null; });
     assert.strictEqual(u.row(2).pane_id, null);
     assert.strictEqual(u.row(3).pane_id, null);
@@ -848,8 +853,8 @@ test('a failed restore notes that the parent stays superseded only while it is',
       });
       const r = t.run(['new', '--from', 'S1', '--title', 'Site 2', '--request', 'the footer', '--reason', 'r']);
       assert.match(r.stderr, /restoring the record failed/);
-      if (resolvedMeanwhile) assert.doesNotMatch(r.stderr, /S1 stays superseded/);
-      else assert.match(r.stderr, /including this request, and S1 stays superseded\. Do not send the request again/);
+      assert.match(r.stderr, /including this request\. Do not send the request again/);
+      assert.match(r.stderr, resolvedMeanwhile ? /Parent S1 is resolved/ : /Parent S1 stays superseded/);
     } finally { t.cleanup(); }
   }
 });
@@ -892,7 +897,7 @@ for (const harness of ['claude', 'pi']) {
       blockClear(t);
       t.patchHerdr(s => { s.failStart = 'failed'; });
       const r = t.run(['new', '--harness', harness, '--title', 'Site', '--request', 'fix the login', '--reason', 'r']);
-      assert.match(r.stderr, /no agent started[\s\S]*restoring the record failed \(injected\)[\s\S]*No agent is running[\s\S]*including this request\. Do not send the request again; relaunch S1 with a --request asking it to continue/);
+      assert.match(r.stderr, /no worker remains[\s\S]*restoring the record failed \(injected\)[\s\S]*The attempted pane is gone[\s\S]*including this request\. Do not send the request again; relaunch S1 with a --request asking it to continue/);
       assert.doesNotMatch(r.stderr, /Its tab is kept|then resume/);
       assert.ok(t.events(1).includes('start-failed') && !t.events(1).includes('start-uncertain'), 'the history agrees with the outcome');
       const d = t.open();
@@ -924,6 +929,120 @@ test('a resume --request whose record cannot be restored names resume without --
     assert.strictEqual(t.herdrState().prompts.filter(p => /a unique new request/.test(p.text)).length, 1);
     assert.strictEqual(t.row(1).pending, null);
   } finally { t.cleanup(); }
+});
+
+// The fake start invokes the real recorder with the staged launch environment.
+function startupHook(t, id, fields) {
+  const script = path.join(t.dir, 'startup.js');
+  fs.writeFileSync(script, `
+    const assert = require('node:assert');
+    const { spawnSync } = require('node:child_process');
+    const store = require(${JSON.stringify(path.join(SCRIPTS, 'store.js'))});
+    const db = store.open(process.env.ORCHESTRATOR_DB);
+    const row = store.getSession(db, ${id});
+    db.close();
+    const fields = ${JSON.stringify(fields)};
+    const native = fields.nativeSessionId ?? row.native_session_id;
+    const input = row.harness === 'claude' ? {
+      hook_event_name: 'SessionStart', session_id: native, transcript_path: fields.transcriptPath,
+    } : { kind: 'start', launch: row.launch_token, seq: 1, ...fields, nativeSessionId: native };
+    const hook = spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook', row.harness], {
+      env: { ...process.env, ORCHESTRATOR_SESSION: String(row.id), ORCHESTRATOR_LAUNCH: row.launch_token, HERDR_PANE_ID: row.pane_id },
+      input: JSON.stringify(input),
+    });
+    assert.strictEqual(hook.status, 0);
+  `);
+  return `"${process.execPath}" "${script}"`;
+}
+
+test('SessionStart before failed resume permits rollback and the printed retry delivers R once', () => {
+  for (const alreadyHeld of [false, true]) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id: pane } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'Initial', '--reason', 'r']));
+      const transcript = path.join(t.dir, 'claude.jsonl');
+      fs.writeFileSync(transcript, '{}\n');
+      if (alreadyHeld) t.patchRow(1, { transcript_path: transcript, pending: JSON.stringify([{ text: '[orchestrator S1] Unique R', state: 'pending' }]) });
+      const before = t.row(1);
+      t.patchHerdr(s => {
+        delete s.panes[pane];
+        s.failStart = 'failed';
+        s.onStart = startupHook(t, 1, { transcriptPath: transcript });
+      });
+      const args = ['resume', 'S1', '--request', 'Unique R', '--reason', 'r'];
+      const failed = t.run(args);
+      assert.strictEqual(failed.status, 1);
+      assert.match(t.outcome(1), /^failed: /);
+      assert.ok(t.events(1).includes('start'), 'SessionStart committed inside agent start');
+      const after = t.row(1);
+      for (const key of ['pending', 'launch_token', 'launches', 'transcript_path']) assert.strictEqual(after[key], before[key], key);
+      assert.strictEqual(after.pane_id, null);
+      t.patchHerdr(s => { s.failStart = null; });
+      if (alreadyHeld) {
+        assert.match(failed.stderr, /Do not send the request again; resume S1 without --request/);
+        ok(t.run(['resume', 'S1', '--reason', 'retry held request']));
+      } else {
+        assert.match(failed.stderr, /Nothing changed[\s\S]*Retry/);
+        ok(t.run(args));
+      }
+      assert.strictEqual(t.herdrState().prompts.filter(p => /Unique R/.test(p.text)).length, 1);
+      assert.strictEqual(t.row(1).pending, null);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('a failed start cannot roll back an intervening conversation switch or resolve/reopen on the same token', () => {
+  for (const change of ['conversation', 'status']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id: pane } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'Initial', '--reason', 'r']));
+      const original = t.row(1);
+      t.patchHerdr(s => {
+        delete s.panes[pane];
+        s.failStart = 'failed';
+        s.onStart = change === 'conversation' ? startupHook(t, 1, { nativeSessionId: 'different-native' })
+          : `"${process.execPath}" "${CLI}" resolve S1 && "${process.execPath}" "${CLI}" reopen S1`;
+      });
+      const result = t.run(['resume', 'S1', '--request', 'Unique R', '--reason', 'r']);
+      assert.strictEqual(result.status, 1);
+      assert.match(result.stderr, /record or its owner changed[\s\S]*still holds this request; do not send it again/);
+      assert.match(t.outcome(1), /^failed: /);
+      const current = t.row(1);
+      assert.strictEqual(current.launches, original.launches + 1);
+      assert.strictEqual(current.pane_id, 'w1:p2');
+      assert.strictEqual(current.status, 'open');
+      assert.strictEqual(current.native_session_id, change === 'conversation' ? 'different-native' : original.native_session_id);
+      assert.deepStrictEqual(store.pendingOf(current).map(e => e.text), ['[orchestrator S1] Unique R']);
+      assert.strictEqual(t.herdrState().prompts.length, 1);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('Pi fallback fills only a missing path for the staged conversation after its hook', () => {
+  for (const kind of ['pathless', 'hook path', 'changed conversation', 'foreign observation']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const fromHook = path.join(t.dir, 'newer-hook.jsonl');
+      t.patchHerdr(s => {
+        s.piSessionDir = t.dir;
+        if (kind === 'foreign observation') s.piReportedPath = path.join(t.dir, 'other-worker.jsonl');
+        s.onStart = startupHook(t, 1, kind === 'hook path' ? { transcriptPath: fromHook }
+          : kind === 'changed conversation' ? { nativeSessionId: 'different-native' } : {});
+      });
+      const launched = json(t.run(['new', '--json', '--harness', 'pi', '--title', 'Pi', '--request', 'inspect', '--reason', 'r']));
+      const row = t.row(1);
+      assert.strictEqual(row.identity_seq, 1);
+      assert.strictEqual(row.transcript_path, kind === 'pathless' ? t.herdrState().panes[launched.pane_id].agent_session.value
+        : kind === 'hook path' ? fromHook : null);
+      if (kind === 'changed conversation') {
+        assert.strictEqual(launched.waiting, 'route-changed');
+        assert.strictEqual(t.herdrState().prompts.length, 0);
+      }
+    } finally { t.cleanup(); }
+  }
 });
 
 test('a pane left open after its record failed is named for manual cleanup', () => {
@@ -1047,7 +1166,7 @@ test('a tab waiting on the user keeps its brief held; a failed start keeps it fo
 
     t.patchHerdr(s => { s.failStart = 'failed'; });
     const failed = t.run(['new', '--title', 'Another', '--request', 'write the exporter', '--reason', 'r']);
-    assert.match(failed.stderr, /brief held, but no agent started[\s\S]*resume S2, without --request/);
+    assert.match(failed.stderr, /brief held, but no worker remains[\s\S]*resume S2, without --request/);
     t.patchHerdr(s => { s.failStart = null; });
     const started = json(t.run(['resume', 'S2', '--json', '--reason', 'retry the failed start']));
     assert.strictEqual(started.action, 'started');
@@ -1335,6 +1454,207 @@ async function duringHerdrCall(t, args, change) {
 const noHerdrMutation = (t, since) => assert.ok(t.trace().slice(since).every(([group, verb]) =>
   (group === 'pane' && verb === 'get') || (group === 'agent' && verb === 'list')));
 
+const held = text => ({ text, state: 'pending' });
+const promptCalls = t => t.trace().filter(([group, verb]) => group === 'agent' && verb === 'prompt');
+
+function reacquire(t, { pane = 'w1:p0' } = {}) {
+  const before = t.owner();
+  ok(t.run(['release']));
+  const db = t.open();
+  try {
+    const { owner } = store.claimOwner(db, { ...before, pane_id: pane }, () => assert.fail('the old owner was released'));
+    // Force equal timestamps: revisions cannot rely on the clock.
+    db.prepare('UPDATE owner SET at = ?').run(before.at);
+    assert.notStrictEqual(owner.claim_id, before.claim_id);
+  } finally { db.close(); }
+}
+
+test('send claims neither a completed route nor a newer queue, including an empty queue ABA', async () => {
+  for (const winner of ['resolution', 'newer queue', 'queue ABA', 'new owner claim']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const { pane_id: pane } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.holdPaneGet = pane; });
+      const count = promptCalls(t).length;
+      let committed;
+      const result = await duringHerdrCall(t, ['send', 'S1', '--request', 'stale R', '--reason', 'r'], () => {
+        if (winner === 'resolution') ok(t.run(['report', '--resolved'], t.worker(1)));
+        if (winner === 'new owner claim') reacquire(t);
+        if (winner.includes('queue')) t.patchRow(1, { pending: JSON.stringify([held('newer work')]) });
+        if (winner === 'queue ABA') t.patchRow(1, { pending: null });
+        committed = t.row(1);
+      });
+      assert.strictEqual(result.status, 1);
+      assert.strictEqual(result.stdout, '');
+      assert.match(t.outcome(1), /^refused: /);
+      assert.deepStrictEqual(t.row(1), committed);
+      assert.strictEqual(promptCalls(t).length, count);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('a claim that wins before resolution settles only itself, for accepted, refused and unknown submissions', async () => {
+  for (const [plan, outcome, state] of [['ok', 'sent', null], ['reject', 'held', 'pending'], ['unknown', 'unknown', 'unknown']]) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.holdPrompt = true; s.promptPlan = [plan]; });
+      const count = promptCalls(t).length;
+      const result = await duringHerdrCall(t, ['send', 'S1', '--request', 'already claimed', '--reason', 'r'], () => {
+        const claimed = JSON.parse(t.row(1).pending);
+        assert.strictEqual(claimed[0].state, 'sending');
+        assert.ok(claimed[0].claim_id);
+        ok(t.run(['report', '--resolved'], t.worker(1)));
+        // Install later work behind the in-flight claim, as an independent writer.
+        t.patchRow(1, { pending: JSON.stringify([...claimed, held('later work')]) });
+      });
+      if (state) assert.strictEqual(result.status, 1);
+      else assert.strictEqual(json(result).action, 'sent');
+      assert.match(t.outcome(1), new RegExp(`^${outcome}\\b`));
+      assert.strictEqual(t.row(1).status, 'resolved');
+      assert.deepStrictEqual(store.pendingOf(t.row(1)), [...(state ? [{ text: '[orchestrator S1] already claimed', state }] : []), held('later work')]);
+      assert.strictEqual(promptCalls(t).length, count + 1);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('a late result cannot consume a replacement claim for identical text', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    const db = t.open();
+    try {
+      const owner = t.owner();
+      const original = store.claimPrompt(db, t.row(1), owner, { text: 'identical text' });
+      ok(t.run(['settle', 'S1', '--resend']));
+      const replacement = store.claimPrompt(db, t.row(1), owner);
+      assert.notStrictEqual(replacement.id, original.id);
+      assert.deepStrictEqual(store.finishPrompt(db, original), { settled: false });
+      assert.strictEqual(JSON.parse(t.row(1).pending)[0].claim_id, replacement.id);
+      assert.strictEqual(store.finishPrompt(db, replacement).settled, true);
+      assert.strictEqual(t.row(1).pending, null);
+    } finally { db.close(); }
+  } finally { t.cleanup(); }
+});
+
+test('resolution during start or between held prompts prevents the next submission', () => {
+  for (const when of ['start', 'between prompts']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      t.patchHerdr(s => {
+        const resolve = `"${process.execPath}" "${CLI}" resolve S1`;
+        if (when === 'start') s.onStart = resolve;
+        else s.onPromptWait = resolve;
+      });
+      const result = json(t.run(['new', '--json', '--title', 'Site', '--persona', 'web-engineer', '--request', 'Held R', '--reason', 'r']));
+      assert.strictEqual(result.action, 'waiting');
+      assert.strictEqual(result.waiting, 'route-changed');
+      assert.match(result.note, /do not replay held prompts/);
+      assert.strictEqual(t.outcome(1), 'waiting: route-changed');
+      const row = t.row(1);
+      assert.strictEqual(row.status, 'resolved');
+      assert.strictEqual(t.herdrState().prompts.length, when === 'start' ? 0 : 1);
+      const entries = store.pendingOf(row);
+      assert.strictEqual(entries.length, when === 'start' ? 2 : 1);
+      assert.match(entries.at(-1).text, /Held R/);
+      assert.ok(entries.every(e => e.state === 'pending'));
+      assert.match(t.run(['deliver', 'S1']).stderr, /S1 is resolved/);
+      assert.ok(t.herdrState().panes[row.pane_id], 'completion does not close the worker');
+    } finally { t.cleanup(); }
+  }
+});
+
+test('deliver loses to completion before the claim and preserves the exact held queue', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const { pane_id: pane } = json(t.run(['new', '--json', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+    t.patchRow(1, { pending: JSON.stringify([held('earlier work')]) });
+    const before = t.row(1);
+    t.patchHerdr(s => { s.holdPaneGet = pane; });
+    const since = t.trace().length;
+    const result = await duringHerdrCall(t, ['deliver', 'S1'], () => ok(t.run(['report', '--resolved'], t.worker(1))));
+    assert.strictEqual(result.status, 1);
+    assert.strictEqual(result.stdout, '');
+    assert.strictEqual(t.row(1).status, 'resolved');
+    assert.strictEqual(t.row(1).pending, before.pending);
+    assert.strictEqual(t.row(1).pending_rev, before.pending_rev);
+    noHerdrMutation(t, since);
+  } finally { t.cleanup(); }
+});
+
+test('release or replacement during tab creation leaves the named empty pane alone', async () => {
+  for (const replacement of [null, 'w1:p0', 'w1:other']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Parent', '--request', 'initial', '--reason', 'r']));
+      t.patchHerdr(s => { s.holdTabCreate = true; });
+      const since = t.trace().length;
+      const result = await duringHerdrCall(t, ['new', '--from', 'S1', '--title', 'Child', '--request', 'R', '--reason', 'r'], () =>
+        replacement ? reacquire(t, { pane: replacement }) : ok(t.run(['release'])));
+      assert.strictEqual(result.status, 1);
+      assert.match(result.stderr, /owner claim changed[\s\S]*No agent was started[\s\S]*Verify pane w1:p2/);
+      assert.strictEqual(t.row(1).status, 'open');
+      assert.strictEqual(t.row(2).pane_id, null);
+      assert.strictEqual(t.row(2).launches, 0);
+      assert.match(store.pendingOf(t.row(2))[0].text, /\[orchestrator S2\] R/);
+      assert.strictEqual(t.herdrState().panes['w1:p2'].agent, null);
+      assert.deepStrictEqual(t.trace().slice(since).map(x => x.slice(0, 2)), [['tab', 'create']]);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('reacquiring the same pane during a placement lookup cannot authorize a stale detach, adoption or clear', async () => {
+  for (const command of ['resume', 'stop', 'reconcile']) {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      ok(t.run(['new', '--title', 'Site', '--request', 'initial', '--reason', 'r']));
+      const before = t.row(1);
+      t.patchHerdr(s => {
+        const pane = s.panes[before.pane_id];
+        s.holdPaneGet = pane.pane_id;
+        s.panes.other = { ...pane, pane_id: 'other', tab_id: 'other-tab' };
+        pane.agent_session = { kind: 'id', value: 'different-conversation' };
+      });
+      const since = t.trace().length;
+      const args = command === 'resume' ? ['resume', 'S1', '--request', 'R', '--reason', 'r']
+        : command === 'stop' ? ['stop', 'S1'] : ['reconcile'];
+      const result = await duringHerdrCall(t, args, () => reacquire(t));
+      if (command === 'reconcile') assert.match(json(result).unchecked.join(' '), /owner claim changed/);
+      else {
+        assert.strictEqual(result.status, 1);
+        assert.match(result.stderr, /owner claim changed/);
+      }
+      assert.deepStrictEqual(t.row(1), before);
+      noHerdrMutation(t, since);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('a staged launch may start across release but cannot claim its first prompt', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    t.patchHerdr(s => { s.onStart = `"${process.execPath}" "${CLI}" release`; });
+    const result = json(t.run(['new', '--json', '--title', 'Site', '--request', 'Held R', '--reason', 'r']));
+    assert.strictEqual(result.waiting, 'route-changed');
+    assert.match(result.note, /owner claim changed/);
+    assert.strictEqual(t.owner(), null);
+    assert.strictEqual(t.row(1).pane_id, result.pane_id);
+    assert.strictEqual(t.herdrState().panes[result.pane_id].agent, 'claude');
+    assert.strictEqual(promptCalls(t).length, 0);
+    ok(t.run(['start']));
+    ok(t.run(['deliver', 'S1']));
+    assert.strictEqual(promptCalls(t).length, 1);
+  } finally { t.cleanup(); }
+});
+
 test('ordinary and forced stop lose to concurrent completion, even when the pane looks gone or reused', async () => {
   for (const flags of [[], ['--force']]) for (const observed of ['idle', 'reused', 'gone']) {
     const t = setup();
@@ -1446,7 +1766,10 @@ test('a failed relaunch cannot roll back a staged placement that resolved during
     assert.match(result.stderr, /changed while checking/);
     assert.deepStrictEqual(t.row(1), resolved);
     assert.ok(t.events(1).includes('relaunch-staged'));
-    assert.ok(!t.events(1).some(kind => ['relaunched', 'relaunch-failed', 'start-failed'].includes(kind)));
+    assert.ok(!t.events(1).includes('relaunched'));
+    assert.ok(t.events(1).includes('start-failed') && t.events(1).includes('relaunch-failed'));
+    assert.match(t.outcome(1), /^failed: /);
+    assert.match(result.stderr, /still holds this request; do not send it again/);
     assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
   } finally { t.cleanup(); }
 });
@@ -1748,7 +2071,7 @@ test('the Claude hook records prompts, compactions, the transcript, and a /clear
     const row = t.row(1);
     assert.strictEqual(row.compactions, 1);
     assert.ok(row.last_compacted_at);
-    assert.strictEqual(row.transcript_path, '/t/x.jsonl');
+    assert.strictEqual(row.transcript_path, null, 'a pathless /clear must not keep the previous conversation path');
     assert.strictEqual(row.native_session_id, 'after-clear');
   } finally { t.cleanup(); }
 });
@@ -2120,6 +2443,36 @@ test('a v3 migration binds only placements that were still owned', () => {
   } finally { t.cleanup(); }
 });
 
+test('a v4 migration preserves the owner and held queue without authorizing interrupted sends', () => {
+  const t = setup();
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    fs.mkdirSync(path.dirname(t.db), { recursive: true });
+    const old = new DatabaseSync(t.db);
+    const legacy = [{ text: 'possibly sent', state: 'sending' }, held('next')];
+    try {
+      old.exec(store.MIGRATIONS.slice(1, 5).join('\n'));
+      old.exec('PRAGMA user_version = 4');
+      old.prepare('INSERT INTO owner (id, pane_id, at) VALUES (1, ?, ?)').run('w1:p0', 'v4');
+      old.prepare(`INSERT INTO sessions (title, intent, harness, cwd, started_at, last_active_at, pane_id, pending, routing_rev)
+        VALUES ('t', 'i', 'claude', '/x', 'a', 'a', 'w1:p1', ?, 7)`).run(JSON.stringify(legacy));
+    } finally { old.close(); }
+    const owner = t.owner();
+    assert.strictEqual(owner.pane_id, 'w1:p0');
+    assert.strictEqual(owner.at, 'v4');
+    assert.ok(owner.claim_id);
+    assert.strictEqual(t.row(1).pending_rev, 0);
+    assert.strictEqual(t.row(1).routing_rev, 7);
+    assert.deepStrictEqual(JSON.parse(t.row(1).pending), legacy);
+    assert.match(t.run(['deliver', 'S1']).stderr, /delivery is unknown/);
+    ok(t.run(['settle', 'S1', '--drop']));
+    assert.strictEqual(t.row(1).pending_rev, 1);
+    assert.deepStrictEqual(store.pendingOf(t.row(1)), [held('next')]);
+    assert.strictEqual(t.owner().claim_id, owner.claim_id, 'reopening the migrated DB preserves the claim');
+    assert.deepStrictEqual(t.trace(), []);
+  } finally { t.cleanup(); }
+});
+
 test('a compaction that waits on another writer counts both', async () => {
   const t = setup();
   const d = t.open();
@@ -2203,7 +2556,7 @@ test('a migrated record keeps a standing successor, and not one from before a re
       ok(t.run(['start']));
       t.patchHerdr(s => { s.panes['w1:p50'] = { pane_id: 'w1:p50', tab_id: 'w1:t50', agent: 'claude', agent_status: 'idle', agent_session: { kind: 'id', value: 'c-2' }, env: [] }; });
       t.patchHerdr(s => { s.failStart = 'failed'; });
-      assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']).stderr, /no agent started/);
+      assert.match(t.run(['new', '--from', 'S1', '--title', 'Site 3', '--request', 'the header', '--reason', 'r']).stderr, /no worker remains/);
       assert.strictEqual(t.row(1).status, parentStatus, parentStatus === 'superseded'
         ? 'S2 still supersedes S1 after the upgrade' : 'a parent reopened before the upgrade is left open');
     } finally { t.cleanup(); }

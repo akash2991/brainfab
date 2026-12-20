@@ -14,11 +14,9 @@
 // - Resume opens the conversation by what is certain: Pi's recorded file, or
 //   Claude's id. It starts the same id fresh only when the recorded transcript
 //   is known to be gone.
-// - A worker's prompts (its brief, held prompts, and every send) are held in the
-//   record before they are sent and removed once accepted. A prompt whose
-//   submission was interrupted is `unknown`: it is neither resent nor dropped
-//   until the orchestrator settles it. A status probe (status --ask) is best
-//   effort and is not held.
+// - Each routed prompt is claimed on the open route by the current owner
+//   before submission. Its result settles only that claim. An interrupted
+//   submission is `unknown`: it is neither resent nor dropped automatically.
 // - Resolution records completion; it never closes or schedules a close.
 //   A resolved placement is retained until Herdr confirms its pane is gone.
 
@@ -243,7 +241,7 @@ function claimOwnership(db) {
     throw new CliError(`another orchestrator holds this project: pane ${result.held.pane_id} (tab ${result.held.tab_id}), since ` +
       `${result.held.at}. Use that one, or close it first. This session stays read-only.`, EXIT.lock);
   }
-  return { me, tookOver: result.tookOver };
+  return { owner: result.owner, tookOver: result.tookOver };
 }
 
 function requireReportingLaunch(row) {
@@ -262,6 +260,7 @@ function requireOwner(db) {
       ? `this pane is not the orchestrator; pane ${owner.pane_id} is. Only the orchestrator launches, resumes, messages, or reconciles workers.`
       : 'no orchestrator is running in this project; start one with /orchestrator', EXIT.lock);
   }
+  return owner;
 }
 
 // ─── Formatting ───────────────────────────────────────────────────────────────
@@ -464,6 +463,8 @@ const matchingAgent = (agents, row, excludedPane) => agents.find(a =>
   a.pane_id && a.pane_id !== excludedPane && sameId(a.agent_session?.value, row.native_session_id));
 
 const placementChanged = row => `S${row.id} changed while checking its worker placement; check status S${row.id} and retry if appropriate`;
+const ownerChanged = 'the orchestrator owner claim changed; only the current owner can route work';
+const routingConflict = (db, row, owner) => store.sameOwner(store.getOwner(db), owner) ? placementChanged(row) : ownerChanged;
 const manualClose = 'verify the conversation in Herdr and, if wanted, close only its pane manually; then run reconcile';
 
 // A detach and adoption based on the same observation are one routing change.
@@ -478,39 +479,53 @@ function applyPlacement(db, row, fields, events, site, options) {
   return updated;
 }
 
-// Send the held prompts in order, removing each once the agent accepted it.
-// Stops at the first prompt not accepted: one Herdr refused stays pending, and
-// one whose submission is in doubt becomes `unknown` for the orchestrator to
-// settle. Never called while an unknown prompt is held.
-function deliverPending(db, id, paneId) {
-  let entries = store.pendingOf(store.getSession(db, id));
-  while (entries.length) {
-    const [entry, ...rest] = entries;
-    store.setPending(db, id, [{ ...entry, state: 'sending' }, ...rest]);
-    try {
-      herdr(['agent', 'prompt', paneId, entry.text, ...(rest.length ? ['--wait', '--timeout', '300000'] : [])]);
-    } catch (err) {
-      if (ACCEPTED.has(err.herdrCode)) {
-        // Accepted, but the turn has not settled: hold the rest until it has.
-        store.setPending(db, id, rest);
-        return rest.length ? { ok: false, error: err.message } : { ok: true };
-      }
-      if (NOT_SENT.has(err.herdrCode)) {
-        store.setPending(db, id, entries);
-        return { ok: false, error: err.message };
-      }
-      store.setPending(db, id, [{ ...entry, state: 'unknown' }, ...rest]);
-      return { ok: false, unknown: true, error: err.message };
+// The claim has committed before this call. Even if completion or release now
+// wins, only this submission is authorized; never hold a lock around Herdr.
+function submitClaim(db, claim, { wait, discardIfRefused = false } = {}) {
+  let error;
+  let state;
+  try {
+    herdr(['agent', 'prompt', claim.queue.pane_id, claim.text, ...(wait ? ['--wait', '--timeout', String(wait)] : [])]);
+  } catch (err) {
+    error = err.message;
+    if (!ACCEPTED.has(err.herdrCode)) {
+      state = NOT_SENT.has(err.herdrCode) ? 'pending' : 'unknown';
     }
-    entries = rest;
-    store.setPending(db, id, entries);
   }
-  return { ok: true };
+  let settlement;
+  try {
+    settlement = store.finishPrompt(db, claim, discardIfRefused && state === 'pending' ? undefined : state);
+  } catch (err) {
+    throw Object.assign(new CliError(`could not record the result of the prompt submission (${err.message}); check status S${claim.queue.id} before routing again`),
+      { outcome: 'unknown' });
+  }
+  return { ...settlement, state, error };
+}
+
+// Keep the original route and advance only the expected queue, one claim at
+// a time. Never pick up work enqueued by another command during an RPC.
+function deliverPending(db, seen, owner, { text, startup } = {}) {
+  for (;;) {
+    const claim = store.claimPrompt(db, seen, owner, { text, startup });
+    if (!claim) {
+      const current = store.getSession(db, seen.id);
+      const error = !store.sameOwner(store.getOwner(db), owner) ? ownerChanged
+        : current && current.status !== 'open' ? `S${seen.id} is ${current.status}`
+          : current && !store.queueMatches(current, seen) ? 'the held queue changed before the prompt claim'
+            : placementChanged(seen);
+      return { blocked: true, error };
+    }
+    const sent = submitClaim(db, claim, { wait: claim.more ? 300000 : null });
+    if (!sent.settled || (claim.more && !sent.next)) return { blocked: true, submitted: true, error: 'the held queue changed during submission' };
+    if (sent.state || (sent.error && claim.more)) return { unknown: sent.state === 'unknown', error: sent.error };
+    if (!claim.more) return { ok: true };
+    seen = { ...seen, ...sent.next };
+  }
 }
 
 // What an unconfirmed launch failure left behind, for the orchestrator to check.
 function uncertainNote(err, what = 'the agent') {
-  if (err.tabClosed) return err.recovery;
+  if (err.routeChanged || err.tabClosed) return err.recovery;
   if (err.tabRecorded) return `Its pane stays recorded, because ${what} may have started; check it before anything else. ${err.recovery}`;
   return `Nothing changed in the launch record, but ${emptyTabCause(err)}. ${unrecordedPaneNote(err)}`;
 }
@@ -529,13 +544,18 @@ function requireSettled(row) {
   }
 }
 
-const IDENTITY = ['native_session_id', 'transcript_path', 'launches', 'identity_seq', 'launch_token', 'launch_pane_id', 'pending'];
+const RESTORE = ['native_session_id', 'transcript_path', 'launches', 'identity_seq', 'launch_token', 'launch_pane_id', 'pending', 'parent_generation'];
+
+function parentDisposition(db, before) {
+  const parent = before.launches === 0 && before.parent_id ? store.getSession(db, before.parent_id) : null;
+  return parent ? ` Parent S${parent.id} ${parent.status === 'superseded' ? 'stays superseded' : `is ${parent.status}`}.` : '';
+}
 
 // `before` is the checked snapshot. `row` can propose a replacement conversation
-// for relaunch, but only the snapshot authorizes recording the new placement.
-function launch(db, dbFile, row, { before = row, resume, prompts, commitEvent }) {
+// for relaunch, but only the snapshot and original owner authorize placement.
+function launch(db, dbFile, row, { before = row, owner, resume, prompts, commitEvent }) {
   requireOpen(before, 'launching');
-  const restore = Object.fromEntries(IDENTITY.map(k => [k, before[k]]));
+  const restore = Object.fromEntries(RESTORE.map(k => [k, before[k]]));
   const generation = before.launches + 1;
   const token = crypto.randomUUID();
   let tab;
@@ -582,72 +602,75 @@ function launch(db, dbFile, row, { before = row, resume, prompts, commitEvent })
         superseded = parent.id;
       }
       return store.getSession(db, row.id);
-    }, { pending: true });
+    }, { owner, pending: true });
   } catch (err) {
     throw Object.assign(new CliError(`recording S${row.id}'s new tab failed: ${err.message}`),
       { startFailed: true, confirmed: false, tabRecorded: false, emptyTab: pane });
   }
   // The empty pane may already be in use. Do not start anything in it or try
   // to close it after a conflict in the placement write.
-  if (!staged) throw new CliError(`${placementChanged(row)}. ${unrecordedPaneNote({ emptyTab: pane })}`);
+  if (!staged) throw new CliError(`${routingConflict(db, row, owner)}. ${unrecordedPaneNote({ emptyTab: pane })}`);
   const placed = { tab_id: tabId, pane_id: pane, label: tabLabel(row) };
+  let startAttempted = false;
   try {
     const args = harnessArgs(row, resume, { settingsFile: row.harness === 'claude' ? claudeSettingsFile(dbFile) : undefined });
+    startAttempted = true;
     herdr(['agent', 'start', agentName, '--kind', row.harness, '--pane', pane, '--timeout', '120000', '--', ...args]);
   } catch (err) {
     if (err.herdrCode === 'agent_not_ready') {
       // The agent is up but asking the user something first, such as whether
       // to trust the folder. That answer is the user's, never the orchestrator's.
       logEvent(db, row.id, 'waiting-for-user', err.message);
+      const current = store.getSession(db, row.id);
+      if (!store.sameOwner(store.getOwner(db), owner) || !store.routingMatches(current, staged, { startup: true }) ||
+          !store.queueMatches(current, staged)) return { ...placed, waiting: 'route-changed', error: routingConflict(db, row, owner) };
       return { ...placed, waiting: 'user' };
     }
     let gone = false;
     try { gone = !paneInfo(pane); } catch { /* not proof that the pane is gone */ }
-    let restored = false;
+    let restored = null;
     let reopened = false;
     if (gone) {
       try {
         restored = store.withRoutingSnapshot(db, staged, 'launch-restore', () => {
           store.updateSession(db, row.id, { ...restore, ...NO_PLACEMENT });
-          // Undo only a supersession that still stands: not for a parent its
-          // own worker resolved meanwhile,
-          // nor one another session that superseded it in the same succession
-          // has, or may have, a worker for.
+          // A parent may have resolved or entered another succession. Undo
+          // only this generation's supersession with no other standing claim.
           const parent = superseded ? store.getSession(db, superseded) : null;
-          if (parent && parent.status === 'superseded' && !store.otherSuccessor(db, parent, row.id)) {
+          if (parent?.status === 'superseded' && parent.succession === staged.parent_generation && !store.otherSuccessor(db, parent, row.id)) {
             store.updateSession(db, parent.id, { status: 'open' });
             reopened = true;
           }
-          return true;
-        }, { pending: true });
+          return store.getSession(db, row.id);
+        }, { owner, pending: true, startup: true });
       } catch (restoreErr) {
         err.message += `; its pane is gone, but restoring the record failed (${restoreErr.message})`;
       }
-      if (restored === null) throw new CliError(`${err.message}. ${placementChanged(row)}`);
     }
     if (restored && reopened) logEvent(db, superseded, 'supersession-undone', `S${row.id} got no worker`);
     logEvent(db, row.id, gone ? 'start-failed' : 'start-uncertain', err.message);
-    const failure = new CliError(`${err.message}${gone ? '' : `; pane ${pane} was not confirmed gone`}`);
-    // A record that could not be restored is treated as uncertain: it stays
-    // recorded and blocks another launch until it is checked. It also still
-    // holds this launch's prompts, so its retry must not send them again.
-    Object.assign(failure, { startFailed: true, confirmed: restored, tabRecorded: !restored, tabClosed: gone && !restored });
-    const retryHeld = resume
-      ? `resume S${row.id} without --request: it delivers the held prompts`
-      : `relaunch S${row.id} with a --request asking it to continue: its held prompts go into the brief`;
-    if (failure.tabClosed) {
-      // Only a true resume can safely retry using the previous conversation.
-      // A failed fresh start staged an identity that may not have a transcript.
-      let parentNote = '';
-      try {
-        const parent = superseded ? store.getSession(db, superseded) : null;
-        if (parent && parent.status === 'superseded') parentNote = `, and S${parent.id} stays superseded`;
-      } catch { /* the note is only a hint */ }
-      failure.recovery = 'No agent is running in that pane: it is gone, but restoring the record failed, so the record still holds that launch ' +
-        `and its prompts, including this request${parentNote}. Do not send the request again; ${retryHeld}`;
+    const current = store.getSession(db, row.id);
+    const expected = restored || staged;
+    const routeChanged = !store.sameOwner(store.getOwner(db), owner) || !store.routingMatches(current, expected, { startup: true }) ||
+      !store.queueMatches(current, expected);
+    if (routeChanged) err.message += `; ${routingConflict(db, row, owner)}`;
+    const failure = Object.assign(new CliError(`${err.message}${gone ? '' : `; pane ${pane} was not confirmed gone`}`), {
+      startFailed: true, startAttempted, confirmed: !!restored, tabRecorded: !restored, tabClosed: gone && !restored, routeChanged,
+      parentNote: parentDisposition(db, before),
+    });
+    if (routeChanged) {
+      const holdsRequest = store.pendingOf(current).some(e => e.text === prompts.at(-1));
+      failure.recovery = `${gone ? `The attempted pane ${pane} is gone.` : `Check the attempted pane ${pane} in Herdr.`} ` +
+        `The routing record or its owner changed; check status S${row.id} before routing again. ` +
+        (holdsRequest ? 'The record still holds this request; do not send it again.' : 'Do not replay the request without checking its delivery and what is still held.');
     } else if (!restored) {
-      failure.recovery = `If the worker is confirmed running and can take prompts, use deliver S${row.id}. ` +
-        `Otherwise, ${manualClose}. Once the pane is confirmed gone, do not send the request again; ${retryHeld}`;
+      const retryHeld = resume && (!current.transcript_path || transcriptExists(current))
+        ? `resume S${row.id} without --request: it delivers the held prompts`
+        : `relaunch S${row.id} with a --request asking it to continue: its held prompts go into the brief`;
+      failure.recovery = (gone
+        ? 'The attempted pane is gone, but the record still holds that launch and its prompts, including this request. Do not send the request again; '
+        : `If the worker is confirmed running and can take prompts, use deliver S${row.id}. Otherwise, ${manualClose}. ` +
+          'Once the pane is confirmed gone, do not send the request again; ') + retryHeld;
     }
     throw failure;
   }
@@ -662,12 +685,17 @@ function launch(db, dbFile, row, { before = row, resume, prompts, commitEvent })
       } catch (err) {
         logEvent(db, row.id, 'transcript-unknown', err.message);
       }
-      if (session?.kind === 'path') store.withRoutingSnapshot(db, staged, 'launch-transcript', () =>
-        store.updateSession(db, row.id, { transcript_path: session.value }));
+      const file = session?.kind === 'path' && typeof session.value === 'string' ? path.basename(session.value).toLowerCase() : '';
+      const name = row.native_session_id && `${row.native_session_id.toLowerCase()}.jsonl`;
+      if (name && (file === name || file.endsWith(`_${name}`))) {
+        store.withRoutingSnapshot(db, staged, 'launch-transcript', current => {
+          if (!current.transcript_path) store.updateSession(db, row.id, { transcript_path: session.value });
+        }, { startup: true });
+      }
     }
-    const sent = deliverPending(db, row.id, pane);
+    const sent = deliverPending(db, staged, owner, { startup: true });
     if (sent.ok) return placed;
-    return { ...placed, waiting: sent.unknown ? 'unknown' : 'busy', error: sent.error };
+    return { ...placed, waiting: sent.blocked ? 'route-changed' : sent.unknown ? 'unknown' : 'busy', error: sent.error };
   } catch (err) {
     throw Object.assign(new CliError(`S${row.id}'s worker started in pane ${pane}, but recording or delivering to it failed: ${err.message}. ` +
       `Check status S${row.id}; run deliver S${row.id} for any prompt still held, or settle one of unknown delivery`), { workerStarted: true });
@@ -678,18 +706,21 @@ function waitingNote(id, launched) {
   if (launched.waiting === 'user') {
     return `its tab is waiting for the user (a trust or login prompt). Ask the user to answer it in that tab, then run deliver S${id}`;
   }
+  if (launched.waiting === 'route-changed') {
+    return `prompt routing stopped (${launched.error}). Check status S${id} before routing again; do not replay held prompts`;
+  }
   if (launched.waiting === 'unknown') {
     return `a prompt may or may not have reached the worker (${launched.error}). Check its tab, then run settle S${id} --resend or --drop`;
   }
-  return `a prompt is still held (${launched.error}). Run deliver S${id} once the worker settles`;
+  return `a prompt is still held (${launched.error}). Run deliver S${id} once the worker settles, if the session is still open`;
 }
 
 // Before launching again, check the old pane and whether the conversation is
 // running elsewhere. Do not close any pane, including an agentless leftover.
-function clearForLaunch(db, row) {
+function clearForLaunch(db, row, owner) {
   const apply = (fields, events = []) => {
-    const updated = applyPlacement(db, row, fields, events, 'clear-for-launch', { pending: true });
-    if (!updated) throw new CliError(placementChanged(row));
+    const updated = applyPlacement(db, row, fields, events, 'clear-for-launch', { owner, pending: true });
+    if (!updated) throw new CliError(routingConflict(db, row, owner));
     return updated;
   };
   const pane = paneInfo(row.pane_id);
@@ -756,12 +787,12 @@ function decided(db, decision, run) {
   return result;
 }
 
-// No worker can have started: herdr confirmed the failure, or never confirmed
-// creating the tab, so no agent start ran in it.
+// No worker remains in the attempted pane: absence was confirmed, or no
+// agent start ran in it.
 const noWorker = err => err.confirmed || !err.tabRecorded || !!err.tabClosed;
 
 // The orchestrator's message for a failed launch, keeping what the outcome needs.
-const fromLaunch = (err, message) => Object.assign(new CliError(message),
+const fromLaunch = (err, message) => Object.assign(new CliError(message + (err.parentNote || '')),
   { startFailed: true, confirmed: err.confirmed, tabRecorded: err.tabRecorded, tabClosed: err.tabClosed, emptyTab: err.emptyTab, recovery: err.recovery });
 
 // History is not routing state: an event that cannot be written warns and
@@ -779,20 +810,20 @@ function logEvent(db, id, kind, detail) {
 // Forget a resolved placement only on a definitive pane_not_found, not an
 // empty list, a lookup failure, or a different conversation in the same pane.
 // The observation is outside the write lock; don't apply it to a changed row.
-function reconcileResolved(db, row) {
+function reconcileResolved(db, row, owner) {
   try {
     herdr(['pane', 'get', row.pane_id]);
     return false;
   } catch (err) {
     if (err.herdrCode !== 'pane_not_found') throw err;
   }
-  return applyPlacement(db, row, NO_PLACEMENT, [['pane-gone', row.pane_id]], 'reconcile-resolved');
+  return applyPlacement(db, row, NO_PLACEMENT, [['pane-gone', row.pane_id]], 'reconcile-resolved', { owner });
 }
 
 // The record is the truth about intent; Herdr is the truth about what is
 // present. Reconcile placements; never close a resolved pane or replace its
 // recorded placement with one the user opened by hand.
-function reconcile(db) {
+function reconcile(db, owner) {
   const rows = store.listSessions(db);
   const agents = liveAgents();
   if (agents === null) return { skipped: 'herdr agent list failed', closed: [], adopted: [] };
@@ -804,9 +835,9 @@ function reconcile(db) {
     if (row.status === 'resolved') {
       if (!row.pane_id || byPane.has(row.pane_id)) continue;
       try {
-        const cleared = reconcileResolved(db, row);
+        const cleared = reconcileResolved(db, row, owner);
         if (cleared) closed.push(`S${row.id}`);
-        else if (cleared === null) unchecked.push(placementChanged(row));
+        else if (cleared === null) unchecked.push(routingConflict(db, row, owner));
       } catch (err) { unchecked.push(`S${row.id}: ${err.message}`); }
       continue;
     }
@@ -818,9 +849,9 @@ function reconcile(db) {
     if (!row.pane_id && !match) continue;
     const events = row.pane_id ? [[pane ? 'tab-detached' : 'pane-gone', row.pane_id]] : [];
     if (match) events.push(['tab-adopted', match.pane_id]);
-    const updated = applyPlacement(db, row, match ? adoptedPlacement(match) : NO_PLACEMENT, events, 'reconcile-placement');
+    const updated = applyPlacement(db, row, match ? adoptedPlacement(match) : NO_PLACEMENT, events, 'reconcile-placement', { owner });
     if (!updated) {
-      unchecked.push(placementChanged(row));
+      unchecked.push(routingConflict(db, row, owner));
       continue;
     }
     if (row.pane_id) closed.push(`S${row.id}`);
@@ -852,16 +883,16 @@ const commands = {
     const opts = parseArgs(argv, ['json']);
     return withDb(opts, (db, file) => {
       excludeFromGit(projectRoot(), file);
-      const { me, tookOver } = claimOwnership(db);
+      const { owner, tookOver } = claimOwnership(db);
       // The orchestrator runs in the project's checkout, which may itself be a
       // linked worktree: that working tree is the one no worker may report.
       const here = workingTree(process.cwd());
       store.setProjectRoot(db, here ? here.top : realPath(process.cwd()));
       const protectedCheckout = here ? here.top : `none: ${realPath(process.cwd())} is in no git working tree, so only main working trees are refused as worktrees`;
-      const changes = reconcile(db);
+      const changes = reconcile(db, owner);
       const open = store.listSessions(db).filter(r => r.status === 'open');
       print({
-        orchestrator: `pane ${me.pane_id}${tookOver ? ' (took over from an orchestrator that is gone)' : ''}`,
+        orchestrator: `pane ${owner.pane_id}${tookOver ? ' (took over from an orchestrator that is gone)' : ''}`,
         record: file,
         protected_checkout: protectedCheckout,
         open_sessions: open.length,
@@ -876,8 +907,7 @@ const commands = {
   release(argv) {
     const opts = parseArgs(argv);
     return withDb(opts, db => {
-      requireOwner(db);
-      store.releaseOwner(db, process.env.HERDR_PANE_ID);
+      if (!store.releaseOwner(db, requireOwner(db))) throw new CliError(ownerChanged, EXIT.lock);
       print('released', opts);
     });
   },
@@ -899,38 +929,47 @@ const commands = {
     const harness = (opts.harness || DEFAULT_HARNESS).toLowerCase();
     const defaults = DEFAULTS[harness] || { model: null, effort: null };
     return withDb(opts, (db, file) => {
-      requireOwner(db);
-      const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
-      const id = store.createSession(db, {
-        title,
-        intent: (opts.intent || request).trim(),
-        harness,
-        model: opts.model || defaults.model,
-        effort: opts.effort || defaults.effort,
-        persona: opts.persona || null,
-        ticket: opts.ticket || (parent && parent.ticket) || null,
-        native_session_id: TRACKED.has(harness) ? crypto.randomUUID() : null,
-        cwd: path.resolve(opts.cwd || projectRoot()),
-        parent_id: parent ? parent.id : null,
-      });
-      const row = store.getSession(db, id);
-      const context = parent ? priorContext(db, parent, 'Related earlier session', { related: true }) : null;
-      const prompts = brief(row, request, { context });
-      // Held before the launch, so a launch that fails keeps the brief for resume.
-      store.setPending(db, id, prompts.map(text => ({ text, state: 'pending' })));
+      const owner = requireOwner(db);
+      const cwd = path.resolve(opts.cwd || projectRoot());
+      const { row, prompts } = store.transaction(db, () => {
+        if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
+        const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
+        const id = store.createSession(db, {
+          title,
+          intent: (opts.intent || request).trim(),
+          harness,
+          model: opts.model || defaults.model,
+          effort: opts.effort || defaults.effort,
+          persona: opts.persona || null,
+          ticket: opts.ticket || (parent && parent.ticket) || null,
+          native_session_id: TRACKED.has(harness) ? crypto.randomUUID() : null,
+          cwd,
+          parent_id: parent ? parent.id : null,
+        });
+        const context = parent ? priorContext(db, parent, 'Related earlier session', { related: true }) : null;
+        const prompts = brief(store.getSession(db, id), request, { context });
+        // A launch that fails before staging still leaves the brief for resume.
+        store.setPending(db, id, prompts.map(text => ({ text, state: 'pending' })));
+        return { row: getRow(db, id), prompts };
+      }, 'new');
+      const id = row.id;
       const result = decided(db, { request, action: 'new', sessionId: id, considered: opts.considered, reason }, () => {
         let launched;
         try {
-          launched = launch(db, file, store.getSession(db, id), { resume: false, prompts });
+          launched = launch(db, file, row, { owner, resume: false, prompts });
         } catch (err) {
-          if (!err.startFailed) throw err;
-          // A tab that herdr never confirmed creating ran no agent start, so no agent started.
+          const parentNote = err.parentNote ?? parentDisposition(db, row);
+          if (!err.startFailed) {
+            err.message += parentNote;
+            throw err;
+          }
+          err.parentNote = parentNote;
           const retry = `resume S${id}, without --request`;
-          throw fromLaunch(err, `S${id} is recorded with its brief held, but ${noWorker(err) ? 'no agent started' : 'whether its agent started is uncertain'}: ` +
-            `${err.message}. ${err.confirmed ? `Retry with ${retry}`
-              : err.tabClosed ? uncertainNote(err)
-              : err.tabRecorded ? uncertainNote(err)
-                : `${emptyTabCause(err)}. ${unrecordedPaneNote(err)}. Retry with ${retry}`}`);
+          const lead = err.routeChanged ? `S${id}'s start was attempted` : `S${id} is recorded with its brief held, but ${noWorker(err)
+            ? (err.startAttempted ? 'no worker remains in the attempted pane' : 'no agent started') : 'whether its agent started is uncertain'}`;
+          throw fromLaunch(err, `${lead}: ${err.message}. ${err.routeChanged || err.tabRecorded ? uncertainNote(err)
+            : err.confirmed ? `Retry with ${retry}.`
+              : `${emptyTabCause(err)}. ${unrecordedPaneNote(err)}. Retry with ${retry}.`}`);
         }
         return launchResult(id, 'new', launched, { tracked: TRACKED.has(harness) });
       });
@@ -946,11 +985,11 @@ const commands = {
     const request = opts.request ? opts.request.trim() : null;
     const reason = required(opts, 'reason');
     return withDb(opts, (db, file) => {
-      requireOwner(db);
+      const owner = requireOwner(db);
       let row = getRow(db, id);
       requireOpen(row, 'resuming');
       requireSettled(row);
-      row = clearForLaunch(db, row);
+      row = clearForLaunch(db, row, owner);
       const held = store.pendingOf(row).map(e => e.text);
       if (!request && !held.length) throw usageError('--request is required: the session holds nothing to deliver');
       // Refusals come before the decision, so only a route that runs is recorded.
@@ -963,11 +1002,15 @@ const commands = {
       }
       const decision = { request: request || '(deliver held prompts)', action: 'resume', sessionId: id, considered: opts.considered, reason };
       print(decided(db, decision, () => {
-        const asks = [...held, ...(request ? [`[orchestrator S${id}] ${request}`] : [])];
+        const ask = request && `[orchestrator S${id}] ${request}`;
+        const asks = [...held, ...(ask ? [ask] : [])];
         const fail = (err, what) => {
           if (!err.startFailed) return err;
-          return fromLaunch(err, `${what} S${id} failed: ${err.message}. ${err.confirmed
-            ? `Nothing changed: its conversation and held prompts are as they were. Retry, or relaunch S${id} for a new conversation`
+          const retry = ask && held.some(text => text === ask || text.startsWith(ask + '\n'))
+            ? `Do not send the request again; resume S${id} without --request, or relaunch S${id} with a continuation request to carry held work`
+            : `Retry resume S${id} ${ask ? 'with the same --request' : 'without --request'}, or relaunch S${id} for a new conversation`;
+          return fromLaunch(err, `${what} S${id} failed: ${err.message}. ${err.confirmed && !err.routeChanged
+            ? `Nothing changed: its conversation and held prompts are as they were. ${retry}.`
             : uncertainNote(err)}`);
         };
 
@@ -976,7 +1019,7 @@ const commands = {
           // held brief, or a new one when there is none.
           const prompts = held.length ? asks : brief(row, request, { context: priorContext(db, row, 'This continues the work of session') });
           let launched;
-          try { launched = launch(db, file, row, { resume: false, prompts }); } catch (err) { throw fail(err, 'starting'); }
+          try { launched = launch(db, file, row, { owner, resume: false, prompts }); } catch (err) { throw fail(err, 'starting'); }
           return launchResult(id, 'started', launched);
         }
         if (row.transcript_path && !fs.existsSync(row.transcript_path)) {
@@ -984,7 +1027,7 @@ const commands = {
           // brief and everything the record knows.
           let launched;
           try {
-            launched = launch(db, file, row, { resume: false, prompts: brief(row, request, { context: priorContext(db, row, 'This continues the work of session') }) });
+            launched = launch(db, file, row, { owner, resume: false, prompts: brief(row, request, { context: priorContext(db, row, 'This continues the work of session') }) });
           } catch (err) { throw fail(err, 'restarting'); }
           return launchResult(id, 'restarted', launched, { why: `its transcript ${row.transcript_path} is gone` });
         }
@@ -992,9 +1035,9 @@ const commands = {
         // (where the transcript lives is Claude's to find).
         let launched;
         try {
-          launched = launch(db, file, row, { resume: true, prompts: asks });
+          launched = launch(db, file, row, { owner, resume: true, prompts: asks });
         } catch (err) {
-          const unknownPlace = err.startFailed && !err.tabClosed && !row.transcript_path
+          const unknownPlace = err.startFailed && !err.tabClosed && !err.routeChanged && !row.transcript_path
             ? ' Its transcript location was never recorded; if Herdr confirms the pane is gone and the conversation was never written, relaunch it.' : '';
           const out = fail(err, 'resuming');
           out.message += unknownPlace;
@@ -1013,11 +1056,11 @@ const commands = {
     const request = required(opts, 'request');
     const reason = required(opts, 'reason');
     return withDb(opts, (db, file) => {
-      requireOwner(db);
+      const owner = requireOwner(db);
       let row = getRow(db, id);
       requireOpen(row, 'relaunching');
       requireSettled(row);
-      row = clearForLaunch(db, row);
+      row = clearForLaunch(db, row, owner);
       const previous = { native_session_id: row.native_session_id, transcript_path: row.transcript_path };
       // The new identity is committed with its tab, and only if a worker may have started.
       const replacement = { ...row, native_session_id: TRACKED.has(row.harness) ? crypto.randomUUID() : null, transcript_path: null };
@@ -1027,7 +1070,7 @@ const commands = {
         let launched;
         try {
           launched = launch(db, file, replacement, {
-            before: row, resume: false,
+            before: row, owner, resume: false,
             prompts: brief(replacement, request, { context: priorContext(db, row, 'This continues the work of the earlier conversation of session') }),
             // Written with the new identity, so the old one is never unrecorded;
             // `relaunched` follows only once the new worker is placed.
@@ -1037,10 +1080,11 @@ const commands = {
           if (err.workerStarted) logEvent(db, id, 'relaunched', previousText);
           if (!err.startFailed) throw err;
           const kept = !err.confirmed && err.tabRecorded;
-          logEvent(db, id, 'relaunch-failed', `${kept ? 'kept the new conversation; the' : 'restored the'} ${previousText} (${err.message})`);
-          throw fromLaunch(err, `relaunching S${id} failed: ${err.message}. ${err.confirmed
-            ? 'Its previous conversation is still the recorded one'
-            : `${uncertainNote(err, 'the new agent')}${kept ? '. The previous conversation is in its events' : ''}`}`);
+          const disposition = err.routeChanged ? 'left the current record unchanged; the' : kept ? 'kept the new conversation; the' : 'restored the';
+          logEvent(db, id, 'relaunch-failed', `${disposition} ${previousText} (${err.message})`);
+          throw fromLaunch(err, `relaunching S${id} failed: ${err.message}. ${err.confirmed && !err.routeChanged
+            ? 'Its previous conversation is still the recorded one.'
+            : `${uncertainNote(err, 'the new agent')}${kept ? ' The previous conversation is in its events.' : ''}`}`);
         }
         logEvent(db, id, 'relaunched', previousText);
         return launchResult(id, 'relaunched', launched, { previous: previous.native_session_id });
@@ -1055,16 +1099,18 @@ const commands = {
     const id = sessionArg(opts);
     if (!!opts.resend === !!opts.drop) throw usageError('pass exactly one of --resend or --drop');
     return withDb(opts, db => {
-      requireOwner(db);
-      const row = getRow(db, id);
-      const entries = store.pendingOf(row);
-      const unknown = entries.filter(e => e.state === 'unknown');
-      if (!unknown.length) throw new CliError(`S${id} has no prompt of unknown delivery`);
-      store.setPending(db, id, opts.resend
-        ? entries.map(e => (e.state === 'unknown' ? { ...e, state: 'pending' } : e))
-        : entries.filter(e => e.state !== 'unknown'));
-      logEvent(db, id, opts.resend ? 'settled-resend' : 'settled-drop', `${unknown.length} prompt(s)`);
-      print({ session: `S${id}`, settled: `${unknown.length} prompt(s) ${opts.resend ? `held to resend: run deliver S${id}, or resume S${id} if its tab is gone (with --request if a new request is waiting)` : 'dropped as delivered'}` }, opts);
+      const count = store.transaction(db, () => {
+        requireOwner(db);
+        const entries = store.pendingOf(getRow(db, id));
+        const unknown = entries.filter(e => e.state === 'unknown');
+        if (!unknown.length) throw new CliError(`S${id} has no prompt of unknown delivery`);
+        store.setPending(db, id, opts.resend
+          ? entries.map(e => (e.state === 'unknown' ? { ...e, state: 'pending' } : e))
+          : entries.filter(e => e.state !== 'unknown'));
+        return unknown.length;
+      }, 'settle');
+      logEvent(db, id, opts.resend ? 'settled-resend' : 'settled-drop', `${count} prompt(s)`);
+      print({ session: `S${id}`, settled: `${count} prompt(s) ${opts.resend ? `held to resend: run deliver S${id}, or resume S${id} if its tab is gone (with --request if a new request is waiting)` : 'dropped as delivered'}` }, opts);
     });
   },
 
@@ -1073,18 +1119,18 @@ const commands = {
     const opts = parseArgs(argv, ['json']);
     const id = sessionArg(opts);
     return withDb(opts, db => {
-      requireOwner(db);
+      const owner = requireOwner(db);
       const row = getRow(db, id);
+      requireOpen(row, 'delivering to');
       if (!store.pendingOf(row).length) throw new CliError(`S${id} has no held prompt`);
       requireSettled(row);
       const pane = paneInfo(row.pane_id);
-      if (!isLive(row, pane)) throw new CliError(row.status === 'open'
-        ? `S${id} has no live worker; resume it to carry its held prompts. If its earlier pane still exists without a worker, ${manualClose}`
-        : `S${id} has no live worker and is ${row.status}; check status before routing further work`);
+      if (!isLive(row, pane)) throw new CliError(`S${id} has no live worker; resume it to carry its held prompts. If its earlier pane still exists without a worker, ${manualClose}`);
       if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
         throw new CliError(`S${id} is ${pane.agent_status}; the user has not finished answering its tab, or it is still working`);
       }
-      const sent = deliverPending(db, id, row.pane_id);
+      const sent = deliverPending(db, row, owner);
+      if (sent.blocked) throw new CliError(`S${id}: ${sent.error}; check status before routing again, and do not replay held prompts`);
       if (!sent.ok) {
         throw new CliError(`S${id}: ${sent.error}; ${sent.unknown
           ? `a prompt may or may not have arrived: check its tab, then settle S${id} --resend or --drop`
@@ -1106,19 +1152,20 @@ const commands = {
     const request = required(opts, 'request');
     const reason = required(opts, 'reason');
     return withDb(opts, db => {
-      requireOwner(db);
+      const owner = requireOwner(db);
       const row = getRow(db, id);
       requireOpen(row, 'messaging');
       if (!isLive(row, paneInfo(row.pane_id))) throw new CliError(`S${id} has no live tab; use resume S${id} --request with this request, which carries it: nothing was kept`);
       requireSettled(row);
       if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; run deliver S${id} before sending more`);
       print(decided(db, { request, action: 'send', sessionId: id, considered: opts.considered, reason }, () => {
-        store.setPending(db, id, [{ text: `[orchestrator S${id}] ${request}`, state: 'pending' }]);
-        const sent = deliverPending(db, id, row.pane_id);
+        const sent = deliverPending(db, row, owner, { text: `[orchestrator S${id}] ${request}` });
+        if (sent.blocked) throw Object.assign(new CliError(`S${id}: ${sent.error}; check status before routing this request again`),
+          { outcome: sent.submitted ? 'submitted-then-changed' : 'refused' });
         if (!sent.ok) {
           throw Object.assign(new CliError(`S${id}: ${sent.error}; ${sent.unknown
             ? `the request may or may not have arrived: check its tab, then settle S${id} --resend or --drop`
-            : `the request is held: run deliver S${id} once the worker can take it`}`), { outcome: sent.unknown ? 'unknown' : 'held' });
+            : `the request is held: run deliver S${id} once the worker can take it, if the session is still open`}`), { outcome: sent.unknown ? 'unknown' : 'held' });
         }
         return { session: `S${id}`, action: 'sent', pane_id: row.pane_id };
       }), opts);
@@ -1130,6 +1177,7 @@ const commands = {
     const id = sessionArg(opts);
     return withDb(opts, db => {
       let row = getRow(db, id);
+      const owner = opts.ask ? requireOwner(db) : null;
       let pane = null;
       let gone = false;
       if (row.pane_id && process.env.HERDR_ENV === '1') {
@@ -1140,19 +1188,21 @@ const commands = {
       // holds afterwards, with its age, never a claim that the worker answered.
       let asked = null;
       if (opts.ask) {
-        requireOwner(db);
-        if (!live) throw new CliError(`S${id} has no live worker; read status without --ask${row.status === 'open' ? ' or check whether it can be resumed' : ''}`);
+        requireOpen(row, 'asking for status from');
+        if (!live) throw new CliError(`S${id} has no live worker; read status without --ask or check whether it can be resumed`);
         if (store.pendingOf(row).length) throw new CliError(`S${id} still holds prompts; deliver or settle them first`);
         if (pane.agent_status !== 'idle' && pane.agent_status !== 'done') {
           asked = `no: the worker is ${pane.agent_status}`;
         } else {
-          try {
-            herdr(['agent', 'prompt', row.pane_id, `[orchestrator S${id}] Status check from the user: update the record with ` +
-              '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.',
-            '--wait', '--timeout', String(Number(opts.timeout || 300000))]);
-            asked = 'yes, and its turn ended';
-          } catch (err) {
-            asked = `yes, but ${err.message}`;
+          const claim = store.claimPrompt(db, row, owner, { text: `[orchestrator S${id}] Status check from the user: update the record with ` +
+            '`node "$ORCHESTRATOR_CLI" report --summary "<what is done, what remains, anything blocking>"`, then answer in two or three lines.' });
+          if (!claim) asked = `no: ${routingConflict(db, row, owner)}`;
+          else {
+            const sent = submitClaim(db, claim, { wait: Number(opts.timeout || 300000), discardIfRefused: true });
+            asked = !sent.settled ? 'check the record: the prompt claim was already settled'
+              : sent.state === 'pending' ? `no: ${sent.error}`
+                : sent.error ? `yes, but ${sent.error}${sent.state === 'unknown' ? '; delivery is unknown, check and settle the probe' : ''}`
+                  : 'yes, and its turn ended';
           }
         }
         row = getRow(db, id);
@@ -1179,7 +1229,7 @@ const commands = {
     const opts = parseArgs(argv, ['force', 'json']);
     const id = sessionArg(opts);
     return withDb(opts, db => {
-      requireOwner(db);
+      const owner = requireOwner(db);
       const row = getRow(db, id);
       if (row.status === 'resolved') {
         if (cleanupDeferred(row)) throw new CliError(`S${id}: cleanup deferred; ${cleanupNote(row)}`);
@@ -1189,8 +1239,8 @@ const commands = {
       const detached = !!pane?.agent && !isLive(row, pane);
       const gone = !!row.pane_id && !pane;
       const events = detached || gone ? [[detached ? 'tab-detached' : 'pane-gone', row.pane_id]] : [];
-      if (!applyPlacement(db, row, events.length ? NO_PLACEMENT : null, events, 'stop-placement')) {
-        throw new CliError(placementChanged(row));
+      if (!applyPlacement(db, row, events.length ? NO_PLACEMENT : null, events, 'stop-placement', { owner })) {
+        throw new CliError(routingConflict(db, row, owner));
       }
       if (detached) return print({ session: `S${id}`, action: 'detached', note: 'its pane now runs another conversation and was left open' }, opts);
       if (!pane && (gone || !row.tab_id)) return print({ session: `S${id}`, action: 'already closed' }, opts);
@@ -1273,8 +1323,8 @@ const commands = {
   reconcile(argv) {
     const opts = parseArgs(argv, ['json']);
     return withDb(opts, db => {
-      requireOwner(db);
-      print(reconcile(db), opts);
+      const owner = requireOwner(db);
+      print(reconcile(db, owner), opts);
     });
   },
 

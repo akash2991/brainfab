@@ -8,6 +8,9 @@ Every version of the brain a project can install, newest first. The version is `
 - PR-55 — `/orchestrator` records explicit completion, including fully answered ticketless work, and shows `cleanup: deferred` while a pane is still recorded. **Upgrade:** replace `resolve` followed by `stop` with `resolve` alone. `stop` (even with `--force`), `resume`, `relaunch`, and failed-start recovery no longer close panes or tabs. If cleanup is wanted, have the user verify the conversation and close only its pane in Herdr, then run `reconcile`. Resume and relaunch can require this manual step before retrying an earlier agentless pane.
 - PR-55 — Placement updates skip stale snapshots instead of losing or replacing a pane when a worker completes concurrently. `report --resolved` and `report --open` require the current worker launch in its original recorded pane, including after same-pane re-adoption. The SQLite upgrade preserves the binding for still-owned placements; where the original pane cannot be established (such as older already-detached placements), use the orchestrator's `resolve` or `reopen`.
 
+### Fixed
+- PR-55 — `/orchestrator` claims each prompt on the open route and exact owner claim before delivery. A completion or release that wins first prevents submission; an in-flight result settles only its own claim. Failed starts preserve competing changes and give recovery instructions that do not replay held work. Pi can fill a missing transcript path without overwriting a hook's path.
+
 ## 2.1.0 - 2026-12-16
 
 ### Added

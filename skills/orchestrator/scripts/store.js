@@ -7,8 +7,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const PROMPT_LIMIT = 4000;
 const ORCHESTRATOR_MARK = /\[orchestrator S\d+\]/;
 
@@ -118,6 +119,10 @@ ALTER TABLE sessions ADD COLUMN routing_rev INTEGER NOT NULL DEFAULT 0;
 -- Only a still-owned placement proves the original pane in older records.
 -- Adoption never set agent_name; do not give an adopted pane this authority.
 UPDATE sessions SET launch_pane_id = pane_id WHERE launch_token IS NOT NULL AND agent_name IS NOT NULL;
+`, `
+ALTER TABLE owner ADD COLUMN claim_id TEXT NOT NULL DEFAULT '';
+UPDATE owner SET claim_id = lower(hex(randomblob(16)));
+ALTER TABLE sessions ADD COLUMN pending_rev INTEGER NOT NULL DEFAULT 0;
 `];
 
 const UPDATABLE = new Set([
@@ -127,8 +132,8 @@ const UPDATABLE = new Set([
 ]);
 
 const ROUTING_FIELDS = [
-  'status', 'resolved_at', 'launches', 'launch_token', 'launch_pane_id', 'native_session_id', 'transcript_path',
-  'identity_seq', 'pane_id', 'tab_id', 'agent_name',
+  'status', 'resolved_at', 'launches', 'launch_token', 'launch_pane_id', 'native_session_id',
+  'pane_id', 'tab_id', 'agent_name', 'parent_generation',
 ];
 
 const now = () => new Date().toISOString();
@@ -229,20 +234,35 @@ function updateSession(db, id, fields) {
   if (!keys.length) return;
   const sets = keys.map(k => `${k} = ?`);
   if (fields.status === 'open') sets.push('succession = succession + 1');
+  const values = keys.map(k => fields[k] ?? null);
+  if (keys.includes('pending')) sets.push('pending_rev = pending_rev + 1');
   if (keys.some(k => ROUTING_FIELDS.includes(k))) sets.push('routing_rev = routing_rev + 1');
-  db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`)
-    .run(...keys.map(k => fields[k] ?? null), Number(id));
+  else if (keys.includes('transcript_path')) {
+    // Startup may fill a missing path or just re-record it. Replacing an
+    // established path is a routing change, even if it is later changed back.
+    sets.push('routing_rev = routing_rev + (transcript_path IS NOT NULL AND transcript_path IS NOT ?)');
+    values.push(fields.transcript_path ?? null);
+  }
+  db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...values, Number(id));
 }
 
-// Decide from a Herdr observation made outside SQLite. Only apply it if the
-// same routing state still holds under the write lock. The revision also
-// catches a detach/adopt or resolve/reopen that returned to the same values.
-// Callbacks must be DB-only. A launch also checks the prompts it will replace.
-function withRoutingSnapshot(db, seen, site, apply, { pending = false } = {}) {
+function routingMatches(current, seen, { startup = false } = {}) {
+  return !!current && current.routing_rev === seen.routing_rev && current.succession === seen.succession &&
+    ROUTING_FIELDS.every(k => current[k] === seen[k]) &&
+    (current.transcript_path === seen.transcript_path || (startup && seen.transcript_path === null));
+}
+
+const queueMatches = (current, seen) => current.pending_rev === seen.pending_rev && current.pending === seen.pending;
+
+// Apply a Herdr observation under the lock, only on the original authority
+// and route. Revisions also catch ABA (resolve/reopen, detach/adopt, queue
+// changes). Startup bookkeeping alone need not invalidate a staged launch.
+// Callbacks must be DB-only.
+function withRoutingSnapshot(db, seen, site, apply, { owner, pending = false, startup = false } = {}) {
   return transaction(db, () => {
     const current = getSession(db, seen.id);
-    if (!current || current.routing_rev !== seen.routing_rev || current.succession !== seen.succession ||
-        !ROUTING_FIELDS.every(k => current[k] === seen[k]) || (pending && current.pending !== seen.pending)) return null;
+    if ((owner && !sameOwner(getOwner(db), owner)) || !routingMatches(current, seen, { startup }) ||
+        (pending && !queueMatches(current, seen))) return null;
     return apply(current);
   }, site);
 }
@@ -317,14 +337,51 @@ function recentEvents(db, sessionId, limit = 10) {
 // own; the orchestrator settles it. `sending` is written just before a
 // submission, so one found later is unknown.
 
+function queueOf(row) {
+  try { return row?.pending ? JSON.parse(row.pending) : []; } catch { return []; }
+}
+
 function pendingOf(row) {
-  let entries;
-  try { entries = row && row.pending ? JSON.parse(row.pending) : []; } catch { entries = []; }
-  return entries.map(e => (e.state === 'pending' ? e : { ...e, state: 'unknown' }));
+  return queueOf(row).map(({ text, state }) => ({ text, state: state === 'pending' ? 'pending' : 'unknown' }));
 }
 
 function setPending(db, id, entries) {
   updateSession(db, id, { pending: entries.length ? JSON.stringify(entries) : null });
+}
+
+// One claim authorizes exactly one RPC. A new request enters an empty queue
+// and is claimed in the same write; held work must still be the expected queue.
+function claimPrompt(db, seen, owner, { text, startup } = {}) {
+  if (!owner) return null;
+  const claimId = randomUUID();
+  return withRoutingSnapshot(db, seen, 'prompt-claim', row => {
+    if (row.status !== 'open' || !row.pane_id) return null;
+    const entries = queueOf(row);
+    if (text !== undefined) {
+      if (row.pending !== null) return null;
+      entries.push({ text, state: 'pending' });
+    }
+    if (!entries.length || entries.some(e => e.state !== 'pending')) return null;
+    const [head, ...tail] = entries;
+    setPending(db, row.id, [{ ...head, state: 'sending', claim_id: claimId }, ...tail]);
+    return { id: claimId, text: head.text, more: tail.length > 0, queue: getSession(db, row.id) };
+  }, { owner, pending: true, startup });
+}
+
+// No re-authorization: a claim that won may finish after completion or release.
+// Change only its entry, even on a new route or after a manual settlement.
+// Continue the batch only if no one changed the queue in the meantime.
+function finishPrompt(db, claim, state) {
+  return transaction(db, () => {
+    const row = getSession(db, claim.queue.id);
+    const entries = queueOf(row);
+    const index = entries.findIndex(e => e.state === 'sending' && e.claim_id === claim.id);
+    if (index < 0) return { settled: false };
+    entries.splice(index, 1, ...(state ? [{ text: claim.text, state }] : []));
+    setPending(db, row.id, entries);
+    const { pending, pending_rev } = getSession(db, row.id);
+    return { settled: true, next: queueMatches(row, claim.queue) ? { pending, pending_rev } : null };
+  }, 'prompt-finish');
 }
 
 // ─── Ownership: one orchestrator per project ────────────────────────────────
@@ -333,7 +390,7 @@ function getOwner(db) {
   return db.prepare('SELECT * FROM owner WHERE id = 1').get() || null;
 }
 
-const sameOwner = (a, b) => (!a && !b) || (!!a && !!b && a.pane_id === b.pane_id && a.at === b.at);
+const sameOwner = (a, b) => (!a && !b) || (!!a && !!b && a.pane_id === b.pane_id && a.claim_id === b.claim_id);
 
 // Judge the current holder outside the write transaction (that takes Herdr
 // calls), then replace it inside one only if the holder is still the one that
@@ -346,11 +403,11 @@ function claimOwner(db, me, holderAlive) {
     const held = getOwner(db);
     if (!sameOwner(held, seen)) return { claimed: false, held, changed: true };
     if (alive) return { claimed: false, held };
-    db.prepare(`INSERT INTO owner (id, pane_id, tab_id, workspace_id, agent_session, at) VALUES (1, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO owner (id, pane_id, tab_id, workspace_id, agent_session, at, claim_id) VALUES (1, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET pane_id = excluded.pane_id, tab_id = excluded.tab_id,
-      workspace_id = excluded.workspace_id, agent_session = excluded.agent_session, at = excluded.at`)
-      .run(me.pane_id, me.tab_id ?? null, me.workspace_id ?? null, me.agent_session ?? null, now());
-    return { claimed: true, tookOver: !!held && held.pane_id !== me.pane_id, held };
+      workspace_id = excluded.workspace_id, agent_session = excluded.agent_session, at = excluded.at, claim_id = excluded.claim_id`)
+      .run(me.pane_id, me.tab_id ?? null, me.workspace_id ?? null, me.agent_session ?? null, now(), randomUUID());
+    return { claimed: true, tookOver: !!held && held.pane_id !== me.pane_id, owner: getOwner(db) };
   }, 'claim');
 }
 
@@ -363,8 +420,8 @@ function getProjectRoot(db) {
   return row ? row.root : null;
 }
 
-function releaseOwner(db, paneId) {
-  return db.prepare('DELETE FROM owner WHERE id = 1 AND pane_id = ?').run(paneId).changes > 0;
+function releaseOwner(db, owner) {
+  return db.prepare('DELETE FROM owner WHERE id = 1 AND pane_id = ? AND claim_id = ?').run(owner.pane_id, owner.claim_id).changes > 0;
 }
 
 // ─── Recorder events ────────────────────────────────────────────────────────
@@ -391,12 +448,15 @@ function recordHookEvent(db, sessionId, event) {
           addEvent(db, row.id, 'stale-start-ignored', `launch ${event.launch ?? '?'} seq ${seq ?? '-'}`);
           break;
         }
+        const identity = {};
         if (event.nativeSessionId && event.nativeSessionId !== row.native_session_id) {
           if (row.native_session_id) addEvent(db, row.id, 'native-session-changed', `${row.native_session_id} -> ${event.nativeSessionId}`);
-          updateSession(db, row.id, { native_session_id: event.nativeSessionId });
+          // If the conversation switched, its old path no longer identifies it.
+          Object.assign(identity, { native_session_id: event.nativeSessionId, transcript_path: null });
         }
-        if (event.transcriptPath) updateSession(db, row.id, { transcript_path: event.transcriptPath });
-        if (seq !== null) updateSession(db, row.id, { identity_seq: seq });
+        if (event.transcriptPath) identity.transcript_path = event.transcriptPath;
+        if (seq !== null) identity.identity_seq = seq;
+        updateSession(db, row.id, identity);
         addEvent(db, row.id, 'start', event.detail);
         break;
       }
@@ -422,7 +482,8 @@ function recordHookEvent(db, sessionId, event) {
 }
 
 module.exports = {
-  open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot,
+  open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot, routingMatches, queueMatches,
   addEvent, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor, recentPrompts, promptCount, recentEvents, recordHookEvent,
-  pendingOf, setPending, getOwner, claimOwner, releaseOwner, setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
+  pendingOf, setPending, claimPrompt, finishPrompt, getOwner, sameOwner, claimOwner, releaseOwner,
+  setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
 };
