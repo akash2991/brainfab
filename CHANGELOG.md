@@ -21,6 +21,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Codex telemetry validates the registry's `sessionEndTimeout` and the generated native handler before writing. The Pi bootstrap checks the refreshed personal profile before another removal and stops if removals make no progress or reach the attempt limit.
 - FAC-57 — Preflight refuses differently cased spellings of a shared settings parent before a partial pull. Onboarding skips adapters without a compatible local probe fixture, leaves delivery unverified, and still fails when a supported probe is broken.
 - FAC-57 — Pull refuses a staged telemetry registry or pinned runtime that disagrees with its registration plan. Onboarding probes compatible tool-failure mappings without changing target-code consent or its independent release-pin check.
+- FAC-57 — Pi failed or aborted compaction clears the pending idle gap without counting a completion or recording compaction content. Pull and onboarding reject incomplete `sessionStart` contracts. Continuation-based prompt summaries and coverage require a usable native `Stop` for invocation-derived prompts and keep direct input signals.
 
 ## 2.1.1 - 2026-12-21
 

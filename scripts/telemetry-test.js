@@ -367,6 +367,42 @@ test('Antigravity reconciles continuation stops rather than inventing prompts, t
   assert.ok(install.coverage(harnesses.antigravity).reports.includes('prompt proxy (when turn boundaries are known)'));
 });
 
+test('continuation prompt proxies require the native Stop mapping; direct prompts stay measurable', t => {
+  const events = { PreInvocation: 'invoke', PostToolUse: 'tool' };
+  const derived = {
+    'invoke-only': { ...harnesses.antigravity, events },
+    'unusable-stop': { ...harnesses.antigravity, events: { ...events, OtherStop: 'turn.end' } },
+    'direct-only': { ...harnesses.antigravity, events: { ...events, UserPromptSubmit: 'prompt' } },
+    mixed: { ...harnesses.antigravity, events: { ...events, Stop: 'turn.end', UserPromptSubmit: 'prompt' } },
+  };
+  t.mock.getter(core, 'REGISTRY', () => ({ harnesses: { ...harnesses, ...derived } }));
+  const summary = (name, samples) => summarize(samples.map(([hookEventName, fields], i) => ({
+    t: new Date(i * 1000).toISOString(), ...core.normalize(name, { hookEventName, conversationId: 'test', ...fields }, derived[name]),
+  })))[0];
+  const invocation = ['PreInvocation'];
+  const prompt = ['UserPromptSubmit'];
+  const stop = ['Stop', { executionNum: 0, continuationActive: false, fullyIdle: true }];
+  for (const name of ['invoke-only', 'unusable-stop']) {
+    const row = summary(name, name === 'unusable-stop' ? [invocation, ['OtherStop'], invocation] : [invocation, invocation, invocation]);
+    for (const key of ['prompts', 'turns', 'promptGapMs']) assert.equal(Object.hasOwn(row, key), false, `${name}: ${key}`);
+    const { reports, missing } = install.coverage(derived[name]);
+    assert.ok(missing.includes('prompts'));
+    assert.ok(!reports.some(label => label.startsWith('prompt')));
+  }
+  const direct = summary('direct-only', [invocation, prompt, invocation, prompt, invocation]);
+  assert.equal(direct.prompts, 2);
+  assert.equal(Object.hasOwn(direct, 'promptGapMs'), false);
+  const directAndStops = summary('mixed', [prompt, invocation, invocation, stop]);
+  assert.deepEqual([directAndStops.prompts, directAndStops.turns], [1, 1]);
+  const uncertain = summary('mixed', [prompt, invocation, ['Stop'], prompt]);
+  assert.equal(uncertain.prompts, 2);
+  assert.equal(Object.hasOwn(uncertain, 'promptGapMs'), false);
+  for (const name of ['direct-only', 'mixed']) {
+    const { reports } = install.coverage(derived[name]);
+    assert.deepEqual(reports.filter(label => label.startsWith('prompt')), ['prompts']);
+  }
+});
+
 test('Antigravity uses only its explicit native error string for tool outcomes', () => {
   const at = seconds => new Date(seconds * 1000).toISOString();
   const agy = (seconds, command, fields) => ({ t: at(seconds), ...core.normalize('antigravity', {
@@ -1651,6 +1687,40 @@ test('manual Pi compaction discards only the pending idle gap', () => {
   assert.deepEqual([afterNextSettledRun.prompts, afterNextSettledRun.compactions, afterNextSettledRun.turns, afterNextSettledRun.promptGapMs], [3, 1, 3, 2000]);
 });
 
+test('Pi failed and aborted compaction boundaries are content-free and discard only the open idle gap', t => {
+  const cwd = checkoutFixture();
+  const prepareRecord = core.prepareRecord;
+  t.mock.method(core, 'prepareRecord', (name, payload, options) => prepareRecord(name, payload, {
+    ...options, env: { AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' },
+  }));
+  for (const aborted of [false, true]) {
+    const handlers = {}, events = [];
+    const ctx = { cwd, isIdle: () => true, sessionManager: { getSessionId: () => 'compact-boundary' } };
+    piExtension({ on: (name, callback) => { handlers[name] = callback; } }, {
+      createWriter: () => ({ enqueue: ({ event }) => events.push({ ...event, t: new Date(events.length * 1000).toISOString() }) }),
+    });
+    const settle = () => handlers.agent_settled({ aborted: false }, ctx);
+    const input = () => handlers.input({}, ctx);
+    handlers.session_compact({ reason: 'manual' }, ctx);
+    settle(); input(); settle();
+    handlers.session_compact_failed({ reason: 'manual', aborted, errorMessage: aborted ? undefined : 'PRIVATE_COMPACT_ERROR',
+      text: 'PRIVATE_INSTRUCTIONS', compactionEntry: { summary: 'PRIVATE_SUMMARY' } }, ctx);
+    input();
+    const boundary = events[4];
+    assert.deepEqual([boundary.event, boundary.session], ['compact.failed', 'compact-boundary']);
+    for (const key of ['reason', 'aborted', 'errorMessage', 'promptChars', 'compactionEntry', 'ok']) {
+      assert.equal(Object.hasOwn(boundary, key), false, key);
+    }
+    assert.doesNotMatch(JSON.stringify(events), /PRIVATE_/);
+    const [interrupted] = summarize(events);
+    assert.deepEqual([interrupted.prompts, interrupted.compactions, interrupted.turns, interrupted.promptGapMs], [2, 1, 2, 1000]);
+    settle(); input();
+    const [settled] = summarize(events);
+    assert.deepEqual([settled.prompts, settled.compactions, settled.turns, settled.promptGapMs], [3, 1, 3, 2000]);
+  }
+  assert.ok(install.coverage(harnesses.pi).reports.includes('failed or aborted compaction boundaries'));
+});
+
 test('a session summary counts what happened, times the waits, and leaves out what its harness cannot report', () => {
   const at = seconds => new Date(Date.parse('2026-12-06T10:00:00Z') + seconds * 1000).toISOString();
   const parent = { harness: 'claude', session: 'parent', pane: 'w1:p1', tab: 'w1:t1', project: '/p', ticket: 'FAC-1' };
@@ -2212,6 +2282,53 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
     assert.match(out.stdout, /skipped.*--allow-target-code/);
     assert.deepEqual(treeSnapshot(target), before);
   }
+});
+
+test('pull and onboard reject incomplete sessionStart contracts before any target writes', () => {
+  const brain = brainFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const original = readJson(sourceRegistry);
+  const initialized = cli(brain, ['pull', '--target', target]);
+  assert.equal(initialized.status, 0, initialized.stderr);
+  const error = /sessionStart must define a native field name and fresh and reopen arrays of strings/;
+  for (const [name, sessionStart] of [
+    ['claude', null], ['claude', ['source', 'startup', 'resume']],
+    ['claude', { field: 'source', fresh: ['startup'] }], ['claude', { field: 'source', reopen: [] }],
+    ['claude', { field: 'source', fresh: 'startup', reopen: [] }],
+    ['claude', { field: 'meta..source', fresh: ['startup'], reopen: [] }],
+    ['claude', { field: 123, fresh: ['startup'], reopen: [] }],
+    ['pi', { field: 'reason', fresh: ['new'], reopen: ['resume', 2] }],
+  ]) {
+    const registry = structuredClone(original);
+    registry.harnesses[name].sessionStart = sessionStart;
+    writeJson(sourceRegistry, registry);
+    writeJson(installedRegistry, registry);
+    const before = treeSnapshot(target);
+    assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
+    for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
+      const out = cli(brain, [...args, '--target', target]);
+      assert.equal(out.status, 2, out.stderr);
+      assert.match(out.stderr, error);
+      assert.equal(out.stdout, '');
+      assert.deepEqual(treeSnapshot(target), before, 'leave installed runtime, install state, and all settings untouched');
+    }
+  }
+  const omission = structuredClone(original);
+  delete omission.harnesses.claude.sessionStart;
+  writeJson(sourceRegistry, omission);
+  const update = cli(brain, ['pull', '--target', target]);
+  assert.equal(update.status, 0, update.stderr);
+  const onboard = cli(brain, ['onboard', 'claude', '--target', target]);
+  assert.equal(onboard.status, 0, onboard.stderr);
+  assert.match(onboard.stdout, /hooks: .* already registered/);
+  const payload = { hook_event_name: 'SessionStart', session_id: 'valid-start', meta: { source: 'startup' } };
+  const normalized = core.normalize('claude', payload, omission.harnesses.claude);
+  assert.equal(normalized.event, 'session.start');
+  assert.equal(Object.hasOwn(normalized, 'sessionOrigin'), false);
+  omission.harnesses.claude.sessionStart = { field: 'meta.source', fresh: ['startup'], reopen: [] };
+  assert.doesNotThrow(() => install.planTelemetry(target, { registry: omission, only: 'claude' }));
+  assert.equal(core.normalize('claude', payload, omission.harnesses.claude).sessionOrigin, 'fresh');
 });
 
 test('registration adds only its own entries, keeps everything else, and is stable when repeated', () => {

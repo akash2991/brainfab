@@ -47,6 +47,17 @@ function reports(harness) {
   return new Set(Object.values(core.REGISTRY.harnesses[harness]?.events || {}));
 }
 
+// normalize attaches execution/continuation metadata only to the native Stop mapped to turn.end.
+function hasContinuationStop(entry) {
+  return entry?.stopContinuations === true && Object.hasOwn(entry.events || {}, 'Stop') && entry.events.Stop === 'turn.end';
+}
+
+function promptSignal(entry, kinds) {
+  if (kinds.has('prompt')) return 'direct'; // Prefer direct prompts over a proxy, not both.
+  if (kinds.has('invoke') && (entry?.stopContinuations !== true || hasContinuationStop(entry))) return 'invoke';
+  return undefined;
+}
+
 function isSameProcessCompaction(event, entry) {
   // The native source is retained even in historical records marked `sessionOrigin: reopen`.
   // Both Claude and Codex (including --like adapters) declare `source: compact` in sessionStart.
@@ -186,8 +197,8 @@ function observePiRun(session, event, at) {
   } else if (event.event === 'prompt') {
     if (event.inputIdle !== true) session.idleSince = null;
     countPrompt(session, at);
-  } else if (['run.start', 'session.start', 'session.end', 'turn.end', 'compact'].includes(event.event)) {
-    // Manual compaction can run without agent_start. Legacy agent_end can also invalidate idle, never establish it.
+  } else if (['run.start', 'session.start', 'session.end', 'turn.end', 'compact', 'compact.failed'].includes(event.event)) {
+    // Manual compaction can run without agent_start, even if it fails. Legacy agent_end can invalidate idle, never establish it.
     session.idleSince = null;
   }
 }
@@ -198,7 +209,7 @@ function observeExecution(session, event, at) {
   const state = session.continuations;
   if (state.unknown) return;
   if (event.event === 'invoke') {
-    state.firstInvocation ??= at;
+    if (session.promptSignal === 'invoke') state.firstInvocation ??= at;
     return;
   }
   if (event.event !== 'turn.end') return;
@@ -242,13 +253,15 @@ function summarize(events) {
     let s = sessions.get(key);
     if (!s) {
       const known = reports(event.harness);
+      const continuationStop = hasContinuationStop(entry);
       s = { session: event.session, harness: event.harness, start: at, end: at,
-        idleSince: null, blockedSince: null, awaitingPrompt: true, occupancy: [] };
+        idleSince: null, blockedSince: null, awaitingPrompt: true, occupancy: [], promptSignal: promptSignal(entry, known) };
       if (known.has('session.end') && !separateSubagentSessions) s.ended = false;
-      if (known.has('prompt') || known.has('invoke')) s.prompts = 0;
-      if (known.has('turn.end') || (separateSubagentSessions && known.has('subagent.stop'))) s.turns = 0;
+      if (s.promptSignal) s.prompts = 0;
+      if (entry?.stopContinuations === true ? continuationStop
+        : known.has('turn.end') || (separateSubagentSessions && known.has('subagent.stop'))) s.turns = 0;
       if (Object.hasOwn(s, 'prompts') && Object.hasOwn(s, 'turns')) s.promptGapMs = 0;
-      if (entry?.stopContinuations === true && known.has('turn.end')) s.continuations = { attempt: null, firstInvocation: null };
+      if (continuationStop) s.continuations = { attempt: null, firstInvocation: null };
       if (known.has('tool') || known.has('tool.fail')) {
         Object.assign(s, { tools: 0, acts: {}, skills: [] });
         if (hasToolOutcomeSignal(entry)) Object.assign(s, { toolFails: 0, testFails: 0 });
@@ -294,8 +307,11 @@ function summarize(events) {
       s.blockedSince = null;
     }
     if (piRun) observePiRun(s, event, at);
-    else if (s.continuations) observeExecution(s, event, at);
-    else if (event.event === 'prompt' || (event.event === 'invoke' && s.awaitingPrompt)) countPrompt(s, at);
+    else {
+      if (s.continuations) observeExecution(s, event, at);
+      if ((s.promptSignal === 'direct' && event.event === 'prompt') ||
+          (s.promptSignal === 'invoke' && !s.continuations && event.event === 'invoke' && s.awaitingPrompt)) countPrompt(s, at);
+    }
     if (stopHookContinuations && !sharedChild && (processStart || ['prompt', 'session.end'].includes(event.event))) s.firstStopSeen = false;
     if (ownTurnEnd && !s.continuations) {
       if (stopHookContinuations) {
@@ -354,14 +370,17 @@ function summarize(events) {
       const { unknown, firstInvocation } = s.continuations;
       if (unknown) delete s.turns;
       // Do not guess that an invocation still awaiting its Stop is a new prompt.
-      if (unknown || firstInvocation !== null) { delete s.prompts; delete s.promptGapMs; }
+      if (unknown || firstInvocation !== null) {
+        if (s.promptSignal === 'invoke') delete s.prompts;
+        delete s.promptGapMs;
+      }
     }
     if (s.unprovenTurns) delete s.turns;
     if (!s.ticket && s.tabTicket) { s.ticket = s.tabTicket; s.ticketFrom = 'tab'; }
     if (!s.persona && s.tabPersona) { s.persona = s.tabPersona; s.personaFrom = 'tab'; }
-    for (const key of ['idleSince', 'blockedSince', 'awaitingPrompt', 'occupancy', 'changedPane', 'childLifecycle', 'seenTurns', 'continuations', 'firstStopSeen', 'unprovenTurns', 'tabTicket', 'tabPersona']) delete s[key];
+    for (const key of ['idleSince', 'blockedSince', 'awaitingPrompt', 'occupancy', 'promptSignal', 'changedPane', 'childLifecycle', 'seenTurns', 'continuations', 'firstStopSeen', 'unprovenTurns', 'tabTicket', 'tabPersona']) delete s[key];
   }
   return list.sort((a, b) => b.end - a.end);
 }
 
-module.exports = { load, summarize, reports };
+module.exports = { load, summarize, reports, hasContinuationStop, promptSignal };

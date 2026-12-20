@@ -18,6 +18,7 @@ const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWri
 const { validateManagedRelPath } = require('./install-paths');
 const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
 const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
+const { hasContinuationStop, promptSignal } = require('../../runtime/telemetry/read.cjs');
 
 const TELEMETRY_PATH = '.agent-brain/telemetry';
 const SOURCE_PATH = 'runtime/telemetry';
@@ -155,6 +156,16 @@ function validateEventMap(name, entry) {
   }
 }
 
+function validateSessionStart(name, entry) {
+  if (!Object.hasOwn(entry, 'sessionStart')) return;
+  const start = entry.sessionStart;
+  const strings = key => Object.hasOwn(start, key) && Array.isArray(start[key]) && [...start[key]].every(value => typeof value === 'string');
+  if (!isObject(start) || !Object.hasOwn(start, 'field') || typeof start.field !== 'string' ||
+      !/^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(start.field) || !strings('fresh') || !strings('reopen')) {
+    throw new Error(`Harness ${name} sessionStart must define a native field name and fresh and reopen arrays of strings`);
+  }
+}
+
 function validateCodexSessionEndTimeout(name, entry) {
   if (!usesCodexSchema(name, entry) || !Object.hasOwn(entry, 'sessionEndTimeout')) return;
   if (!Number.isSafeInteger(entry.sessionEndTimeout) || entry.sessionEndTimeout < 0) {
@@ -184,6 +195,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
     assertDistinctConfig(entry.config, configs, spellings);
     configs.add(entry.config);
     validateEventMap(name, entry);
+    validateSessionStart(name, entry);
     validateCodexSessionEndTimeout(name, entry);
   }
   return { file, registry, fingerprint: createHash('sha256').update(bytes).digest('hex') };
@@ -597,6 +609,7 @@ function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registr
     if (only && name !== only) continue;
     const merge = mergeFor(name, entry.format);
     validateEventMap(name, entry);
+    validateSessionStart(name, entry);
     validateCodexSessionEndTimeout(name, entry);
     const file = path.join(installRoot, entry.config);
     const current = readProjectedSettings(scope, projected, file, {}, usesCodexSchema(name, entry) ? parseCodexHookSettings : undefined);
@@ -833,7 +846,9 @@ const CANONICAL = {
 
 function coverage(entry) {
   const kinds = new Set(Object.values(entry.events));
-  if (kinds.has('invoke')) kinds.add('prompt');
+  const signal = promptSignal(entry, kinds);
+  if (signal === 'invoke') kinds.add('prompt');
+  if (entry.stopContinuations === true && !hasContinuationStop(entry)) kinds.delete('turn.end');
   if (kinds.has('compact.completed')) kinds.add('compact');
   if (kinds.has('tool.fail')) kinds.add('tool');
   if (kinds.has('tool') && hasToolOutcomeSignal(entry)) kinds.add('toolOutcome');
@@ -842,9 +857,10 @@ function coverage(entry) {
     delete labels['turn.end'];
     labels['run.start'] = 'run starts';
     labels['run.settled'] = 'settled runs (Pi 1.10.0+)';
+    if (kinds.has('compact.failed')) labels['compact.failed'] = 'failed or aborted compaction boundaries';
   }
   if (entry.toolOutcome === 'isError') labels.toolOutcome = 'final reported tool status';
-  if (entry.stopContinuations === true) labels.prompt = 'prompt proxy (when turn boundaries are known)';
+  if (signal === 'invoke' && entry.stopContinuations === true) labels.prompt = 'prompt proxy (when turn boundaries are known)';
   if (entry.separateSubagentSessions === true) {
     labels['subagent.start'] = 'child session starts';
     labels['session.end'] = 'root session shutdown';

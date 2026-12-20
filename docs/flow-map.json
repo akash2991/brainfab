@@ -1360,7 +1360,7 @@
       "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
       "steps": [
         [
-          "Before planning a write, require an implemented hook format, a supported canonical event map, and a merged settings object; use the Pi adapter's event contract, including required shutdown",
+          "Before planning a write, require an implemented hook format, valid event and optional session-start mappings, and a merged settings object; use the Pi adapter's event contract, including required shutdown",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
@@ -1468,13 +1468,13 @@
           ""
         ],
         [
-          "Count Pi completions only from final settlement and time gaps only to idle input; compaction discards the pending idle gap without resetting measured totals",
+          "Count Pi completions only from final settlement and time gaps only to idle input; successful, failed or aborted compaction drops the open gap without resetting totals or counting a failure as a completion",
           "det",
           "runtime/telemetry/read.cjs",
           ""
         ],
         [
-          "Reconcile Antigravity continuations independently from idle gaps; start a gap only when the latest Stop explicitly reports fullyIdle",
+          "Require usable native Stop mappings for continuation prompt proxies, prefer direct prompts, and start an Antigravity idle gap only when the latest Stop reports fullyIdle",
           "det",
           "runtime/telemetry/read.cjs",
           ""

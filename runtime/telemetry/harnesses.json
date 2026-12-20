@@ -102,6 +102,7 @@
         "agent_start": "run.start",
         "agent_settled": "run.settled",
         "session_compact": "compact",
+        "session_compact_failed": "compact.failed",
         "session_shutdown": "session.end"
       },
       "notes": [

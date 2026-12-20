@@ -9,7 +9,7 @@ const path = require('node:path');
 const supportedEvents = new Map([
   ['session_start', 'session.start'], ['input', 'prompt'], ['tool_execution_end', 'tool'],
   ['agent_start', 'run.start'], ['agent_settled', 'run.settled'], ['session_compact', 'compact'],
-  ['session_shutdown', 'session.end'],
+  ['session_compact_failed', 'compact.failed'], ['session_shutdown', 'session.end'],
 ]);
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
 const ownObject = (object, key) => isObject(object) && Object.hasOwn(object, key) && isObject(object[key]) ? object[key] : undefined;
@@ -53,11 +53,9 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
         if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return undefined;
         let session;
         try { session = ctx?.sessionManager?.getSessionId?.(); } catch { session = undefined; }
-        const metadata = prepareRecord('pi', {
-          event: native,
-          sessionId: typeof session === 'string' ? session : undefined,
-          cwd,
-          model: ctx?.model?.id,
+        const payload = { event: native, sessionId: typeof session === 'string' ? session : undefined, cwd, model: ctx?.model?.id };
+        // Failure and abort are the same timing boundary. Do not inspect the compaction payload.
+        if (native !== 'session_compact_failed') Object.assign(payload, {
           text: typeof event?.text === 'string' ? event.text : undefined,
           source: event?.source,
           inputIdle: native === 'input' ? ctx.isIdle?.() : undefined,
@@ -67,7 +65,8 @@ module.exports = function factoryTelemetry(pi, { createWriter } = {}) {
           input,
           isError: event?.isError,
           reason: event?.reason,
-        }, { entry });
+        });
+        const metadata = prepareRecord('pi', payload, { entry });
         if (metadata) writer.enqueue({ event: metadata, now, store: path.resolve(storeDir()) });
       } catch { /* telemetry never fails a Pi event */ }
       return undefined;
