@@ -439,7 +439,7 @@ function formatConflicts(conflicts) {
     'agent-brain pull refused because these paths need reconciliation:',
     ...conflicts.map(c => `  - ${c}`),
     '',
-    'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then rerun agent-brain pull. No files were changed.'
+    'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then retry the pull. No files were changed.'
   ].join('\n');
 }
 
@@ -480,7 +480,7 @@ function installStatus(options = {}) {
   const available = readBrainVersion(sourceRoot);
   const state = readState(targetRoot);
   if (!state.present) {
-    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun: agent-brain pull` };
+    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun the same CLI with pull instead of status (omit --check)` };
   }
   const modified = [];
   const merged = [];
@@ -514,7 +514,7 @@ function installStatus(options = {}) {
   ];
   if (drift.kind === 'same') lines.push('up to date');
   else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from; a pull would downgrade it`);
-  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}; run agent-brain pull to update`);
+  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}; run the same CLI with pull instead of status (omit --check) to update`);
   const dropped = drift.kind === 'downgrade' ? downgradeRange(targetRoot, state, available) : { sections: [], note: null };
   if (dropped.sections.length) lines.push(`\nthe downgrade would remove:\n\n${formatSections(dropped.sections)}`);
   if (dropped.note) lines.push(dropped.note);

@@ -27,7 +27,7 @@ npx brainfab status
 ```text
 installed: 1.2.0
 available: 1.4.1
-behind: a minor update; run agent-brain pull to update
+behind: a minor update; run the same CLI with pull instead of status (omit --check) to update
 
 changes since 1.2.0:
 
