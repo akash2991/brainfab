@@ -1280,9 +1280,9 @@ const commands = {
           return launchResult(id, 'started', launched);
         }
         if (needsBrief) {
-          // Start the same id fresh. For Pi, let startup fill the new path;
-          // keep the deleted path only in the snapshot for fencing and rollback.
-          const restart = row.harness === 'pi' ? { ...row, transcript_path: null } : row;
+          // Start the same id fresh with an empty path slot for startup.
+          // Keep the deleted path in the original snapshot for fencing and rollback.
+          const restart = { ...row, transcript_path: null };
           let launched;
           try {
             launched = launch(db, file, restart, { before: row, owner, resume: false, request, prompts: brief(row, alreadyHeld ? 'Continue from the held messages below.' : request,

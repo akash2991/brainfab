@@ -1044,25 +1044,28 @@ test('a resume --request whose record cannot be restored names resume without --
 
 // The fake start invokes the real recorder with the staged launch environment.
 function startupHook(t, id, fields, snapshotFile) {
-  const script = path.join(t.dir, 'startup.js');
+  const script = path.join(t.dir, `startup-${crypto.randomUUID()}.js`);
   fs.writeFileSync(script, `
     const assert = require('node:assert');
+    const fs = require('node:fs');
     const { spawnSync } = require('node:child_process');
     const store = require(${JSON.stringify(path.join(SCRIPTS, 'store.js'))});
     const db = store.open(process.env.ORCHESTRATOR_DB);
     const row = store.getSession(db, ${id});
     db.close();
     const snapshotFile = ${JSON.stringify(snapshotFile)};
-    if (snapshotFile) require('node:fs').writeFileSync(snapshotFile, JSON.stringify(row));
+    if (snapshotFile) fs.writeFileSync(snapshotFile, JSON.stringify(row));
     const fields = ${JSON.stringify(fields)};
     if (!fields) process.exit(0);
+    const { panes } = JSON.parse(fs.readFileSync(process.env.FAKE_HERDR_STATE, 'utf8'));
+    const pane = panes[row.pane_id];
+    const launchEnv = Object.fromEntries(pane.env.map(entry => entry.match(/^([^=]+)=(.*)$/s).slice(1)));
     const native = fields.nativeSessionId ?? row.native_session_id;
     const input = row.harness === 'claude' ? {
       hook_event_name: 'SessionStart', session_id: native, transcript_path: fields.transcriptPath,
-    } : { kind: 'start', launch: row.launch_token, seq: 1, ...fields, nativeSessionId: native };
-    const hook = spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook', row.harness], {
-      env: { ...process.env, ORCHESTRATOR_SESSION: String(row.id), ORCHESTRATOR_LAUNCH: row.launch_token, HERDR_PANE_ID: row.pane_id },
-      input: JSON.stringify(input),
+    } : { kind: 'start', launch: launchEnv.ORCHESTRATOR_LAUNCH, seq: 1, ...fields, nativeSessionId: native };
+    const hook = spawnSync(launchEnv.ORCHESTRATOR_NODE, [launchEnv.ORCHESTRATOR_CLI, 'hook', row.harness], {
+      env: { ...process.env, ...launchEnv, HERDR_PANE_ID: pane.pane_id }, input: JSON.stringify(input),
     });
     assert.strictEqual(hook.status, 0);
   `);
@@ -1465,6 +1468,121 @@ test('a failed same-ID Pi restart restores the deleted path and prior queue afte
     assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
   } finally { t.cleanup(); }
 });
+
+function missingClaudeTranscript(t) {
+  ok(t.run(['start']));
+  const previous = path.join(t.dir, 'previous.jsonl');
+  fs.writeFileSync(previous, '{}\n');
+  t.patchHerdr(s => { s.onStart = startupHook(t, 1, { transcriptPath: previous }); });
+  const first = json(t.run(['new', '--json', '--harness', 'claude', '--persona', 'scout', '--title', 'Site', '--request', 'Initial', '--reason', 'r']));
+  assert.strictEqual(t.row(1).transcript_path, previous);
+  fs.rmSync(previous);
+  t.patchHerdr(s => { delete s.panes[first.pane_id]; });
+  ok(t.run(['reconcile']));
+  const replacement = path.join(t.dir, 'replacement.jsonl');
+  fs.writeFileSync(replacement, '{}\n');
+  const snapshot = path.join(t.dir, 'restart-staged.json');
+  const start = startupHook(t, 1, { transcriptPath: replacement }, snapshot);
+  const replaceAndBack = [path.join(t.dir, 'other.jsonl'), replacement]
+    .map(transcriptPath => startupHook(t, 1, { transcriptPath })).join(' && ');
+  return { replacement, start, replaceAndBack, staged: () => JSON.parse(fs.readFileSync(snapshot, 'utf8')) };
+}
+
+for (const superseded of [false, true]) {
+  test(`a same-ID Claude restart ${superseded ? 'holds the brief after a path ABA during persona delivery' : 'records its new path and delivers persona then brief once'}`, () => {
+    const t = setup();
+    try {
+      const { replacement, start, replaceAndBack, staged } = missingClaudeTranscript(t);
+      const id = t.row(1).native_session_id;
+      const from = t.trace().length;
+      t.patchHerdr(s => {
+        s.onStart = start;
+        if (superseded) s.onPromptWait = replaceAndBack;
+      });
+      const out = json(t.run(['resume', 'S1', '--json', '--request', 'Unique restart request', '--reason', 'r']));
+      const stage = staged();
+      const row = t.row(1);
+      assert.strictEqual(stage.transcript_path, null, 'startup must see an empty path slot');
+      assert.strictEqual(row.transcript_path, replacement);
+      assert.strictEqual(row.native_session_id, id);
+      assert.strictEqual(row.routing_rev, stage.routing_rev + (superseded ? 2 : 0));
+      assert.deepStrictEqual(t.herdrState().panes[out.pane_id].args.slice(0, 2), ['--session-id', id]);
+      const [persona, brief] = store.pendingOf(stage);
+      assert.match(persona.text, /^\/brain scout/);
+      assert.strictEqual(brief.request, 'Unique restart request');
+      const calls = t.trace().slice(from);
+      assert.deepStrictEqual(calls.filter(([, verb]) => verb === 'prompt').map(([, , pane, text]) => [pane, withoutReceipt(text)]),
+        (superseded ? [persona] : [persona, brief]).map(entry => [out.pane_id, entry.text]));
+      assert.ok(calls.every(([, verb]) => verb !== 'close'));
+      assert.strictEqual(out.action, superseded ? 'waiting' : 'restarted');
+      if (superseded) {
+        assert.strictEqual(out.waiting, 'route-changed');
+        assert.deepStrictEqual(store.pendingOf(row), [brief], 'the stale launch cannot claim the brief');
+        assert.strictEqual(row.pending_rev, stage.pending_rev + 2, 'only the persona claim was opened and settled');
+      } else {
+        assert.strictEqual(row.pending, null);
+      }
+    } finally { t.cleanup(); }
+  });
+}
+
+for (const outcome of ['confirmed missing', 'path ABA', 'unverified absence']) {
+  test(`a failed same-ID Claude restart after SessionStart: ${outcome}`, () => {
+    const t = setup();
+    try {
+      const { replacement, start, replaceAndBack, staged } = missingClaudeTranscript(t);
+      const priorMessage = '[orchestrator S1] Previously held';
+      t.patchRow(1, { pending: JSON.stringify([held(priorMessage)]) });
+      const before = t.row(1);
+      const from = t.trace().length;
+      const request = 'Unique restart request';
+      const args = ['resume', 'S1', '--json', '--request', request, '--reason', 'r'];
+      t.patchHerdr(s => {
+        s.failStart = 'failed';
+        s.onStart = outcome === 'path ABA' ? `${start} && ${replaceAndBack}` : start;
+        if (outcome === 'unverified absence') s.failPaneGetFor = 'w1:p2';
+      });
+      const failed = t.run(args);
+      const stage = staged();
+      const after = t.row(1);
+      assert.strictEqual(failed.status, 1);
+      assert.strictEqual(stage.transcript_path, null);
+      assert.deepStrictEqual(Object.keys(t.herdrState().panes), ['w1:p0'], 'fake start removed the attempted worker pane');
+      assert.deepStrictEqual(t.trace().at(-1), ['pane', 'get', stage.pane_id], 'only an exact lookup can authorize restore');
+      assert.ok(t.trace().slice(from).every(([, verb]) => verb !== 'prompt' && verb !== 'close'));
+
+      if (outcome !== 'confirmed missing') {
+        assert.match(failed.stderr, outcome === 'path ABA' ? /routing record or its owner changed/ : /was not confirmed gone/);
+        assert.doesNotMatch(failed.stderr, /Nothing changed|Retry resume/);
+        for (const key of ['native_session_id', 'launch_token', 'launches', 'pane_id', 'tab_id', 'pending', 'pending_rev']) {
+          assert.strictEqual(after[key], stage[key], key);
+        }
+        assert.strictEqual(after.transcript_path, replacement);
+        assert.strictEqual(after.routing_rev, stage.routing_rev + (outcome === 'path ABA' ? 2 : 0));
+        return;
+      }
+
+      assert.match(failed.stderr, /Nothing changed[\s\S]*Retry resume S1 with the same --request/);
+      assert.strictEqual(t.events(1).filter(kind => kind === 'start').length, 2, 'the recorder ran during the failed start');
+      for (const key of ['native_session_id', 'transcript_path', 'launch_token', 'launch_pane_id', 'launches', 'identity_seq',
+        'pending', 'pane_id', 'tab_id', 'agent_name']) {
+        assert.strictEqual(after[key], before[key], key);
+      }
+      t.patchHerdr(s => { s.failStart = null; s.onStart = start; });
+      const retry = json(t.run(args));
+      assert.strictEqual(retry.action, 'restarted');
+      const retried = t.row(1);
+      assert.notStrictEqual(retried.launch_token, stage.launch_token, 'the failed attempt token cannot authorize its retry');
+      assert.strictEqual(retried.launches, before.launches + 1);
+      assert.strictEqual(retried.transcript_path, replacement);
+      assert.strictEqual(retried.pending, null);
+      const calls = t.trace().slice(from).filter(([, verb]) => verb === 'prompt');
+      assert.strictEqual(calls.length, 2, 'one persona prompt and one brief on retry');
+      const texts = calls.map(call => withoutReceipt(call[3])).join('\n');
+      for (const text of [request, priorMessage]) assert.strictEqual(texts.split(text).length - 1, 1, text);
+    } finally { t.cleanup(); }
+  });
+}
 
 test('a tab waiting on the user keeps its brief held; a failed start keeps it for the retry', () => {
   const t = setup();

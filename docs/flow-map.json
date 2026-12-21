@@ -932,7 +932,7 @@
           ""
         ],
         [
-          "Prepare Claude settings before staging; stage a same-ID Pi restart with no transcript path, retaining the old path for rollback. Record the new launch and any parent supersession on the same owner claim and route, then issue agent start outside the lock",
+          "Prepare Claude settings before staging. On a fresh same-ID Claude or Pi restart of a missing transcript, stage no path so startup can record the new one; retain the original snapshot for fencing and rollback. Record the new launch and any parent supersession on the same owner claim and route, then issue agent start outside the lock",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
