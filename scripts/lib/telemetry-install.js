@@ -620,18 +620,34 @@ function assertSettingsParents(root, file) {
 // The pinned launcher supplies its own registry entry. Replacing the installed registry
 // does not retire an old declaration if its runtime pins still match. For a placement the
 // incoming plan no longer owns, refuse rather than removing a handler or shifting its neighbors.
-function assertNoRetiredPinnedHooks(target, incoming, scope) {
-  assertSettingsParents(target, path.join(target, TELEMETRY_PATH, 'harnesses.json'));
-  // Only prior pinned placement is relevant. The valid incoming registry can repair
-  // malformed legacy event maps, coverage metadata and other unrelated fields.
-  const prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: true });
-  if (!prior) return;
+function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
+  const rel = `${TELEMETRY_PATH}/harnesses.json`;
+  const file = path.join(target, rel);
+  const recorded = installedFiles.get(rel);
+  const previouslyInstalled = recorded || [...installedFiles.keys()].some(key => key.startsWith(`${TELEMETRY_PATH}/`));
+  const recovery = cause => new Error(`Cannot verify the installed telemetry registry at ${file}. Restore the matching ${rel}${recorded ? '' : ' and its original install state'} from the project's last good install, then retry. Do not delete install state or substitute the incoming registry. No files were changed.`, { cause });
+  let prior;
+  try {
+    assertSettingsParents(target, file);
+    prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: !previouslyInstalled });
+  } catch (error) {
+    if (previouslyInstalled) throw recovery(error);
+    throw error;
+  }
+  if (!prior) return; // A genuine first install or 2.x upgrade need not have a telemetry registry.
+  if (previouslyInstalled && prior.fingerprint !== recorded?.sha256) throw recovery();
+  // Only pinned placement evidence matters here; unrelated legacy fields are validated in the incoming registry.
   for (const [name, entry] of Object.entries(prior.registry.harnesses)) {
     if (!usesPinnedLauncher(name, entry)) continue;
-    if (!isObject(entry) || !HARNESS_NAME.test(name) || !LAYOUTS.has(entry.layout) || entry.layout === 'config-dir' || !['', '{}'].includes(entry.stdout)) {
-      throw new Error(`Cannot verify a prior pinned telemetry launcher placement in ${prior.file}. Review the registry before pulling.`);
+    try {
+      if (!isObject(entry) || !HARNESS_NAME.test(name) || !LAYOUTS.has(entry.layout) || entry.layout === 'config-dir' || !['', '{}'].includes(entry.stdout)) {
+        throw new Error(`Cannot verify a prior pinned telemetry launcher placement in ${prior.file}. Review the registry before pulling.`);
+      }
+      validateConfigPath(entry.config, `Prior pinned harness ${name} config`, name, entry);
+    } catch (error) {
+      if (previouslyInstalled) throw recovery(error);
+      throw error;
     }
-    validateConfigPath(entry.config, `Prior pinned harness ${name} config`, name, entry);
     const next = Object.hasOwn(incoming.harnesses, name) ? incoming.harnesses[name] : undefined;
     if (usesPinnedLauncher(name, next) && next.config === entry.config && next.layout === entry.layout && next.stdout === entry.stdout) continue;
     const file = path.join(target, entry.config);

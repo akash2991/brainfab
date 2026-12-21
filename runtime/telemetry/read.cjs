@@ -266,8 +266,6 @@ function summarize(events, { allowUnversioned = false } = {}) {
     const startsProcess = event.event === 'session.start' && !isSameProcessCompaction(event, entry);
     const separateSubagentSessions = entry?.separateSubagentSessions === true;
     const stopHookContinuations = entry?.stopHookContinuations === true;
-    // Claude's historical `compact` events were PreCompact; never reclassify them as completions.
-    const compaction = entry?.events.PostCompact === 'compact.completed' ? 'compact.completed' : 'compact';
     const childTurnEnd = separateSubagentSessions && event.event === 'subagent.stop';
     const subagentEvent = event.event === 'subagent.start' || event.event === 'subagent.stop';
     const childLifecycle = separateSubagentSessions && subagentEvent;
@@ -294,7 +292,10 @@ function summarize(events, { allowUnversioned = false } = {}) {
       }
       if (known.has('subagent.start') && !separateSubagentSessions) s.subagents = 0;
       if (known.has('permission')) Object.assign(s, { permissions: 0, blockedMs: 0 });
-      if (known.has(compaction)) s.compactions = 0;
+      // Prefer the mapped completion kind, regardless of the native name. Historical
+      // Claude `compact` attempts must not count when explicit completion is available.
+      const compactionKind = known.has('compact.completed') ? 'compact.completed' : known.has('compact') ? 'compact' : undefined;
+      if (compactionKind) Object.assign(s, { compactionKind, compactions: 0 });
       if (known.has('turn.fail')) s.failedTurns = 0;
       sessions.set(key, s);
     }
@@ -365,7 +366,7 @@ function summarize(events, { allowUnversioned = false } = {}) {
     }
     if (event.event === 'turn.fail' && s.failedTurns !== undefined) { s.failedTurns += 1; s.idleSince = at; s.awaitingPrompt = true; }
     if (event.event === 'permission' && s.permissions !== undefined) { s.permissions += 1; if (s.blockedSince === null) s.blockedSince = at; }
-    if (event.event === compaction && s.compactions !== undefined) s.compactions += 1;
+    if (event.event === s.compactionKind) s.compactions += 1;
     if (event.event === 'subagent.start' && s.subagents !== undefined) s.subagents += 1;
     if (s.ended !== undefined) {
       if (processStart) s.ended = false; // Resume or reload keeps the previous activity totals.
@@ -413,7 +414,7 @@ function summarize(events, { allowUnversioned = false } = {}) {
     if (s.unprovenTurns) delete s.turns;
     if (!s.ticket && s.tabTicket) { s.ticket = s.tabTicket; s.ticketFrom = 'tab'; }
     if (!s.persona && s.tabPersona) { s.persona = s.tabPersona; s.personaFrom = 'tab'; }
-    for (const key of ['idleSince', 'blockedSince', 'awaitingPrompt', 'occupancy', 'promptSignal', 'changedPane', 'childLifecycle', 'seenTurns', 'continuations', 'firstStopSeen', 'unprovenTurns', 'tabTicket', 'tabPersona']) delete s[key];
+    for (const key of ['idleSince', 'blockedSince', 'awaitingPrompt', 'occupancy', 'promptSignal', 'changedPane', 'childLifecycle', 'seenTurns', 'continuations', 'firstStopSeen', 'unprovenTurns', 'tabTicket', 'tabPersona', 'compactionKind']) delete s[key];
   }
   return list.sort((a, b) => b.end - a.end);
 }

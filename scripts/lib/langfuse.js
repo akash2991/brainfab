@@ -330,11 +330,8 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
   revalidate(); // Earlier installer stages have now applied their projected settings.
   const { bootstrap } = prepareCache(target, settings, run, options);
   revalidate(); // Cache preparation may overlap a new override, settings edit or refusal.
-  for (const write of writes) {
-    applySettingsWrite(write, { beforeReplace: revalidate });
-    expected.set(write.file, { file: write.file, expected: write.fingerprint, binding: write.binding });
-  }
-  if (writes.length) revalidate();
+  // Do not activate new project tracing while the selected personal profile still has a legacy exporter.
+  // Verify the explicit bootstrap first as well; a failure must not create an opt-in on a first setup.
   if (options.worktreeBootstrap) {
     const commandOptions = { cwd: target, encoding: 'utf8', timeout: 120000, env: piEnvironment(settings.agentDir) };
     const { globalPi, ...otherRoles } = settings.snapshots;
@@ -358,7 +355,7 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
     for (let attempts = 0; remaining.length; attempts += 1) {
       if (attempts === MAX_LEGACY_PI_REMOVALS) throw new Error('Legacy Pi exporter removal reached its limit. Reconcile native Pi packages before retrying bootstrap setup.');
       const profile = mutateProfile(['remove', remaining[0]],
-        'Project tracing configured, but legacy user-level exporter removal failed. Do not claim safe worktree tracing; reconcile native Pi packages.',
+        'Legacy user-level Pi exporter removal failed before project tracing registration. Reconcile native Pi packages, then retry.',
         () => readPersonalPiProfile(target, file));
       // Pi may remove all configured versions of a package in one command. Use the
       // refreshed profile, and stop on a false success instead of repeatedly mutating it.
@@ -367,9 +364,14 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
       remaining = next;
     }
     mutateProfile(['install', bootstrap],
-      'Project tracing configured, but the explicit user-level worktree bootstrap failed. Retry --langfuse --worktree-bootstrap after native Pi reconciliation.',
+      'The explicit user-level Pi bootstrap failed before project tracing registration. Retry --langfuse --worktree-bootstrap after native Pi reconciliation.',
       () => verifyPersonalPiBootstrap(target, settings, bootstrap));
   }
+  for (const write of writes) {
+    applySettingsWrite(write, { beforeReplace: revalidate });
+    expected.set(write.file, { file: write.file, expected: write.fingerprint, binding: write.binding });
+  }
+  if (writes.length) revalidate();
   const policyNotice = markerPolicy.captureMode === 'full-content'
     ? 'Full-content consent: available prompt/response/tool JSON includes PII. Credential redaction is best effort, not a guarantee. Private durable content may retry after marker removal/downgrade; kill switches stop delivery. Limits and unavailable native fields apply.'
     : 'Metadata-only policy: new prompt/response/tool bodies are not captured. Previously consented content may still retry; kill switches stop delivery.';

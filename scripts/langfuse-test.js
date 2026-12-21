@@ -191,12 +191,23 @@ test('explicit user bootstrap installs once when one Pi removal clears both lega
   for (const [, args] of calls) assert.ok(!args.includes('--approve') && !args.includes('--api-key'));
 });
 
-test('Pi bootstrap refuses removal without progress and bounds retries even when removals make progress', async t => {
-  for (const progress of [false, true]) await t.test(progress ? 'attempt limit' : 'no progress', sub => {
+test('failed, unproductive, and exhausted Pi removals do not activate project tracing', async t => {
+  for (const scenario of ['failure', 'no progress', 'attempt limit']) await t.test(scenario, sub => {
+    const progress = scenario === 'attempt limit';
     const f = fixture(sub); runtime(f.target);
     const profile = path.join(f.options.agentDir, 'settings.json');
     const packages = Array.from({ length: 10 }, (_, i) => `npm:@langfuse/pi-observability-plugin@0.1.${i}`);
     write(profile, { packages: [...packages, 'npm:keep'] });
+    const pi = path.join(f.target, '.pi/settings.json'), claude = path.join(f.target, '.claude/settings.json');
+    const piBefore = '{ "theme": "project fixture" }\n', claudeBefore = '{ "hooks": {} }\n';
+    write(pi, piBefore);
+    write(claude, claudeBefore);
+    assert.equal(fs.existsSync(markerPath(f.target)), false, 'first opt-in');
+    const unchanged = () => {
+      assert.equal(fs.existsSync(markerPath(f.target)), false, 'do not create an enabled marker');
+      assert.equal(fs.readFileSync(pi, 'utf8'), piBefore, 'do not register the tracing extension');
+      assert.equal(fs.readFileSync(claude, 'utf8'), claudeBefore, 'do not register tracing hooks');
+    };
     const native = runner();
     const calls = [];
     let latest;
@@ -204,19 +215,21 @@ test('Pi bootstrap refuses removal without progress and bounds retries even when
       if (command !== 'pi') return native(command, args, options);
       assert.deepEqual(args, ['remove', packages[progress ? calls.length : 0]], 'no install and no stale removal');
       calls.push(args[1]);
+      unchanged();
       latest = { theme: 'unrelated edit', packages: [...packages.slice(progress ? calls.length : 0), 'npm:keep'] };
       write(profile, latest);
-      return { status: 0 };
+      return { status: scenario === 'failure' ? 1 : 0 };
     };
     assert.throws(() => installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }),
-      progress ? /removal reached its limit/ : /removal made no progress/);
+      progress ? /removal reached its limit/ : scenario === 'failure' ? /removal failed before project tracing/ : /removal made no progress/);
     assert.equal(calls.length, progress ? 8 : 1);
+    unchanged();
     assert.deepEqual(json(profile), latest, 'do not restore bytes from before the native command');
   });
 });
 
 test('Pi bootstrap stops before the next mutation when removal overlaps a consent or settings edit', async t => {
-  for (const [edit, secondRemoval] of [['consent', false], ['consent', true], ['Claude local settings', true]]) {
+  for (const [edit, secondRemoval] of [['first consent', false], ['consent', false], ['consent', true], ['Claude local settings', true]]) {
     await t.test(`${edit}, before ${secondRemoval ? 'next removal' : 'install'}`, sub => {
       const f = fixture(sub); runtime(f.target);
       const profile = path.join(f.options.agentDir, 'settings.json');
@@ -224,7 +237,10 @@ test('Pi bootstrap stops before the next mutation when removal overlaps a consen
       write(profile, { theme: 'before', packages: [LEGACY_PI_PACKAGE, ...remaining] });
       const piCalls = [];
       const native = runner();
-      const changedFile = edit === 'consent' ? markerPath(f.target) : path.join(f.target, '.claude/settings.local.json');
+      const editingConsent = edit !== 'Claude local settings';
+      const changedFile = editingConsent ? markerPath(f.target) : path.join(f.target, '.claude/settings.local.json');
+      if (edit === 'consent') write(changedFile, META);
+      else if (!editingConsent) fs.mkdirSync(path.dirname(changedFile));
       const profileAfterRemoval = `{"packages":${JSON.stringify(remaining)},"theme":"edit during removal"}\n`;
       let changedBytes;
       const run = (command, args, options) => {
@@ -233,7 +249,8 @@ test('Pi bootstrap stops before the next mutation when removal overlaps a consen
         assert.deepEqual(piCalls, [['remove', LEGACY_PI_PACKAGE]], 'no subsequent removal or install');
         write(profile, profileAfterRemoval);
         if (edit === 'consent') assert.equal(json(changedFile).enabled, true);
-        const changed = edit === 'consent' ? { ...json(changedFile), enabled: false } : { fixture: 'local settings edit' };
+        else assert.equal(fs.existsSync(changedFile), false, 'no marker or local override was created');
+        const changed = editingConsent ? { ...META, enabled: false } : { fixture: 'local settings edit' };
         changedBytes = `${JSON.stringify(changed, null, 2)}\n`;
         write(changedFile, changedBytes);
         return { status: 0 };
@@ -243,6 +260,7 @@ test('Pi bootstrap stops before the next mutation when removal overlaps a consen
       assert.deepEqual(piCalls, [['remove', LEGACY_PI_PACKAGE]]);
       assert.equal(fs.readFileSync(changedFile, 'utf8'), changedBytes, 'preserve the newer bytes exactly');
       assert.equal(fs.readFileSync(profile, 'utf8'), profileAfterRemoval, 'do not restore the previous profile');
+      for (const rel of ['.pi/settings.json', '.claude/settings.json']) assert.equal(fs.existsSync(path.join(f.target, rel)), false);
     });
   }
 });

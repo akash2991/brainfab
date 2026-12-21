@@ -1218,7 +1218,13 @@
           ""
         ],
         [
-          "After explicit Pi package setup, verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
+          "Verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Register new project tracing hooks and write consent only after successful bootstrap reconciliation; recheck project and personal settings before each project write",
           "det",
           "scripts/lib/langfuse.js",
           ""
@@ -1462,7 +1468,7 @@
           ""
         ],
         [
-          "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events and count continuations and compactions from native evidence",
+          "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events and count continuations from native evidence and prefer canonical compaction completions over historical attempts",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1516,7 +1522,7 @@
           ""
         ],
         [
-          "Compare the installed telemetry registry with the incoming registry; stop before replacement if a retired pinned declaration remains in the target, without moving foreign approval slots",
+          "Use the recorded install manifest to require the exact bounded prior telemetry registry; refuse a missing or damaged registry, or a retired pinned declaration, before replacement. First installs and 2.x upgrades need no prior telemetry registry",
           "det",
           "scripts/lib/telemetry-install.js",
           ""

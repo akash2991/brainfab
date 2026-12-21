@@ -645,6 +645,21 @@ test('Claude counts compaction completions, not blocked attempts or historical P
   assert.ok(install.coverage(harnesses.claude).reports.includes('compactions'));
 });
 
+test('custom compaction completions count by canonical kind, not by native event name', t => {
+  const harness = 'fixture-compact';
+  const entry = { ...harnesses.claude, config: '.fixture/hooks.json', events: {
+    SessionStart: 'session.start', PreCompact: 'compact', FixtureCompactionFinished: 'compact.completed',
+  } };
+  t.mock.getter(core, 'REGISTRY', () => ({ harnesses: { ...harnesses, [harness]: entry } }));
+  const records = ['SessionStart', 'PreCompact', 'FixtureCompactionFinished'].map((hook_event_name, i) => ({
+    ...core.normalize(harness, { hook_event_name, session_id: 'fixture-compaction' }, entry),
+    t: new Date(i * 1000).toISOString(),
+  }));
+  assert.deepEqual(records.map(row => row.event), ['session.start', 'compact', 'compact.completed']);
+  assert.equal(summarizeStored(records.slice(0, 2))[0].compactions, 0, 'historical attempts do not count');
+  assert.equal(summarizeStored(records)[0].compactions, 1);
+});
+
 test('Claude native subagent hooks retain shared-session accounting and the owning persona', () => {
   const cwd = checkoutFixture('main');
   fs.mkdirSync(path.join(cwd, '.agents/agents'), { recursive: true });
@@ -2535,6 +2550,7 @@ test('pull and onboard reject incomplete sessionStart contracts before any targe
   const original = readJson(sourceRegistry);
   const initialized = cli(brain, ['pull', '--target', target]);
   assert.equal(initialized.status, 0, initialized.stderr);
+  const originalInstalled = fs.readFileSync(installedRegistry);
   const error = /sessionStart must define a native field name and fresh and reopen arrays of strings/;
   for (const [name, sessionStart] of [
     ['claude', null], ['claude', ['source', 'startup', 'resume']],
@@ -2558,6 +2574,7 @@ test('pull and onboard reject incomplete sessionStart contracts before any targe
       assert.deepEqual(treeSnapshot(target), before, 'leave installed runtime, install state, and all settings untouched');
     }
   }
+  fs.writeFileSync(installedRegistry, originalInstalled); // Repair the recorded predecessor before the valid update.
   const omission = structuredClone(original);
   delete omission.harnesses.claude.sessionStart;
   writeJson(sourceRegistry, omission);
@@ -2582,6 +2599,7 @@ test('pull and onboard require the native Pi path and validate optional notes be
   const original = readJson(sourceRegistry);
   const initialized = cli(brain, ['pull', '--target', target]);
   assert.equal(initialized.status, 0, initialized.stderr);
+  const originalInstalled = fs.readFileSync(installedRegistry);
   for (const [name, field, value, error] of [
     ['pi', 'config', '.custom-pi/settings.json', /built-in Pi adapter must use \.pi\/settings\.json/],
     ['pi', 'config', '.pi/alternative.json', /built-in Pi adapter must use \.pi\/settings\.json/],
@@ -2604,6 +2622,7 @@ test('pull and onboard require the native Pi path and validate optional notes be
       assert.deepEqual(treeSnapshot(target), before, 'leave runtime, native settings and install state untouched');
     }
   }
+  fs.writeFileSync(installedRegistry, originalInstalled);
   for (const notes of [undefined, [], ['first fixture note', 'second fixture note']]) {
     const registry = structuredClone(original);
     const config = '.other/command-hooks.json';
@@ -3881,6 +3900,7 @@ for (const [pin, base] of [
   ['2.0.0', '1e51a0d46082fd8424dbdfae48b458f8e5da1722'],
   ['2.1.0', 'b028456f3a170a9ab2ec6fd39405ff7acb688b6d'],
   ['2.1.1', 'd315137b7fc9e7cccde3a4a1380b07bbd34e7a30'],
+  ['2.2.0', 'a7007c65bf92787206168783545a8c26f673ba05'],
 ]) test(`Git revert restores the separately committed telemetry upgrade for the pinned ${pin} CLI`, t => {
   if (spawnSync('git', ['cat-file', '-e', `${base}^{commit}`], { cwd: ROOT }).status !== 0) {
     return t.skip(`requires the pinned ${pin} Git object; run in a full checkout`);
@@ -3921,6 +3941,7 @@ for (const [pin, base] of [
   assert.ok(ok(source, 'status', '--check').includes(`installed: ${pin}\n`));
   const stateBefore = readJson(path.join(target, state));
   assert.equal(stateBefore.brain.version, pin);
+  assert.ok(!stateBefore.files.some(file => file.path.startsWith(`${install.TELEMETRY_PATH}/`)), '2.x release did not record telemetry');
   const tracked = new Set(gitAt(target, 'ls-files').trim().split('\n'));
   for (const file of [...stateBefore.files.map(file => file.path), state, ...Object.keys(settings)]) assert.ok(tracked.has(file), file);
   const snapshot = () => [state, ...Object.keys(settings)].map(rel => fs.readFileSync(path.join(target, rel)));
@@ -4075,6 +4096,49 @@ test('Codex preserves native project approval keys in a shared matcher group or 
       assert.deepEqual(fs.readFileSync(file), bytes);
       assert.equal(fs.statSync(file).mtimeMs, stamp.getTime());
     }
+  }
+});
+
+test('pull requires the recorded telemetry registry before replacing it, and accepts a genuine first install', () => {
+  const target = checkoutFixture('fixture-registry-recovery');
+  const file = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const codex = path.join(target, '.codex/hooks.json');
+  const foreign = { type: 'command', command: 'echo project-hook' };
+  writeJson(codex, { hooks: { PostToolUse: [{ matcher: 'Read', hooks: [foreign] }] } });
+  const pull = (...flags) => cli(ROOT, ['pull', '--target', target, ...flags]);
+  assert.equal(fs.existsSync(file), false);
+  const initialPlan = pull('--dry-run');
+  assert.equal(initialPlan.status, 0, initialPlan.stderr);
+  assert.equal(fs.existsSync(file), false);
+  const initial = pull();
+  assert.equal(initial.status, 0, initial.stderr);
+  const good = fs.readFileSync(file), settings = fs.readFileSync(codex);
+  const altered = readJson(file);
+  delete altered.harnesses.codex;
+  for (const [label, bad] of [
+    ['malformed JSON', '{'], ['empty file', ''], ['missing structure', '{ "formats": {} }'],
+    ['valid JSON with an unrecorded registry', JSON.stringify(altered)], ['missing', null], ['nonregular', 'directory'],
+  ]) {
+    fs.unlinkSync(file);
+    if (bad === 'directory') fs.mkdirSync(file);
+    else if (bad !== null) fs.writeFileSync(file, bad);
+    const before = treeSnapshot(target);
+    for (const flags of [['--dry-run'], []]) {
+      const out = pull(...flags);
+      assert.equal(out.status, 2, `${label}: ${out.stderr}`);
+      assert.match(out.stderr, /Cannot verify the installed telemetry registry/);
+      assert.match(out.stderr, /Restore the matching \.agent-brain\/telemetry\/harnesses\.json from the project's last good install/);
+      assert.equal(out.stdout, '');
+      assert.deepEqual(treeSnapshot(target), before, label);
+    }
+    if (bad === 'directory') fs.rmdirSync(file);
+    fs.writeFileSync(file, good);
+  }
+  for (const flags of [['--dry-run'], []]) {
+    const out = pull(...flags);
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(fs.readFileSync(file), good);
+    assert.deepEqual(fs.readFileSync(codex), settings, 'restoration and retry preserve the project hook slot');
   }
 });
 

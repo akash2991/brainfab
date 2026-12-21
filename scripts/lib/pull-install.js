@@ -285,11 +285,11 @@ function mergeProjectModels(incoming, existing) {
   return `${JSON.stringify(models, null, 2)}\n`;
 }
 
-function planInstall(sourceRoot, targetRoot, buildRoot) {
+function planInstall(sourceRoot, targetRoot, buildRoot, installed) {
   assertExistingTarget(targetRoot);
   assertNoSourceTargetOverlap(sourceRoot, targetRoot);
   const desired = collectBuildFiles(buildRoot);
-  const state = readState(targetRoot);
+  const state = installed ?? readState(targetRoot);
   const conflicts = [];
   const writes = [];
   const adopts = [];
@@ -503,7 +503,9 @@ function pullInstall(options = {}) {
     // Finish settings preflight (including native version subprocesses) before observing the
     // managed files. Version checks can overlap edits to previously unchanged files.
     const additionalSettings = settingsConflict ? undefined : options.planAdditionalSettings?.(targetRoot, settings, settingsScope);
-    const plan = planInstall(sourceRoot, targetRoot, buildDir);
+    const installed = readState(targetRoot);
+    if (!settingsConflict) options.checkPriorInstall?.(targetRoot, installed, settingsScope);
+    const plan = planInstall(sourceRoot, targetRoot, buildDir, installed);
     plan.settings = settings;
     if (settingsConflict) plan.conflicts.push(settingsConflict);
     if (plan.conflicts.length) {

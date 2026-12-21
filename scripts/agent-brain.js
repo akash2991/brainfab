@@ -242,8 +242,10 @@ try {
         ...tracingOptions, settingsRolePaths: telemetryPlan.map(({ file }) => file),
       }, projected, scope) : null;
       if (tracing && !parsed.dryRun) preflightLangfuse(target, undefined, tracingOptions, tracing, scope.settingsInputs());
-      if (registryRead) telemetry.assertNoRetiredPinnedHooks(target, registryRead.registry, scope);
       return { guard, telemetryPlan, tracing, projected };
+    },
+    checkPriorInstall(target, state, scope) {
+      if (registryRead) telemetry.assertNoRetiredPinnedHooks(target, registryRead.registry, scope, state.files);
     },
     checkStagedAssets(desired, { telemetryPlan }) {
       if (registryRead) telemetry.assertStagedRuntime(desired, registryRead, telemetryPlan);
