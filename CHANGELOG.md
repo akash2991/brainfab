@@ -2,7 +2,7 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 3.0.0 - 2026-12-16
+## 3.0.0 - 2026-12-21
 
 ### Changed
 - FAC-57 — **Upgrade:** move CI and scheduled `agent-brain status --check` invocations pinned to `brain-v2.0.0`, `brain-v2.1.0`, or `brain-v2.1.1` to the same 3.0.0 revision used for `pull`. All three older readers reject the new managed telemetry paths before comparing versions. To **roll back** instead, revert the standalone upgrade commit containing managed files, install state, and all four native settings, then use the original pre-upgrade CLI pin. If plain `pull --langfuse` refuses a known legacy exporter in your personal Pi profile, remove it deliberately, select a clean profile, or explicitly opt into `--worktree-bootstrap`. If a real POSIX pull refuses a filesystem that cannot preserve executable bits, move the checkout to a filesystem that preserves them before retrying.
@@ -29,6 +29,11 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Shared-session child spawns count as tool activity but do not supply owner launch evidence. Pull and dry-run reject managed files, including install state, that a bound settings path needs as a directory. Tracing also refuses apparently external Pi profiles that alias the target, including profiles with not-yet-created directories. Plain setup and bootstrap require a personal Pi profile separate from project settings roles.
 - FAC-57 — `onboard --check` and session summaries require a recognized stored version and event kind. Supported historical kinds still count as delivery without changing what they mean for metrics. Linked worktree attribution reads a v2/v3 index for main-checkout evidence only after verifying an ordinary SHA-1 repository format. Other or unknown formats keep the observed checkout without a main-checkout guess.
 - FAC-57 — Pull requires manual reconciliation of retired pinned hook declarations before replacing the registry, without moving project hook approval positions. Pi summaries omit prompt gaps if the adapter maps settlement but not input.
+
+## 2.2.0 - 2026-12-21
+
+### Added
+- FAC-75 — Owner-facing updates lead with outcomes and keep technical evidence on the PR or ticket unless requested or needed to act. Antigravity reads the guidance from the existing project instructions.
 
 ## 2.1.1 - 2026-12-21
 

@@ -37,6 +37,10 @@ When first-party brain tracing is enabled, use the narrow context bookkeeping op
 11. **Scope before execution.** Invoke `planning-and-task-breakdown` at intake for the scope decision, design-readiness gate, and engineer-owned delivery plan; do not treat an existing ticket as proof that the work is ready.
 12. **Spawn before work, teardown after the merge** (`development-setup` DS10, DS11). Spawn gives an agent everything it needs to start and runs again when a session resumes; teardown, after the merge or on a canceled ticket, removes only what spawn created.
 
+## Owner-facing updates
+
+Lead with what changed (or what you found), then say what remains, if anything. Include a decision only when the owner needs to make one. Keep replies short and high-level. Put technical evidence on the PR or ticket, not in chat: omit file paths, function names, code, and test output unless the owner asks or needs them to act.
+
 ## Your personas
 
 One file per persona at `agents/<name>.md` (a harness may keep them in its own directory, for example `.claude/agents/`). Read yours before acting; it lists the only skills and tools you may use and which to fetch for which activity.
