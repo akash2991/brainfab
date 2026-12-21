@@ -152,6 +152,10 @@ if (group === 'pane' && verb === 'get') {
   if (pane.agent === 'pi') {
     if (s.omitPiSession) delete pane.agent_session;
     if (Object.hasOwn(s, 'piObservedHarness')) pane.agent = s.piObservedHarness;
+  } else if (pane.agent === 'claude') {
+    if (s.claudeReportedId) pane.agent_session.value = s.claudeReportedId;
+    if (s.omitClaudeSession) delete pane.agent_session;
+    if (Object.hasOwn(s, 'claudeObservedHarness')) pane.agent = s.claudeObservedHarness;
   }
   if (s.blockStart) { pane.agent_status = 'blocked'; fail('agent_not_ready', 'agent is blocked during startup and is not ready for prompts'); }
   ok({ started: true });
@@ -1254,6 +1258,46 @@ for (const [name, patch, diagnostic] of [
       assert.deepStrictEqual(t.trace().slice(from).map(call => call.slice(0, 3)), [
         ['tab', 'create', '--workspace'], ['agent', 'start', staged.agent_name], ['pane', 'get', firstWorkerPane],
       ], 'start succeeded but no prompt or other RPC followed the verification lookup');
+    } finally { t.cleanup(); }
+  });
+}
+
+for (const [name, state, waiting] of [
+  ['post-start lookup fails', { failPaneGetFor: firstWorkerPane }, 'worker-unverified'],
+  ['lookup names another Claude pane', { paneGetReply: { target: firstWorkerPane, status: 0,
+    body: paneGetEnvelope({ pane_id: 'w1:p9', agent: 'claude', agent_status: 'idle' }) } }, 'worker-unverified'],
+  ['the exact pane reports no worker', { claudeObservedHarness: null }, 'worker-unverified'],
+  ['a different harness reports no native ID', { claudeObservedHarness: 'pi', omitClaudeSession: true }, 'foreign-harness'],
+  ['the Claude worker reports a different conversation', { claudeReportedId: 'foreign-native' }, 'foreign-conversation'],
+  ['the Claude worker reports no native ID', { omitClaudeSession: true }, null],
+]) {
+  test(`Claude startup checks the worker before the first claim: ${name}`, () => {
+    const t = setup();
+    try {
+      ok(t.run(['start']));
+      const snapshotFile = path.join(t.dir, 'staged-row.json');
+      t.patchHerdr(s => Object.assign(s, state, { onStart: startupHook(t, 1, null, snapshotFile) }));
+      const from = t.trace().length;
+      const out = json(t.run(['new', '--json', '--harness', 'claude', '--persona', 'builder', '--title', 'Site',
+        '--request', 'Inspect the site.\nKeep this exact scope.', '--reason', 'r']));
+      const staged = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
+      assert.strictEqual(out.pane_id, staged.pane_id);
+      assert.strictEqual(out.tab_id, staged.tab_id);
+      const rpc = t.trace().slice(from).map(call => call.slice(0, 3));
+      const startup = [['tab', 'create', '--workspace'], ['agent', 'start', staged.agent_name], ['pane', 'get', firstWorkerPane]];
+      if (waiting) {
+        assert.strictEqual(out.action, 'waiting');
+        assert.strictEqual(out.waiting, waiting);
+        assert.match(out.note, /Claude startup .*no prompts were sent/);
+        assert.strictEqual(t.outcome(1), `waiting: ${waiting}`);
+        assert.deepStrictEqual({ ...t.row(1) }, staged, 'no claim, rollback or placement/queue change after staging');
+        assert.deepStrictEqual(rpc, startup, 'no prompt RPC, including persona setup');
+      } else {
+        assert.strictEqual(out.action, 'new');
+        assert.deepStrictEqual(rpc, [...startup, ['agent', 'prompt', firstWorkerPane], ['agent', 'prompt', firstWorkerPane]]);
+        assert.deepStrictEqual(promptCalls(t).map(call => withoutReceipt(call[3])), store.pendingOf(staged).map(entry => entry.text));
+        assert.strictEqual(t.row(1).pending, null);
+      }
     } finally { t.cleanup(); }
   });
 }
@@ -3429,27 +3473,38 @@ function unsupportedPath(t) {
   return `${bin}:${t.env.PATH}`;
 }
 
+const v3Guidance =
+  'Keep its record current: run `node "$ORCHESTRATOR_CLI" report --summary "<what this session is for, what is done, what remains>"` ' +
+  'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
+  '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
+  'its ticket is Done or its PR is merged. A ticket or title report can affect the next tab created, not this one. Never close this tab yourself.';
+const v3Brief = (id, title, request) =>
+  `[orchestrator S${id}] ${request}\n\nThe orchestrator started you as the worker for session S${id}: "${title}".\n${v3Guidance}`;
+const v3Persona = (id, persona) =>
+  `/brain ${persona} [orchestrator S${id}] Adopt this persona and declare; the brief follows in the next message.`;
+
+function openV3(t) {
+  const { DatabaseSync } = require('node:sqlite');
+  fs.mkdirSync(path.dirname(t.db), { recursive: true });
+  const db = new DatabaseSync(t.db);
+  db.exec(store.MIGRATIONS.slice(1, 4).join('\n'));
+  db.exec('PRAGMA user_version = 3');
+  return db;
+}
+
 test('a never-delivered v3 brief resumes with pinned reporting and its user text and persona intact', () => {
   const t = setup();
   try {
-    const { DatabaseSync } = require('node:sqlite');
     const request = 'Explain the result.\n\nPreserve this literal example: `node "$ORCHESTRATOR_CLI" report`.\n  Keep indentation.';
     const title = 'Legacy brief';
     const persona = 'web-engineer';
     // The base v3 brief generator did not have a separate request field.
     const assignment = `[orchestrator S1] ${request}`;
-    const legacy = `${assignment}\n\nThe orchestrator started you as the worker for session S1: "${title}".\n` +
-      'Keep its record current: run `node "$ORCHESTRATOR_CLI" report --summary "<what this session is for, what is done, what remains>"` ' +
-      'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
-      '`--worktree <path>` once you have created your worktree (or when it changes), and `--resolved` when ' +
-      'its ticket is Done or its PR is merged. A ticket or title report can affect the next tab created, not this one. Never close this tab yourself.';
-    const setupPersona = `/brain ${persona} [orchestrator S1] Adopt this persona and declare; the brief follows in the next message.`;
+    const legacy = v3Brief(1, title, request);
+    const setupPersona = v3Persona(1, persona);
     const pending = JSON.stringify([held(setupPersona), held(legacy)]);
-    fs.mkdirSync(path.dirname(t.db), { recursive: true });
-    const old = new DatabaseSync(t.db);
+    const old = openV3(t);
     try {
-      old.exec(store.MIGRATIONS.slice(1, 4).join('\n'));
-      old.exec('PRAGMA user_version = 3');
       old.prepare(`INSERT INTO sessions (id, title, intent, persona, harness, cwd, native_session_id, started_at, last_active_at, pending)
         VALUES (1, ?, ?, ?, 'claude', ?, ?, 'a', 'a', ?)`).run(title, request, persona, t.dir, crypto.randomUUID(), pending);
       old.prepare(`INSERT INTO sessions (id, title, intent, harness, cwd, started_at, last_active_at, status)
@@ -3498,6 +3553,63 @@ if (!prompt.startsWith('/brain ')) {
     } finally { d.close(); }
     assert.deepStrictEqual(promptCalls(t), calls, 'the launch sent each prompt only once');
     assert.ok(t.trace().every(([, verb]) => verb !== 'close'));
+  } finally { t.cleanup(); }
+});
+
+test('fresh resume upgrades only the v3 child brief of nested never-delivered new --from sessions', () => {
+  const t = setup();
+  try {
+    // v3 new --from appended priorContext verbatim and stored only text/state.
+    // These are the records left when each tab creation fails before staging.
+    const ancestor = v3Brief(1, 'Ancestor', 'Original background.\n  Preserve é and indentation.');
+    const quoted = (id, title, intent, text) => `\n\nRelated earlier session S${id} ("${title}"):\n` +
+      `- intent: ${intent}\n- no summary was recorded\n` +
+      `Messages that were held for this session and never reached a worker:\n---\n${text}\n---\n` +
+      'Read the ticket, its PR, and the code for the current state before acting; this summary may be stale.';
+    const parentRequest = `Earlier assignment.\n\n---\n  Literal example:\n${v3Brief(3, 'Child', 'A quoted example.')}\n\n  End of quote.`;
+    const parent = v3Brief(2, 'Parent', parentRequest) + quoted(1, 'Ancestor', 'Original background.', ancestor);
+    const context = quoted(2, 'Parent', 'Earlier assignment.', parent);
+    const request = `Answer the child only.\n\n  Keep indentation and this literal example:\n${v3Guidance}\n  End of example.`;
+    const legacy = v3Brief(3, 'Child', request) + context;
+    const persona = v3Persona(3, 'web-engineer');
+    const ancestorQueue = JSON.stringify([held(ancestor)]);
+    const parentQueue = JSON.stringify([held(v3Persona(2, 'backend-engineer')), held(parent)]);
+    const childQueue = JSON.stringify([held(persona), held(legacy)]);
+    const old = openV3(t);
+    try {
+      const insert = old.prepare(`INSERT INTO sessions
+        (id, title, intent, persona, harness, cwd, native_session_id, parent_id, started_at, last_active_at, pending)
+        VALUES (?, ?, ?, ?, 'claude', ?, ?, ?, 'a', 'a', ?)`);
+      insert.run(1, 'Ancestor', 'Original background.', null, t.dir, crypto.randomUUID(), null, ancestorQueue);
+      insert.run(2, 'Parent', 'Earlier assignment.', 'backend-engineer', t.dir, crypto.randomUUID(), 1, parentQueue);
+      insert.run(3, 'Child', 'Answer the child only.', 'web-engineer', t.dir, crypto.randomUUID(), 2, childQueue);
+    } finally { old.close(); }
+    ok(t.run(['start']));
+    assert.strictEqual(t.row(3).pending, childQueue, 'the schema migration did not rewrite the brief');
+    assert.strictEqual(t.row(3).launches, 0);
+    const snapshotFile = path.join(t.dir, 'staged-child.json');
+    t.patchHerdr(s => { s.onStart = startupHook(t, 3, null, snapshotFile); });
+
+    const started = json(t.run(['resume', 'S3', '--reason', 'deliver held child brief', '--json']));
+    assert.strictEqual(started.action, 'started');
+    const calls = promptCalls(t);
+    assert.deepStrictEqual(calls.map(call => [call[2], call.includes('--wait')]), [[started.pane_id, true], [started.pane_id, false]]);
+    assert.strictEqual(calls[0][3], persona);
+    const staged = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
+    assert.strictEqual(store.pendingOf(staged)[1].request, request, 'recover the exact request from v3 text');
+    const delivered = calls[1][3];
+    const prefix = `[orchestrator S3] ${request}\n\nThe orchestrator started you as the worker for session S3: "Child".\n`;
+    assert.ok(delivered.startsWith(prefix), 'the user request, including its example, is untouched');
+    assert.ok(delivered.endsWith(context), 'the entire nested quotation is byte-for-byte unchanged');
+    const guidance = delivered.slice(prefix.length, -context.length);
+    assert.match(guidance, /^Keep its record current: run `"\$ORCHESTRATOR_NODE" "\$ORCHESTRATOR_CLI" report --prompt-claim /);
+    assert.match(guidance, /ticketless assignment is fully answered with no follow-up pending/);
+    assert.doesNotMatch(guidance, /run `node /);
+    assert.strictEqual(t.row(3).pending, null);
+    assert.strictEqual(t.row(2).pending, parentQueue);
+    assert.strictEqual(t.row(1).pending, ancestorQueue);
+    assert.strictEqual(t.row(2).launches, 0, 'no separate parent replay');
+    assert.strictEqual(t.row(1).launches, 0);
   } finally { t.cleanup(); }
 });
 

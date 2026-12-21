@@ -486,7 +486,8 @@ function harnessArgs(row, resume, { settingsFile } = {}) {
   return [];
 }
 
-const briefHeader = id => `\n\nThe orchestrator started you as the worker for session S${id}: "`;
+const BRIEF_HEADER = '\n\nThe orchestrator started you as the worker for session S';
+const briefHeader = id => `${BRIEF_HEADER}${id}: "`;
 const reportGuidance = (command, completion) =>
   `Keep its record current: run \`${command} --summary "<what this session is for, what is done, what remains>"\` ` +
   'when that changes and before you stop for the user. Add `--ticket <id>` once you verify it is this assignment’s ticket, ' +
@@ -519,17 +520,24 @@ function brief(row, request, { context } = {}) {
   return [{ text: `/brain ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
 }
 
-// A v3 first brief has no separate request field. Match its generated suffix
-// after the brief header, not occurrences of the old command in user text.
-function upgradeFirstBrief(entry, id) {
+// A v3 first brief has no separate request field. Pair the guidance with its
+// own session header. For new --from, the guidance was directly followed by
+// the recorded parent's context, not by anything inside that quotation.
+function upgradeFirstBrief(entry, { id, parent_id }) {
   const prefix = `[orchestrator S${id}] `;
-  if (entry.request !== undefined || !entry.text.startsWith(prefix)) return entry;
-  const guidance = entry.text.lastIndexOf(`\n${V3_GUIDANCE}`) + 1;
-  const header = entry.text.lastIndexOf(briefHeader(id), guidance - 1);
-  if (!guidance || header < prefix.length || !entry.text.slice(header, guidance).endsWith('".\n')) return entry;
-  const rest = entry.text.slice(guidance + V3_GUIDANCE.length);
-  if (rest && !rest.startsWith('\n\n')) return entry;
-  return { ...entry, request: entry.text.slice(prefix.length, header), text: entry.text.slice(0, guidance) + CURRENT_GUIDANCE + rest };
+  const { text } = entry;
+  if (entry.request !== undefined || !text.startsWith(prefix)) return entry;
+  const marker = `".\n${V3_GUIDANCE}`;
+  const context = parent_id ? `\n\nRelated earlier session S${parent_id} ("` : null;
+  for (let end = text.lastIndexOf(marker); end >= prefix.length; end = text.lastIndexOf(marker, end - 1)) {
+    const header = text.lastIndexOf(BRIEF_HEADER, end);
+    if (header < prefix.length || !text.startsWith(briefHeader(id), header)) continue;
+    const rest = text.slice(end + marker.length);
+    if (context ? !rest.startsWith(context) : rest && !rest.startsWith('\n\n')) continue;
+    const guidance = end + marker.length - V3_GUIDANCE.length;
+    return { ...entry, request: text.slice(prefix.length, header), text: text.slice(0, guidance) + CURRENT_GUIDANCE + rest };
+  }
+  return entry;
 }
 
 // Embed this attempt's ID in the work turn. Never infer that an arbitrary
@@ -868,21 +876,23 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
   try {
     logEvent(db, row.id, resume ? 'resumed' : 'launched', `${row.harness} pane ${pane}`);
     let seen = staged;
-    if (row.harness === 'pi') {
-      const unverified = error => ({ ...placed, waiting: 'worker-unverified', error });
+    if (TRACKED.has(row.harness)) {
+      const isPi = row.harness === 'pi';
+      const workerKind = isPi ? 'Pi' : 'Claude';
+      const unverified = error => ({ ...placed, workerKind, waiting: 'worker-unverified', error });
       let worker;
       try {
         worker = paneInfo(pane);
       } catch (err) {
-        logEvent(db, row.id, 'transcript-unknown', err.message);
+        if (isPi) logEvent(db, row.id, 'transcript-unknown', err.message);
         return unverified(err.message);
       }
       if (!worker) return unverified('Herdr confirms the pane is gone');
       // An exact pane is not enough: it must report a worker. Its native
       // identity can be absent as long as no reported identity contradicts it.
-      if (typeof worker.agent !== 'string' || !worker.agent) return unverified('the pane does not report a Pi worker');
+      if (typeof worker.agent !== 'string' || !worker.agent) return unverified(`the pane does not report a ${workerKind} worker`);
       const session = worker.agent_session;
-      if (session?.value) {
+      if (isPi && session?.value) {
         // The hook may already have filled an exact path with a non-ID name.
         // Check against that snapshot and carry it into the prompt claim.
         seen = store.withRoutingSnapshot(db, staged, 'launch-transcript', current => {
@@ -894,7 +904,7 @@ function launch(db, dbFile, row, { before = row, owner, resume, prompts, request
         if (!seen) return { ...placed, waiting: 'route-changed', error: routingConflict(db, row, owner) };
       }
       const { mismatch } = workerIdentity(seen, worker);
-      if (mismatch) return { ...placed, waiting: `foreign-${mismatch}` };
+      if (mismatch) return { ...placed, workerKind, waiting: `foreign-${mismatch}` };
     }
     const sent = deliverPending(db, seen, owner, { startup: true });
     if (sent.ok) return placed;
@@ -917,13 +927,13 @@ function waitingNote(id, launched) {
     return `prompt routing stopped (${launched.error}). Check status S${id} before routing again; do not replay held prompts`;
   }
   if (launched.waiting === 'worker-unverified') {
-    return `Pi startup could not verify the worker in pane ${launched.pane_id} (${launched.error}); no prompts were sent by this launch. ` +
-      `Check status S${id} without --ask and verify the Pi worker in Herdr before running deliver S${id}. ` +
+    return `${launched.workerKind} startup could not verify the worker in pane ${launched.pane_id} (${launched.error}); no prompts were sent by this launch. ` +
+      `Check status S${id} without --ask and verify the ${launched.workerKind} worker in Herdr before running deliver S${id}. ` +
       'If the pane is gone, run reconcile and check the record before resuming held work';
   }
   if (launched.waiting === 'foreign-conversation' || launched.waiting === 'foreign-harness') {
     const mismatch = launched.waiting === 'foreign-harness' ? 'harness' : 'conversation';
-    return `Pi startup reported a different ${mismatch} in pane ${launched.pane_id}; no prompts were sent and the queue is still held. ` +
+    return `${launched.workerKind} startup reported a different ${mismatch} in pane ${launched.pane_id}; no prompts were sent and the queue is still held. ` +
       `Check status S${id} and verify the worker in Herdr before routing again; do not replay held prompts`;
   }
   if (launched.waiting === 'verification') return verificationNote(id, launched.error);
@@ -1232,7 +1242,7 @@ const commands = {
       requireSettled(file, row);
       row = clearForLaunch(db, row, owner);
       const pending = store.pendingOf(row);
-      const held = row.launches === 0 ? pending.map(entry => upgradeFirstBrief(entry, id)) : pending;
+      const held = row.launches === 0 ? pending.map(entry => upgradeFirstBrief(entry, row)) : pending;
       if (!request && !held.length) throw usageError('--request is required: the session holds nothing to deliver');
       // Refusals come before the decision, so only a route that runs is recorded.
       const fresh = !TRACKED.has(row.harness) || row.launches === 0;

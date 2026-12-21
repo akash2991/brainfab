@@ -920,7 +920,7 @@
           "M2"
         ],
         [
-          "Reject an explicitly different harness across placement and delivery checks, Pi startup, status probes and agent-list adoption. Match conversations by exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing native identity is compatible in the recorded pane but does not authorize adoption",
+          "Reject an explicitly different harness across placement and delivery checks, tracked startup, status probes and agent-list adoption. Match conversations by exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing native identity is compatible in the recorded pane but does not authorize adoption",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -968,7 +968,7 @@
           ""
         ],
         [
-          "Before claiming the first Pi launch prompt, require pane get to verify the exact pane and a Pi worker without contradicting the current conversation, including an exact hook-recorded path. A missing native ID alone is compatible. On missing or unverified observations or a mismatch, keep the placement and exact queue and report the hold without submitting even persona setup",
+          "Before claiming the first Claude or Pi launch prompt, require pane get to verify the exact pane and expected harness without contradicting the current conversation. For Pi, accept the exact hook-recorded path and fill a missing path only from a supported ID filename. A missing native ID alone is compatible. On missing or unverified observations or a mismatch, keep the placement and exact queue and report the hold without submitting even persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -998,7 +998,7 @@
           ""
         ],
         [
-          "Generate worker reporting instructions with the pinned Node command. On fresh resume of a never-started v3 session, refresh only the held first brief's generated instructions, preserving the request and persona order. Embed a claim receipt in the launched worker's routed work messages, without changing the held text or persona setup",
+          "Generate worker reporting instructions with the pinned Node command. On fresh resume of a never-started v3 session, refresh only its own held first brief's generated instructions, preserving the request, persona order and any quoted earlier briefs. Embed a claim receipt in the launched worker's routed work messages, without changing the held text or persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
