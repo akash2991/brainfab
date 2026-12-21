@@ -974,7 +974,7 @@
           ""
         ],
         [
-          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. If a successful work wait names a different pane, harness, or conversation, pause before claiming the unsent tail. Settle only the submitted entry without replaying it or claiming verified delivery",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. Keep the latest work receipt when removing a submitted prompt, including one checked and dropped as delivered by the owner. Record delivery separately from completion. If a successful work wait names a different pane, harness, or conversation, pause before claiming the unsent tail. Settle only the submitted entry without replaying it or claiming verified delivery",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -1022,7 +1022,7 @@
           ""
         ],
         [
-          "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore a probe or the reporting turn's matching in-flight claim, but keep worker completion deferred while other work is held or uncertain; save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
+          "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore probes, require no other held or uncertain work, and verify that the report covers the latest work turn even after its queue entry was removed. Defer completion for stale or ambiguous receipts, including legacy deliveries without usable receipts; still save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

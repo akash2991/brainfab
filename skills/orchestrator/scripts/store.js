@@ -10,7 +10,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const PROMPT_LIMIT = 4000;
 const ORCHESTRATOR_MARK = /\[orchestrator S\d+\]/;
 const NODE_REQUIREMENT = 'Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+ with node:sqlite enabled';
@@ -134,6 +134,11 @@ UPDATE sessions SET launch_pane_id = pane_id WHERE launch_token IS NOT NULL AND 
 ALTER TABLE owner ADD COLUMN claim_id TEXT NOT NULL DEFAULT '';
 UPDATE owner SET claim_id = lower(hex(randomblob(16)));
 ALTER TABLE sessions ADD COLUMN pending_rev INTEGER NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE sessions ADD COLUMN last_work_claim TEXT;
+ALTER TABLE sessions ADD COLUMN work_receipt_required INTEGER NOT NULL DEFAULT 0;
+-- A drained legacy queue tells us nothing about work already submitted.
+UPDATE sessions SET work_receipt_required = 1 WHERE launches > 0 OR launch_token IS NOT NULL;
 `];
 
 const UPDATABLE = new Set([
@@ -424,11 +429,30 @@ function pendingOf(row) {
   }));
 }
 
-// Evaluate the current queue under the report write lock. Only a matching
-// in-flight receipt from the reporting turn is evidence of receipt. A probe
-// isn't assigned work; a legacy or interrupted work claim still may be unseen.
+// Persona setup stays in the queue until settlement, but it is not an
+// assignment and has no receipt in the worker's prompt, just like a probe.
+const isWorkTurn = entry => !entry.probe && !entry.text.startsWith('/brain ');
+
+// Called under the report write lock. A report may cover the matching
+// sending turn, but never a held tail or an uncertain submission. Once the
+// queue drains, compare against the latest submitted turn instead. Missing
+// receipts are compatible only when there is no ambiguity about the turn.
 function hasAdditionalWork(row, promptClaim) {
-  return queueOf(row).some(e => !e.probe && !(promptClaim && e.state === 'sending' && e.claim_id === promptClaim));
+  const queued = queueOf(row).filter(e => !e.probe);
+  if (queued.length) {
+    const [head] = queued;
+    return !(queued.length === 1 && isWorkTurn(head) && head.state === 'sending' && promptClaim && head.claim_id === promptClaim);
+  }
+  return promptClaim === undefined ? Boolean(row.work_receipt_required) : promptClaim !== row.last_work_claim;
+}
+
+// Called only within the queue settlement transaction. This is submission
+// evidence, not completion evidence; keep it across queue removal and route
+// changes. After more than one possible turn, omission cannot identify one.
+function rememberSubmittedWork(db, id, claimId) {
+  db.prepare(`UPDATE sessions SET last_work_claim = ?,
+    work_receipt_required = work_receipt_required OR last_work_claim IS NOT NULL OR ? IS NULL WHERE id = ?`)
+    .run(claimId, claimId, id);
 }
 
 function setPending(db, id, entries) {
@@ -464,8 +488,9 @@ function finishPrompt(db, claim, state) {
     const index = entries.findIndex(e => e.state === 'sending' && e.claim_id === claim.id);
     if (index < 0) return { settled: false };
     const { claim_id, ...entry } = entries[index];
-    // Keep the probe id when delivery is unclear so recovery can target it.
-    entries.splice(index, 1, ...(state ? [{ ...entry, state, ...(entry.probe ? { claim_id } : {}) }] : []));
+    // Retain uncertain receipts for settlement, not for replay or completion.
+    entries.splice(index, 1, ...(state ? [{ ...entry, state, ...(state === 'unknown' || entry.probe ? { claim_id } : {}) }] : []));
+    if (!state && isWorkTurn(entry)) rememberSubmittedWork(db, row.id, claim_id);
     setPending(db, row.id, entries);
     const { pending, pending_rev } = getSession(db, row.id);
     return { settled: true, next: queueMatches(row, claim.queue) ? { pending, pending_rev } : null };
@@ -480,6 +505,9 @@ function settleUnknown(db, row, resend) {
     if (e.probe || e.state === 'pending') return [e];
     count++;
     const { claim_id, ...work } = e;
+    // --drop means the owner confirmed delivery, not that the worker answered.
+    // An older record may have lost the receipt; do not let an older one win.
+    if (!resend && isWorkTurn(e)) rememberSubmittedWork(db, row.id, claim_id ?? null);
     return resend ? [{ ...work, state: 'pending' }] : [];
   });
   if (count) setPending(db, row.id, entries);

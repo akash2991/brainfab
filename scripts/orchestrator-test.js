@@ -2143,28 +2143,83 @@ else {
   });
 }
 
-test('worker completion leaves uncertain additional work alone until the owner settles it', () => {
+const promptReceipt = prompt => workerReportCommand(prompt, 'summary').match(/--prompt-claim ([a-f0-9-]{36})/)[1];
+
+test('after a no-wait follow-up drains the queue, only its receipt can complete both ticketless turns', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    const { pane_id } = json(t.run(['new', '--title', 'Ticketless', '--request', 'Answer A', '--reason', 'r', '--json']));
+    const a = promptCalls(t)[0][3];
+    assert.strictEqual(json(t.run(['send', 'S1', '--request', 'Answer follow-up B', '--reason', 'r', '--json'])).action, 'sent');
+    const [bCall] = promptCalls(t).slice(1);
+    assert.strictEqual(bCall.length, 4, 'B was sent without --wait');
+    const b = bCall[3];
+    assert.notStrictEqual(promptReceipt(a), promptReceipt(b));
+    assert.strictEqual(t.row(1).pending, null);
+    assert.strictEqual(t.row(1).ticket, null);
+
+    const worker = { ...t.env, ...Object.fromEntries(t.herdrState().panes[pane_id].env.map(entry => {
+      const at = entry.indexOf('=');
+      return [entry.slice(0, at), entry.slice(at + 1)];
+    })), HERDR_PANE_ID: pane_id };
+    const complete = (prompt, summary) => json(spawnSync('/bin/sh', ['-c', workerReportCommand(prompt, summary) + ' --resolved --json'],
+      { cwd: t.dir, env: worker, encoding: 'utf8' }));
+    const trace = t.trace();
+    const stale = complete(a, 'A is answered');
+    assert.strictEqual(stale.completion, 'deferred');
+    assert.strictEqual(stale.status, 'open');
+    assert.strictEqual(stale.cleanup, undefined);
+    assert.strictEqual(t.row(1).summary, 'A is answered');
+    assert.strictEqual(t.row(1).resolved_at, null);
+    assert.strictEqual(json(t.run(['report', '--resolved', '--json'], t.worker(1))).completion, 'deferred', 'omitting the receipt is not a bypass');
+    assert.strictEqual(t.row(1).status, 'open');
+    assert.strictEqual(t.row(1).pending, null);
+    assert.deepStrictEqual(t.trace(), trace);
+
+    // A completed status probe is not a newer turn and cannot mask B.
+    ok(t.run(['status', 'S1', '--ask']));
+    const afterProbe = t.trace();
+    assert.strictEqual(complete(a, 'A is answered').completion, 'deferred');
+    const final = complete(b, 'A and B are answered');
+    assert.strictEqual(final.completion, undefined);
+    assert.strictEqual(final.status, 'resolved');
+    assert.strictEqual(final.cleanup, 'deferred');
+    assert.strictEqual(t.row(1).summary, 'A and B are answered');
+    assert.strictEqual(t.row(1).pending, null);
+    assert.deepStrictEqual(t.trace(), afterProbe, 'reports never replay, inspect, or close anything');
+    assert.strictEqual(promptCalls(t).length, 3, 'only A, B and the explicit probe were submitted');
+    assert.ok(t.herdrState().panes[pane_id]);
+  } finally { t.cleanup(); }
+});
+
+test('settling uncertain work as delivered keeps its receipt, not an earlier report or proof of completion', () => {
   const t = setup();
   try {
     ok(t.run(['start']));
     ok(t.run(['new', '--title', 'Ticketless', '--request', 'A', '--reason', 'r']));
-    const report = workerReportCommand(promptCalls(t)[0][3], 'A is answered');
-    const receipt = report.match(/--prompt-claim ([a-f0-9-]{36})/)[1];
+    const receipt = promptReceipt(promptCalls(t)[0][3]);
     t.patchHerdr(s => { s.promptPlan = ['unknown']; });
     assert.strictEqual(t.run(['send', 'S1', '--request', 'uncertain B', '--reason', 'r']).status, 1);
     const row = t.row(1);
     assert.deepStrictEqual(store.pendingOf(row), [{ text: '[orchestrator S1] uncertain B', state: 'unknown' }]);
+    const b = promptReceipt(promptCalls(t)[1][3]);
+    const complete = claim => json(t.run(['report', '--summary', 'Worker answer', '--resolved', '--prompt-claim', claim, '--json'], t.worker(1)));
     const calls = t.trace();
-    const result = json(t.run(['report', '--summary', 'A is answered', '--resolved', '--prompt-claim', receipt, '--json'], t.worker(1)));
-    assert.strictEqual(result.completion, 'deferred');
+    assert.strictEqual(complete(receipt).completion, 'deferred');
+    assert.strictEqual(complete(b).completion, 'deferred', 'a receipt cannot settle uncertain delivery');
     assert.strictEqual(t.row(1).pending, row.pending);
     assert.strictEqual(t.row(1).pending_rev, row.pending_rev);
     assert.deepStrictEqual(t.trace(), calls, 'report did not probe, resend, or close');
     assert.match(t.run(['deliver', 'S1']).stderr, /delivery is unknown/);
     assert.deepStrictEqual(t.trace(), calls);
     ok(t.run(['settle', 'S1', '--drop']));
-    ok(t.run(['report', '--resolved'], t.worker(1)));
-    assert.strictEqual(t.row(1).status, 'resolved');
+    assert.strictEqual(t.row(1).pending, null);
+    assert.strictEqual(complete(receipt).completion, 'deferred', 'dropping B did not make A the latest turn');
+    assert.strictEqual(json(t.run(['report', '--resolved', '--json'], t.worker(1))).completion, 'deferred');
+    assert.strictEqual(t.row(1).status, 'open');
+    assert.strictEqual(complete(b).status, 'resolved');
+    assert.deepStrictEqual(t.trace(), calls, 'settlement and completion do not replay work');
   } finally { t.cleanup(); }
 });
 
@@ -2671,7 +2726,10 @@ test('the current launch alone may change resolution through report', () => {
       assert.deepStrictEqual(t.row(1), before, 'no part of an unauthorized report lands');
     }
     assert.strictEqual(t.run(['resolve', 'S1'], t.worker(2)).status, 3);
-    ok(t.run(['report', '--resolved'], current));
+    const latest = promptReceipt(promptCalls(t).at(-1)[3]);
+    const complete = ['report', '--resolved', '--prompt-claim', latest, '--json'];
+    assert.strictEqual(t.run(complete, old).status, 3, 'even the latest receipt cannot bypass launch authority');
+    assert.strictEqual(json(t.run(complete, current)).status, 'resolved');
     assert.strictEqual(t.run(['report', 'S1', '--open'], old).status, 3);
     assert.strictEqual(t.row(1).status, 'resolved');
     ok(t.run(['report', '--open'], current));
@@ -3202,6 +3260,30 @@ test('worker completion checks for additional work committed before its report l
   } finally { t.cleanup(); }
 });
 
+test('worker completion reads the latest submitted receipt after taking its write lock', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Current worker', '--request', 'A', '--reason', 'r']));
+    const receipt = promptReceipt(promptCalls(t)[0][3]);
+    let sent;
+    store.setProbe('write-lock', site => {
+      if (site !== 'report') return;
+      sent = json(t.run(['send', 'S1', '--request', 'B', '--reason', 'r', '--json']));
+      assert.strictEqual(t.row(1).pending, null);
+    });
+    const status = await inCliEnv({ ...t.env, ...t.worker(1) }, () =>
+      main(['report', '--resolved', '--prompt-claim', receipt, '--summary', 'A only', '--json']));
+    assert.strictEqual(status, 0);
+    assert.strictEqual(sent.action, 'sent');
+    assert.strictEqual(t.row(1).status, 'open');
+    assert.strictEqual(t.row(1).summary, 'A only');
+  } finally {
+    store.setProbe('write-lock', null);
+    t.cleanup();
+  }
+});
+
 test('reconcile cannot clear a placement changed since the missing-pane observation', async () => {
   const t = setup();
   try {
@@ -3249,7 +3331,9 @@ test('a v3 migration binds only placements that were still owned', () => {
     old.close();
     assert.strictEqual(t.row(1).launch_pane_id, 'w1:owned');
     assert.strictEqual(t.row(2).launch_pane_id, null);
-    ok(t.run(['report', '--resolved', '--summary', 'still owned'], t.worker(1)));
+    const report = json(t.run(['report', '--resolved', '--summary', 'still owned', '--json'], t.worker(1)));
+    assert.strictEqual(report.completion, 'deferred', 'the owned launch can report but its old work is ambiguous');
+    assert.strictEqual(t.row(1).summary, 'still owned');
     assert.strictEqual(t.run(['report', '--resolved'], t.worker(2)).status, 3);
   } finally { t.cleanup(); }
 });
@@ -3429,6 +3513,54 @@ test('a v4 migration preserves the owner and held queue without authorizing inte
     assert.deepStrictEqual(store.pendingOf(t.row(1)), [held('next')]);
     assert.strictEqual(t.owner().claim_id, owner.claim_id, 'reopening the migrated DB preserves the claim');
     assert.deepStrictEqual(t.trace(), []);
+  } finally { t.cleanup(); }
+});
+
+test('a v5 migration preserves the route and queue without guessing receipts for legacy work', () => {
+  const t = setup();
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const legacyReceipt = crypto.randomUUID();
+    const pending = JSON.stringify([{ text: '[orchestrator S2] uncertain legacy turn', state: 'unknown' }]);
+    fs.mkdirSync(path.dirname(t.db), { recursive: true });
+    const old = new DatabaseSync(t.db);
+    try {
+      old.exec(store.MIGRATIONS.slice(1, 6).join('\n'));
+      old.exec('PRAGMA user_version = 5');
+      old.exec("INSERT INTO owner (id, pane_id, at, claim_id) VALUES (1, 'w1:p0', 'v5', 'existing-owner')");
+      const insert = old.prepare(`INSERT INTO sessions (title, intent, harness, cwd, started_at, last_active_at, launches,
+        pane_id, launch_pane_id, launch_token, native_session_id, pending, pending_rev, routing_rev, summary)
+        VALUES ('Legacy', 'A', 'claude', ?, 'v5', 'v5', 1, ?, ?, ?, ?, ?, 9, 7, 'saved')`);
+      for (const id of [1, 2]) insert.run(t.dir, `w1:p${id}`, `w1:p${id}`, `legacy-${id}`, `native-${id}`, id === 2 ? pending : null);
+    } finally { old.close(); }
+    t.patchHerdr(s => {
+      s.panes['w1:p1'] = { pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', agent_session: { kind: 'id', value: 'native-1' } };
+    });
+    const complete = (id, receipt) => json(t.run(['report', '--summary', 'legacy report', '--resolved', '--json',
+      ...(receipt ? ['--prompt-claim', receipt] : [])], t.worker(id)));
+    assert.strictEqual(t.row(2).pending, pending);
+    assert.strictEqual(t.row(1).pending, null);
+    assert.strictEqual(t.row(1).summary, 'saved');
+    assert.strictEqual(t.row(1).pending_rev, 9);
+    assert.strictEqual(t.row(1).routing_rev, 7);
+    assert.strictEqual(t.owner().claim_id, 'existing-owner');
+    assert.strictEqual(complete(1).completion, 'deferred');
+    assert.strictEqual(complete(1, legacyReceipt).completion, 'deferred');
+    assert.strictEqual(t.row(1).summary, 'legacy report');
+    assert.strictEqual(t.row(1).status, 'open');
+    assert.strictEqual(complete(2, legacyReceipt).completion, 'deferred');
+    ok(t.run(['settle', 'S2', '--drop']));
+    assert.strictEqual(t.row(2).pending, null);
+    assert.strictEqual(complete(2).completion, 'deferred', 'dropping a legacy unknown entry does not prove an answer');
+    assert.strictEqual(json(t.run(['resolve', 'S2', '--json'])).cleanup, 'deferred', 'explicit owner override remains available');
+    assert.strictEqual(t.row(2).status, 'resolved');
+    assert.deepStrictEqual(t.trace(), []);
+
+    ok(t.run(['send', 'S1', '--request', 'Distinct new work B', '--reason', 'r']));
+    assert.strictEqual(t.row(1).pending, null);
+    assert.strictEqual(complete(1).completion, 'deferred');
+    assert.strictEqual(complete(1, promptReceipt(promptCalls(t)[0][3])).status, 'resolved');
+    assert.strictEqual(promptCalls(t).length, 1, 'migration did not replay legacy work');
   } finally { t.cleanup(); }
 });
 

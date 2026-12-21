@@ -1643,8 +1643,8 @@ const commands = {
       if (!Object.keys(fields).length && !opts.resolved && !opts.open) {
         throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
       }
-      // Read the launch and queue under the same write lock as completion.
-      // Save useful metadata even if the worker cannot complete yet.
+      // Check launch, held queue, and latest routed turn under the completion
+      // lock. Save useful metadata even if the worker cannot complete yet.
       const { updated, deferred } = store.transaction(db, () => {
         const row = getRow(db, id);
         if (opts.resolved || opts.open) requireReportingLaunch(row);
@@ -1658,7 +1658,8 @@ const commands = {
       const recorded = Object.keys(fields).filter(k => k !== 'summary_at');
       logEvent(db, id, 'report', recorded.join(','));
       print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: recorded.join(', '),
-        ...(deferred ? { completion: 'deferred', note: 'Work is still held or its delivery is unconfirmed. Do not replay it; report completion after the remaining work is accounted for and answered.' } : {}),
+        ...(deferred ? { completion: 'deferred', note: 'Work is held, delivery is unconfirmed, or the report does not cover the latest routed work. ' +
+          'Do not replay it. After all work is accounted for and answered, report with the latest work receipt, or ask the orchestrator to verify and resolve if the receipt is unavailable.' } : {}),
       }, opts);
     });
   },
@@ -1742,7 +1743,7 @@ Anyone:
 Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
                                      completion defers while other work is held or unconfirmed
-                                     keep --prompt-claim from the message when reporting on that turn
+                                     keep --prompt-claim from the latest answered work message when reporting completion
 
 Requires ${store.NODE_REQUIREMENT}.
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.
