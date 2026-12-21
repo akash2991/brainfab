@@ -29,10 +29,10 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 Run this **inside the repository that wants the brain** (Node.js 22+, npm, and Git):
 
 ```bash
-npx --yes --package=github:akash2991/brainfab#main agent-brain pull
+npx brainfab pull
 ```
 
-Run it again to pull updates; add `--dry-run` to preview them. The command installs the selected skills, personas, references, templates, project instructions, and `/brain` commands. Brain-owned files are replaced from this repo. Only the `## This project` section of an existing `AGENTS.md` is preserved; the shared instructions are updated. Use Git for history and rollback—no backups are created. Nothing is pushed into consuming repos or written to global tool configuration.
+Run it again to pull updates; add `--dry-run` to preview them, or run `npx brainfab status` to check the installed version. If Brainfab is already installed locally with npm, `npx` uses that copy; update the dependency to pull a newer brain. The `agent-brain` command remains available as an alias. The command installs the selected skills, personas, references, templates, project instructions, and `/brain` commands. Brain-owned files are replaced from this repo. Only the `## This project` section of an existing `AGENTS.md` is preserved; the shared instructions are updated. Use Git for history and rollback—no backups are created. Nothing is pushed into consuming repos or written to global tool configuration.
 
 See [Pull installation](docs/pull-install.md) for version pinning, update behavior, and installing from a local checkout. Start a new agent session with `/brain`; host details are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md). The upstream skills-only/plugin approach remains available in [Getting Started](docs/getting-started.md).
 
