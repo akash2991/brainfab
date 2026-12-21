@@ -361,7 +361,7 @@ test('dry run describes project and explicit user bootstrap without invoking CLI
   assert.deepEqual(fs.readdirSync(f.target), []);
 });
 
-test('shared Pi settings roles refuse bootstrap before version checks or target writes, including dry-run', t => {
+test('shared Pi settings roles refuse plain setup and bootstrap before version checks or writes', t => {
   const f = fixture(t);
   const file = path.join(f.target, '.pi/settings.json');
   const initial = '{"theme":"inert fixture"}\n';
@@ -373,22 +373,28 @@ cp.spawnSync = (command, ...args) => {
   if (['pi', 'claude', 'npm', 'npm.cmd'].includes(command)) throw new Error('unexpected native subprocess');
   return run(command, ...args);
 };\n`);
-  const paths = ['.pi', './.PI', path.dirname(file), f.options.claudeDir];
-  for (const profile of paths) {
-    for (const flags of [[], ['--dry-run']]) {
+  const stamp = fs.statSync(file).mtimeMs;
+  for (const bootstrap of [false, true]) {
+    const paths = ['.pi', './.PI', path.dirname(file), ...(bootstrap ? [f.options.claudeDir] : [])];
+    for (const profile of paths) for (const flags of [[], ['--dry-run']]) {
       const out = spawnSync(process.execPath,
-        [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse', '--worktree-bootstrap', ...flags], {
+        [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse',
+          ...(bootstrap ? ['--worktree-bootstrap'] : []), ...flags], {
           encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home, CLAUDE_CONFIG_DIR: f.options.claudeDir,
             PI_CODING_AGENT_DIR: profile, NODE_OPTIONS: `--require=${preload}` },
         });
       assert.equal(out.status, 2, `${profile}: ${out.stderr}`);
-      assert.match(out.stderr, /Pi bootstrap profile settings overlap.*separate PI_CODING_AGENT_DIR/);
-      assert.doesNotMatch(out.stdout, /Brain tracing:|registered|would register/);
+      assert.match(out.stderr, /Pi (personal|bootstrap) profile settings overlap.*separate PI_CODING_AGENT_DIR/);
+      assert.equal(out.stdout, '');
       assert.deepEqual(fs.readdirSync(f.target, { recursive: true }).sort(), ['.pi', path.join('.pi', 'settings.json')]);
+      assert.deepEqual(fs.readdirSync(f.home), []);
       assert.equal(fs.readFileSync(file, 'utf8'), initial);
+      assert.equal(fs.statSync(file).mtimeMs, stamp);
     }
   }
-  assert.doesNotThrow(() => preflightLangfuse(f.target, runner(), { ...f.options, agentDir: '.pi' }), 'a shared path is allowed without user package changes');
+  const calls = [];
+  assert.throws(() => preflightLangfuse(f.target, runner(calls), { ...f.options, agentDir: '.pi' }), /Pi personal profile settings overlap/);
+  assert.deepEqual(calls, []);
 });
 
 test('bootstrap flag cannot be accidentally used without tracing opt-in', t => {

@@ -93,7 +93,7 @@ function verifyPersonalPiBootstrap(target, settings, bootstrap) {
   }
 }
 
-function assertSeparateBootstrapProfile(profile, others) {
+function assertSeparatePiProfile(profile, others, bootstrap = false) {
   const canonical = canonicalPath(profile).toLowerCase();
   const observe = file => {
     try { return fs.lstatSync(file, { bigint: true }); }
@@ -107,7 +107,7 @@ function assertSeparateBootstrapProfile(profile, others) {
     // isWithin includes equality and compares whole path components.
     if (isWithin(canonical, canonicalOther) || isWithin(canonicalOther, canonical) ||
         (identity?.isFile() && identity.ino !== 0n && observed?.isFile() && identity.dev === observed.dev && identity.ino === observed.ino)) {
-      throw new Error('Pi bootstrap profile settings overlap another tracing or project settings role. Choose a separate PI_CODING_AGENT_DIR or omit --worktree-bootstrap.');
+      throw new Error(`Pi ${bootstrap ? 'bootstrap' : 'personal'} profile settings overlap another tracing or project settings role. Choose a separate PI_CODING_AGENT_DIR.`);
     }
   }
 }
@@ -143,19 +143,21 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
     if (!byFile.has(file)) byFile.set(file, { ...readProjectedSettings(isWithin(target, file) ? scope : null, projected, file), file });
     return byFile.get(file);
   };
-  const { globalPi: profile, ...otherRoles } = {
+  const { globalPi: profile, globalClaude: userClaudeFile, ...projectRoles } = {
     pi: path.resolve(target, '.pi/settings.json'),
     claude: path.resolve(target, '.claude/settings.json'),
     local: path.resolve(target, '.claude/settings.local.json'),
     globalPi: path.resolve(agentDir, 'settings.json'),
     globalClaude: path.resolve(claudeDir, 'settings.json'),
   };
-  if (options.worktreeBootstrap) assertSeparateBootstrapProfile(profile, [
-    ...Object.values(otherRoles), path.resolve(target, '.agents/hooks.json'), path.resolve(target, '.agent-brain/tracing.json'),
-    ...(options.settingsRolePaths ?? []), ...(projected?.keys() ?? []),
-  ]);
+  // Plain setup must not write the selected personal Pi file through a project role.
+  // Bootstrap additionally mutates that profile, so it must not overlap the user Claude input.
+  assertSeparatePiProfile(profile, [
+    ...Object.values(projectRoles), path.resolve(target, '.agents/hooks.json'), path.resolve(target, '.agent-brain/tracing.json'),
+    ...(options.settingsRolePaths ?? []), ...(projected?.keys() ?? []), ...(options.worktreeBootstrap ? [userClaudeFile] : []),
+  ], options.worktreeBootstrap);
   assertPiProfileScope(target, agentDir);
-  const snapshots = Object.fromEntries(Object.entries({ ...otherRoles, globalPi: profile }).map(([key, file]) => [key, snapshot(file)]));
+  const snapshots = Object.fromEntries(Object.entries({ ...projectRoles, globalClaude: userClaudeFile, globalPi: profile }).map(([key, file]) => [key, snapshot(file)]));
   const { pi, claude, local, globalPi, globalClaude } = Object.fromEntries(
     Object.entries(snapshots).map(([key, { value }]) => [key, value]));
   if (pi.packages !== undefined && !Array.isArray(pi.packages)) throw new Error('Pi packages must be an array');
@@ -340,7 +342,7 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
     const unaffected = [...expected.values()].filter(input => input.file !== file);
     const otherPaths = [...unaffected, ...Object.values(otherRoles)].map(input => input.file);
     const mutateProfile = (args, failure, readResult) => {
-      assertSeparateBootstrapProfile(file, otherPaths);
+      assertSeparatePiProfile(file, otherPaths, true);
       revalidate();
       const result = run('pi', args, commandOptions);
       // Only the separate personal profile is expected to change. Do not adopt a project

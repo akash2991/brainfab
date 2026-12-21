@@ -1834,6 +1834,30 @@ test('Pi measures final settlement, not retry or recovery attempts; older stream
   assert.deepEqual([aborted.prompts, aborted.turns, aborted.promptGapMs], [1, 0, 2_000]);
 });
 
+test('Pi settlement without mapped input counts turns but cannot report a prompt gap', t => {
+  let entry;
+  t.mock.getter(core, 'REGISTRY', () => ({ harnesses: { ...harnesses, pi: entry } }));
+  const subset = { ...harnesses.pi, events: { agent_settled: 'run.settled', session_shutdown: 'session.end' } };
+  assert.equal(piExtension.validPiEventMap(subset.events), true);
+  const summarizeMap = adapter => {
+    entry = adapter;
+    const events = [
+      ['agent_settled', { aborted: false }], ['input', { inputIdle: true }],
+      ['agent_settled', { aborted: true }], ['session_shutdown', {}],
+    ].flatMap(([event, fields], i) => {
+      const row = core.normalize('pi', { sessionId: 'fixture-settlement', event, ...fields }, entry);
+      return row ? [{ ...row, t: new Date(i * 2000).toISOString() }] : [];
+    });
+    return summarizeStored(events)[0];
+  };
+  const settledOnly = summarizeMap(subset);
+  assert.deepEqual([settledOnly.turns, settledOnly.ended], [1, true]);
+  assert.equal(Object.hasOwn(settledOnly, 'prompts'), false);
+  assert.equal(Object.hasOwn(settledOnly, 'promptGapMs'), false);
+  const full = summarizeMap(harnesses.pi);
+  assert.deepEqual([full.prompts, full.promptGapMs, full.turns, full.ended], [1, 2000, 1, true]);
+});
+
 test('manual Pi compaction discards only the pending idle gap', () => {
   const settle = ['agent_settled', { aborted: false }];
   const input = ['input', { inputIdle: true }];
@@ -3303,15 +3327,28 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
   for (const external of [false, true]) await t.test(`noncolliding ${external ? 'external' : 'target-local'} profile`, () => {
     const target = tmpDir('safe-target-local-profile'), home = tmpDir('safe-local-profile-home');
     const profile = external ? path.join(home, '.agent-brain/install-state.json/profile') : '.agent-brain/local-pi-profile';
+    const file = path.resolve(target, profile, 'settings.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{ "theme": "fixture" }\n');
+    const before = treeSnapshot(target), profileBytes = fs.readFileSync(file), stamp = fs.statSync(file).mtimeMs;
     const { pull, ledger } = bootstrapPullFixture(brain, target, home);
-    const dryRun = pull(profile, ['--dry-run']);
-    assert.equal(dryRun.status, 0, dryRun.stderr);
-    assert.deepEqual(fs.readdirSync(target), []);
-    assert.equal(fs.existsSync(ledger), false);
+    for (const bootstrap of [true, false]) {
+      const dryRun = pull(profile, ['--dry-run'], '', bootstrap);
+      assert.equal(dryRun.status, 0, dryRun.stderr);
+      assert.deepEqual(treeSnapshot(target), before);
+      assert.equal(fs.existsSync(ledger), false);
+    }
+    const plain = pull(profile, [], '1', false);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /Brain tracing: first-party Pi extension/);
+    assert.deepEqual(fs.readFileSync(file), profileBytes);
+    assert.equal(fs.statSync(file).mtimeMs, stamp);
+    const calls = fs.readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(calls.map(([, verb]) => verb), ['--version', '--version', 'ci']);
     const real = pull(profile, [], '1');
     assert.equal(real.status, 0, real.stderr);
     assert.match(real.stdout, /Pi bootstrap: personal registration verified/);
-    assert.ok(readJson(path.resolve(target, profile, 'settings.json')).packages.length);
+    assert.ok(readJson(file).packages.length);
     assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
     assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.agent-brain/telemetry/pi.cjs'));
   });
@@ -4039,6 +4076,63 @@ test('Codex preserves native project approval keys in a shared matcher group or 
       assert.equal(fs.statSync(file).mtimeMs, stamp.getTime());
     }
   }
+});
+
+test('pull refuses a registry-only retirement while a pinned adapter still has a declaration', () => {
+  const brain = brainFixture({ pull: true }), target = checkoutFixture('fixture-retirement');
+  const name = 'retired-codex', config = '.retired/hooks.json';
+  const definition = install.planHarnessDefinition(brain, name, { like: 'codex', config });
+  definition.registry.harnesses[name].events = { PostToolUse: 'tool' };
+  writeJson(definition.file, definition.registry);
+  const file = path.join(target, config);
+  const foreign = command => ({ type: 'command', command });
+  const beforeHook = foreign('echo project-before');
+  const afterHook = foreign('echo project-after');
+  const followingHook = foreign('echo project-next-group');
+  writeJson(file, { description: 'Owned by the fixture project', hooks: { PostToolUse: [{ hooks: [beforeHook] }] } });
+  const pull = (...flags) => cli(brain, ['pull', '--target', target, ...flags]);
+  const first = pull();
+  assert.equal(first.status, 0, first.stderr);
+  const settings = readJson(file);
+  const groups = settings.hooks.PostToolUse;
+  const stale = groups.at(-1).hooks[0];
+  assert.equal(stale.command, install.hookCommand(name, definition.registry.harnesses[name], install.TELEMETRY_PATH, target));
+  groups.splice(0, groups.length, { hooks: [beforeHook, stale, afterHook] }, { matcher: 'Read', hooks: [followingHook] });
+  writeJson(file, settings);
+
+  const runtime = path.join(target, install.TELEMETRY_PATH);
+  const oldRegistry = fs.readFileSync(path.join(runtime, 'harnesses.json'));
+  for (const asset of ['collect.cjs', 'core.cjs']) {
+    assert.deepEqual(fs.readFileSync(path.join(runtime, asset)), fs.readFileSync(path.join(brain, install.SOURCE_PATH, asset)),
+      'registry-only retirement leaves the launcher pins valid');
+  }
+  const before = treeSnapshot(target);
+  const retired = structuredClone(definition.registry);
+  delete retired.harnesses[name];
+  for (const incoming of [retired, { ...retired, harnesses: { ...retired.harnesses,
+    [name]: { ...definition.registry.harnesses[name], config: '.relocated/hooks.json' },
+  } }]) {
+    writeJson(definition.file, incoming);
+    for (const flags of [['--dry-run'], []]) {
+      const result = pull(...flags);
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /Retired pinned telemetry declaration for retired-codex in \.retired\/hooks\.json at hooks\["PostToolUse"\]\[0\]\.hooks\[1\]/);
+      assert.match(result.stderr, /Reconcile it manually.*preserve project hook approval positions/);
+      assert.deepEqual(treeSnapshot(target), before, 'settings, approval slots, runtime and install state are untouched');
+    }
+  }
+  writeJson(definition.file, retired);
+  groups[0].hooks[1] = foreign('echo project-owned replacement'); // Model a manual edit retaining both adjacent indices.
+  writeJson(file, settings);
+  const reconciledBytes = fs.readFileSync(file);
+  for (const flags of [['--dry-run'], []]) {
+    const result = pull(...flags);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readFileSync(file), reconciledBytes);
+  }
+  assert.ok(Object.hasOwn(JSON.parse(oldRegistry).harnesses, name));
+  assert.ok(!Object.hasOwn(readJson(path.join(runtime, 'harnesses.json')).harnesses, name));
 });
 
 test('Codex refuses to remove an owned handler if it would shift a foreign approval slot', () => {

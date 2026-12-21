@@ -210,8 +210,11 @@ function observePiRun(session, event, at) {
   if (event.event === 'run.settled') {
     // A settle reports final idle, not model success. An explicitly aborted run is not a completed turn.
     if (typeof event.aborted === 'boolean') session.turns = (session.turns ?? 0) + Number(!event.aborted);
-    session.promptGapMs ??= 0;
-    session.idleSince = at;
+    // A settlement alone can establish turn coverage, but not a gap to unobserved input.
+    if (session.promptSignal === 'direct') {
+      session.promptGapMs ??= 0;
+      session.idleSince = at;
+    }
   } else if (event.event === 'prompt') {
     if (event.inputIdle !== true) session.idleSince = null;
     countPrompt(session, at);

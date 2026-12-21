@@ -180,19 +180,27 @@ function validateCodexSessionEndTimeout(name, entry) {
   }
 }
 
-function readRegistry(root, dir = SOURCE_PATH, options) {
+function readRegistryDocument(root, dir, options) {
   const file = path.join(root, dir, 'harnesses.json');
   const bytes = readRegistryBytes(file, options);
   if (bytes === null) return null;
   let registry;
   try { registry = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)); }
   catch { throw new Error(`Invalid telemetry registry JSON: ${file}`); }
-  const invalidShape = () => new Error(`Invalid telemetry registry structure: ${file}`);
-  if (!isObject(registry) || !isObject(registry.harnesses) || !isObject(registry.formats)) throw invalidShape();
+  if (!isObject(registry) || !isObject(registry.harnesses) || !isObject(registry.formats)) {
+    throw new Error(`Invalid telemetry registry structure: ${file}`);
+  }
+  return { file, registry, fingerprint: digest(bytes) };
+}
+
+function readRegistry(root, dir = SOURCE_PATH, options) {
+  const document = readRegistryDocument(root, dir, options);
+  if (!document) return null;
+  const { file, registry } = document;
   const configs = new Set();
   const spellings = settingsParentSpellings();
   for (const [name, entry] of Object.entries(registry.harnesses)) {
-    if (!isObject(entry)) throw invalidShape();
+    if (!isObject(entry)) throw new Error(`Invalid telemetry registry structure: ${file}`);
     if (!HARNESS_NAME.test(name)) throw new Error(`Invalid harness name in the registry: ${name}`);
     mergeFor(name, entry.format);
     if (!Object.hasOwn(registry.formats, entry.format)) throw new Error(`Harness ${name} names an unknown hook format: ${entry.format}`);
@@ -206,7 +214,7 @@ function readRegistry(root, dir = SOURCE_PATH, options) {
     validateNotes(name, entry);
     validateCodexSessionEndTimeout(name, entry);
   }
-  return { file, registry, fingerprint: createHash('sha256').update(bytes).digest('hex') };
+  return document;
 }
 
 // Use the same filesystem identity as the collector, including native case and symlink resolution.
@@ -609,6 +617,49 @@ function assertSettingsParents(root, file) {
   }
 }
 
+// The pinned launcher supplies its own registry entry. Replacing the installed registry
+// does not retire an old declaration if its runtime pins still match. For a placement the
+// incoming plan no longer owns, refuse rather than removing a handler or shifting its neighbors.
+function assertNoRetiredPinnedHooks(target, incoming, scope) {
+  assertSettingsParents(target, path.join(target, TELEMETRY_PATH, 'harnesses.json'));
+  // Only prior pinned placement is relevant. The valid incoming registry can repair
+  // malformed legacy event maps, coverage metadata and other unrelated fields.
+  const prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: true });
+  if (!prior) return;
+  for (const [name, entry] of Object.entries(prior.registry.harnesses)) {
+    if (!usesPinnedLauncher(name, entry)) continue;
+    if (!isObject(entry) || !HARNESS_NAME.test(name) || !LAYOUTS.has(entry.layout) || entry.layout === 'config-dir' || !['', '{}'].includes(entry.stdout)) {
+      throw new Error(`Cannot verify a prior pinned telemetry launcher placement in ${prior.file}. Review the registry before pulling.`);
+    }
+    validateConfigPath(entry.config, `Prior pinned harness ${name} config`, name, entry);
+    const next = Object.hasOwn(incoming.harnesses, name) ? incoming.harnesses[name] : undefined;
+    if (usesPinnedLauncher(name, next) && next.config === entry.config && next.layout === entry.layout && next.stdout === entry.stdout) continue;
+    const file = path.join(target, entry.config);
+    const inspect = () => {
+      const { value } = readProjectedSettings(scope, null, file, null, usesCodexSchema(name, entry) ? parseCodexHookSettings : undefined);
+      assertObject(value?.hooks, 'hooks');
+      for (const [event, groups] of Object.entries(value?.hooks || {})) {
+        if (!Array.isArray(groups)) throw new Error('Expected hook groups');
+        for (const [groupIndex, group] of groups.entries()) {
+          if (!isObject(group) || (!Array.isArray(group.hooks) && group.hooks !== undefined)) throw new Error('Expected a hook group');
+          const index = (group.hooks || []).findIndex(hook => hook?.type === 'command' && typeof hook.command === 'string' &&
+            stripCodexPin(hook.command, name, entry) !== hook.command && ownsHook(hook, name, entry, target));
+          if (index >= 0) return `hooks[${JSON.stringify(event)}][${groupIndex}].hooks[${index}]`;
+        }
+      }
+      return null;
+    };
+    let stale;
+    try { stale = inspect(); }
+    catch (cause) {
+      throw new Error(`Cannot inspect retired pinned telemetry declarations for ${name} in ${entry.config}. Review the file before pulling. No files were changed.`, { cause });
+    }
+    if (stale) {
+      throw new Error(`Retired pinned telemetry declaration for ${name} in ${entry.config} at ${stale}. Reconcile it manually before pulling; preserve project hook approval positions. No files were changed.`);
+    }
+  }
+}
+
 // Reads and merges without writing, so a pull can refuse before it changes anything.
 function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registry = readRegistry(sourceRoot).registry, projected, scope } = {}) {
   const plan = [];
@@ -904,4 +955,4 @@ function coverage(entry) {
   return { reports, missing };
 }
 
-module.exports = { TELEMETRY_PATH, SOURCE_PATH, ANTIGRAVITY_NAME, unsupportedReason, readRegistry, resolveTargetDirectory, telemetryDir, hookCommand, planTelemetry, assertStagedRuntime, preflightOnboardRuntime, codexDeclarationNotice, applyTelemetry, probe, planHarnessDefinition, applyHarnessDefinition, coverage, verifiedCodexSources };
+module.exports = { TELEMETRY_PATH, SOURCE_PATH, ANTIGRAVITY_NAME, unsupportedReason, readRegistry, resolveTargetDirectory, telemetryDir, hookCommand, planTelemetry, assertNoRetiredPinnedHooks, assertStagedRuntime, preflightOnboardRuntime, codexDeclarationNotice, applyTelemetry, probe, planHarnessDefinition, applyHarnessDefinition, coverage, verifiedCodexSources };

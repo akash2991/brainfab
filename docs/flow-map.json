@@ -1188,7 +1188,7 @@
           ""
         ],
         [
-          "Reject equal, aliased or nested Pi bootstrap settings-file paths during planning and dry-run, including absent paths and unchanged custom files; recheck consent and settings inputs after version checks and cache preparation",
+          "Reject equal, aliased or nested personal Pi and project settings roles in plain setup and bootstrap, including absent paths and unchanged custom files; bootstrap also checks the personal Claude input. Recheck consent and settings inputs after version checks and cache preparation",
           "det",
           "scripts/lib/langfuse.js",
           ""
@@ -1486,7 +1486,7 @@
           ""
         ],
         [
-          "Count Pi completions only from final settlement and time gaps only to idle input; successful, failed or aborted compaction drops the open gap without resetting totals or counting a failure as a completion",
+          "Count Pi completions only from final settlement; report time gaps only with mapped input and settlement evidence. Successful, failed or aborted compaction drops the open gap without resetting totals or counting a failure as a completion",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1511,6 +1511,12 @@
         ],
         [
           "Initialize telemetry only for commands that use it; read registries nonblocking through verified regular descriptors and read pins only when needed",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Compare the installed telemetry registry with the incoming registry; stop before replacement if a retired pinned declaration remains in the target, without moving foreign approval slots",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
