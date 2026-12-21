@@ -24,6 +24,11 @@ Every version of the brain a project can install, newest first. The version is `
 - PR-55 — `/orchestrator` clears a resolved pane placement or rolls back a failed start only when `pane get` confirms the exact recorded or attempted pane is missing and the routing record still matches. An unverified lookup leaves the placement recorded.
 - PR-55 — `/orchestrator reconcile` can clear a migrated v3 placement that records a tab but no pane. It requires Herdr to confirm the exact tab is gone and the owner claim and route to still match. It closes nothing and preserves held work, conversation identity, and resolution status.
 
+## 2.2.0 - 2026-12-21
+
+### Added
+- FAC-75 — Owner-facing updates lead with outcomes and keep technical evidence on the PR or ticket unless requested or needed to act. Antigravity reads the guidance from the existing project instructions.
+
 ## 2.1.1 - 2026-12-21
 
 ### Fixed

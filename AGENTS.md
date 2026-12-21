@@ -2,6 +2,8 @@
 
 This repository is where the brain is built: the personas in `agents/`, the skills in `skills/`, the conventions as skills with rule ids, the shared references in `references/`, the document templates in `templates/`, and the checks and evals that keep them honest. Agents working here maintain those assets. They do not run under the organization the brain ships; that is `project/AGENTS.md`, and its way of working and coding conventions are not rules for this repository.
 
+For owner-facing progress and final replies in this repository, follow only [Owner-facing updates](project/AGENTS.md#owner-facing-updates) from the project instructions; the rest of that file does not govern this repository.
+
 ## Project structure
 
 ```
