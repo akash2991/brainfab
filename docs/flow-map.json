@@ -854,6 +854,12 @@
           ""
         ],
         [
+          "Owner waived one independent slot on this head: check the waiver; the slot is recorded as skipped by the owner, never passed, and the other pass and the synthesis still run",
+          "det",
+          "scripts/check-review-waiver.js",
+          ""
+        ],
+        [
           "Synthesize both reviews",
           "judgment",
           null,
