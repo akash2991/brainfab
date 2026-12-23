@@ -225,9 +225,11 @@ function assertExistingTarget(targetRoot) {
   if (!st.isDirectory()) throw new Error(`target is not a directory: ${targetRoot}`);
 }
 
-function assertNoSourceTargetOverlap(sourceRoot, targetRoot) {
-  const source = canonicalPath(sourceRoot);
-  const target = canonicalPath(targetRoot);
+function assertSafeSourceTarget(source, target, isBundledSource) {
+  // A normal npm install nests this package in the consumer. Managed paths
+  // (including paths read from state) cannot enter node_modules, and writes
+  // reject symlink path components. Only allow the exact canonical npm layout.
+  if (isBundledSource && source === path.join(target, 'node_modules', 'brainfab')) return;
   if (isWithin(source, target) || isWithin(target, source)) {
     throw new Error(`refusing to install with overlapping source and target: source=${source} target=${target}`);
   }
@@ -280,9 +282,9 @@ function mergeProjectModels(incoming, existing) {
   return `${JSON.stringify(models, null, 2)}\n`;
 }
 
-function planInstall(sourceRoot, targetRoot, buildRoot) {
+function planInstall(sourceRoot, targetRoot, buildRoot, isBundledSource = false) {
   assertExistingTarget(targetRoot);
-  assertNoSourceTargetOverlap(sourceRoot, targetRoot);
+  assertSafeSourceTarget(canonicalPath(sourceRoot), canonicalPath(targetRoot), isBundledSource);
   const desired = collectBuildFiles(buildRoot);
   const state = readState(targetRoot);
   const conflicts = [];
@@ -340,7 +342,11 @@ function planInstall(sourceRoot, targetRoot, buildRoot) {
     }
     if (PROJECT_PARTS[rel]) nextState.get(rel).owned = brainOwnedHash(rel, desiredInfo.content);
     if (!sameInfo(existing, desiredInfo)) writes.push(rel);
-    else if (!state.files.has(rel)) adopts.push(rel);
+    else if (!state.files.has(rel)) {
+      // Adoption chmods in place; do not change an inode shared with another path.
+      if (fs.lstatSync(destAbs).nlink > 1) conflicts.push(`${rel}: cannot adopt a hard-linked file`);
+      else adopts.push(rel);
+    }
     else unchanged.push(rel);
   }
 
@@ -403,7 +409,10 @@ function applyPlan(targetRoot, plan) {
   }
   for (const rel of plan.adopts) {
     checkPathComponents(targetRoot, rel);
-    chmodFromMode(path.join(targetRoot, rel), plan.desired.get(rel).mode);
+    const destAbs = path.join(targetRoot, rel);
+    const st = fs.lstatSync(destAbs);
+    if (!st.isFile() || st.nlink > 1) throw new Error(`cannot adopt a non-regular or hard-linked file: ${rel}`);
+    chmodFromMode(destAbs, plan.desired.get(rel).mode);
   }
   writeStateAtomic(targetRoot, plan.nextState, plan.version);
 }
@@ -430,7 +439,7 @@ function formatConflicts(conflicts) {
     'agent-brain pull refused because these paths need reconciliation:',
     ...conflicts.map(c => `  - ${c}`),
     '',
-    'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then rerun agent-brain pull. No files were changed.'
+    'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then retry the pull. No files were changed.'
   ].join('\n');
 }
 
@@ -439,13 +448,13 @@ function pullInstall(options = {}) {
   const targetRoot = canonicalPath(options.target || process.cwd());
   const dryRun = !!options.dryRun;
   assertExistingTarget(targetRoot);
-  assertNoSourceTargetOverlap(sourceRoot, targetRoot);
+  assertSafeSourceTarget(sourceRoot, targetRoot, options.sourceRoot === undefined);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-brain-build-'));
   try {
     const buildDir = path.join(tmp, 'build');
     buildBrain({ root: sourceRoot, out: buildDir });
-    const plan = planInstall(sourceRoot, targetRoot, buildDir);
+    const plan = planInstall(sourceRoot, targetRoot, buildDir, options.sourceRoot === undefined);
     try { plan.settings = planArtifactSyncSettings(targetRoot); }
     catch (err) { plan.conflicts.push(`artifact sync hook: ${err.message}`); }
     if (plan.conflicts.length) {
@@ -471,7 +480,7 @@ function installStatus(options = {}) {
   const available = readBrainVersion(sourceRoot);
   const state = readState(targetRoot);
   if (!state.present) {
-    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun: agent-brain pull` };
+    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun the same CLI with pull instead of status (omit --check)` };
   }
   const modified = [];
   const merged = [];
@@ -505,7 +514,7 @@ function installStatus(options = {}) {
   ];
   if (drift.kind === 'same') lines.push('up to date');
   else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from; a pull would downgrade it`);
-  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}; run agent-brain pull to update`);
+  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}; run the same CLI with pull instead of status (omit --check) to update`);
   const dropped = drift.kind === 'downgrade' ? downgradeRange(targetRoot, state, available) : { sections: [], note: null };
   if (dropped.sections.length) lines.push(`\nthe downgrade would remove:\n\n${formatSections(dropped.sections)}`);
   if (dropped.note) lines.push(dropped.note);
