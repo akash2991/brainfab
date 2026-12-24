@@ -25,6 +25,11 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-72 — `/orchestrator` clears a resolved pane placement or rolls back a failed start only when `pane get` confirms the exact recorded or attempted pane is missing and the routing record still matches. An unverified lookup leaves the placement recorded.
 - FAC-72 — `/orchestrator reconcile` can clear a migrated v3 placement that records a tab but no pane. It requires Herdr to confirm the exact tab is gone and the owner claim and route to still match. It closes nothing and preserves held work, conversation identity, and resolution status.
 
+## 2.4.1 - 2026-12-24
+
+### Changed
+- FAC-97 — The `github` skill's `mcp.json` reads the `gh` CLI login when the server connects (`headersHelper` for Claude Code, `bearerToken: "!gh auth token --hostname github.com"` for Pi), so no token is stored and an unset `GITHUB_PAT` no longer sends an empty `Bearer ` header (HTTP 400). `references/tool-auth.md` makes this the default, keeps `GITHUB_PAT` as the fallback, and says worktrees need the servers in the tool's user-level config. If `gh` is missing or logged out, the server fails to connect instead; `references/tool-auth.md` gives the error each tool shows. The full entry is in `references/tool-auth.md`; existing project configs are not rewritten, so copy it from there to adopt it.
+
 ## 2.4.0 - 2026-12-24
 
 ### Added
