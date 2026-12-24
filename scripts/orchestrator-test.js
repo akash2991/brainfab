@@ -5354,3 +5354,134 @@ test('a replayed recorder event of the same launch and recorder is recorded once
     assert.strictEqual(prompts(), before + 2, 'another launch neither collides nor is deduplicated');
   } finally { t.cleanup(); }
 });
+
+test('a handoff is acknowledged before launch; a worker delegates a child; a successor keeps its worker; history keeps it all', async () => {
+  const t = setup();
+  const history = () => json(t.run(['history', '--json']));
+  const gate = path.join(t.dir, 'release');
+  const waitFor = async (what, predicate) => {
+    for (let i = 0; i < 250; i++) { const h = history(); if (predicate(h)) return h; await new Promise(r => setTimeout(r, 40)); }
+    throw new Error(`timed out waiting for ${what}: ${JSON.stringify(history().handoffs)}`);
+  };
+  try {
+    ok(t.run(['start']));
+    // The fake launch cannot finish until the test opens the gate.
+    t.patchHerdr(s => { s.onStart = `node -e 'const fs=require("fs"),end=Date.now()+15000;while(!fs.existsSync(${JSON.stringify(gate)})&&Date.now()<end)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25)'`; });
+    const args = ['--title', 'Inspect UI', '--request', 'inspect the header', '--reason', 'asked'];
+    const receipt = json(t.run(['handoff', 'new', '--worker-name', 'Mira', ...args, '--json']));
+    assert.strictEqual(receipt.handoff, 'H1');
+    assert.strictEqual(receipt.state, 'queued');
+    await waitFor('the runner', h => h.handoffs[0].state === 'running' && h.assignments.length === 1);
+    assert.match(t.run(['recover-handoff', 'H1', '--reason', 'check']).stderr, /runner \(pid \d+\) is still running/);
+    fs.writeFileSync(gate, 'open');
+    const done = await waitFor('delivery', h => h.handoffs[0].state === 'delivered');
+    assert.strictEqual(done.handoffs[0].session_id, 1);
+    assert.match(done.handoffs[0].outcome, /^S1 · new/);
+    assert.ok(done.handoffs[0].decision_id, 'the route records its decision against the handoff');
+    assert.ok(done.handoffs.every(h => !('args' in h)), 'history never shows the request');
+    const d = t.open();
+    try { assert.strictEqual(d.prepare('SELECT args FROM handoffs WHERE id = 1').get().args, null, 'the request is dropped once the runner takes it'); } finally { d.close(); }
+    const mira = t.row(1);
+    assert.strictEqual(mira.fixed_name, 'Mira');
+    assert.match(t.herdrState().prompts.at(-1).text, /You are worker Mira \(W\d+\)\./);
+
+    // Fixed names: unique (case-insensitive), not a generated name, not for a successor.
+    assert.match(t.run(['new', '--worker-name', 'mira', ...args]).stderr, /already named mira/);
+    assert.match(t.run(['new', '--worker-name', 'Worker 7', ...args]).stderr, /--worker-name is a new worker's fixed name/);
+    assert.match(t.run(['new', '--worker-name', 'Ola', '--from', 'S1', ...args]).stderr, /--worker-name is a new worker's fixed name/);
+
+    // A worker delegates only a new child, only from its own current launch; the orchestrator's commands stay its own.
+    const me = t.worker(1);
+    assert.strictEqual(t.run(['new', ...args], me).status, 3, 'a worker cannot route directly');
+    assert.match(t.run(['handoff', 'send', 'S1', '--request', 'x', '--reason', 'r'], me).stderr, /can only delegate a new child/);
+    assert.match(t.run(['handoff', 'new', '--from', 'S1', ...args], me).stderr, /can only delegate a new child/);
+    assert.strictEqual(t.run(['handoff', 'new', ...args], { ...me, ORCHESTRATOR_LAUNCH: 'stale' }).status, 3);
+    assert.strictEqual(t.run(['handoff', 'new', ...args], { HERDR_PANE_ID: 'w1:p9' }).status, 3, 'another pane is not the orchestrator');
+    t.patchHerdr(s => { s.panes[mira.pane_id].agent_session = { kind: 'id', value: 'someone-else' }; });
+    assert.match(t.run(['handoff', 'new', ...args], me).stderr, /not verified live in its recorded pane/);
+    t.patchHerdr(s => { s.panes[mira.pane_id].agent_session = { kind: 'id', value: mira.native_session_id }; });
+    assert.strictEqual(json(t.run(['handoff', 'new', '--title', 'Child', '--request', 'check the footer', '--reason', 'split', '--json'], me)).delegated_by, 'S1');
+    const child = (await waitFor('the child', h => h.handoffs[1]?.state === 'delivered')).handoffs[1];
+    assert.strictEqual(child.delegated_by, 1);
+    const c = t.row(child.session_id);
+    assert.strictEqual(c.delegated_by, 1);
+    assert.strictEqual(c.parent_id, null, 'delegation is not succession');
+    assert.notStrictEqual(c.worker_id, mira.worker_id);
+    assert.strictEqual(c.fixed_name, `Worker ${c.worker_id}`);
+    assert.match(t.herdrState().prompts.at(-1).text, /, delegated by S1\./);
+
+    // A successor keeps the worker and its name; unrelated work does not.
+    ok(t.run(['report', '--summary', 'Header inspected', '--resolved'], me));
+    t.patchHerdr(s => { delete s.panes[mira.pane_id]; }); // the user closed its tab
+    ok(t.run(['reconcile']));
+    ok(t.run(['new', '--from', 'S1', '--title', 'Header follow-up', '--request', 'follow up', '--reason', 'related']));
+    const next = t.row(3);
+    assert.strictEqual(next.worker_id, mira.worker_id);
+    assert.strictEqual(next.fixed_name, 'Mira');
+    assert.match(t.herdrState().prompts.at(-1).text, /- its status: resolved/);
+    ok(t.run(['new', ...args]));
+    assert.notStrictEqual(t.row(4).worker_id, mira.worker_id);
+    const h = history();
+    assert.ok(h.placements.some(p => p.session_id === 1 && p.pane_id === mira.pane_id && p.released_at), 'a closed placement stays in history');
+    assert.deepStrictEqual(h.assignments.map(a => [a.session_id, a.predecessor_id, a.delegated_by]), [[1, null, null], [2, null, 1], [3, 1, null], [4, null, null]]);
+    assert.match(t.run(['history']).stdout, /S3 · Mira \(W\d+\) · open · follows S1/);
+
+    // One unfinished handoff per session; a dead runner's is recovered by hand, never retried.
+    const db = t.open();
+    let dead;
+    try {
+      dead = spawnSync(process.execPath, ['-e', '']).pid;
+      db.prepare("INSERT INTO handoffs (action, state, session_id, caller_pane, runner_pid, created_at, updated_at) VALUES ('send', 'running', 3, 'w1:p0', ?, 'x', 'x')").run(dead);
+    } finally { db.close(); }
+    assert.match(t.run(['handoff', 'send', 'S3', '--request', 'more', '--reason', 'r']).stderr, /S3 already has a handoff in progress/);
+    assert.strictEqual(t.run(['recover-handoff', 'H3', '--reason', 'x'], { HERDR_PANE_ID: 'w1:p9' }).status, 3);
+    ok(t.run(['recover-handoff', 'H3', '--reason', 'runner exited; S3 has no new prompt']));
+    assert.strictEqual(history().handoffs[2].state, 'interrupted');
+    assert.match(t.run(['recover-handoff', 'H3', '--reason', 'again']).stderr, /not an unfinished handoff/);
+    // A runner takes only a queued handoff, and only one queued from its own pane.
+    ok(t.run(['run-handoff', 'H3']));
+    assert.strictEqual(history().handoffs[2].state, 'interrupted', 'a finished handoff is never run again');
+    const q = t.open();
+    try { q.prepare("INSERT INTO handoffs (action, state, caller_pane, created_at, updated_at, args) VALUES ('new', 'queued', 'w1:p9', 'x', 'x', '[]')").run(); } finally { q.close(); }
+    ok(t.run(['run-handoff', 'H4']));
+    assert.strictEqual(history().handoffs[3].state, 'queued', 'another pane\'s handoff is not taken');
+    assert.match(t.run(['handoff', 'status', 'S3']).stderr, /needs --ask/);
+    assert.match(t.run(['handoff', 'new', ...args, '--db', t.db]).stderr, /--db is not accepted/);
+  } finally { t.cleanup(); }
+});
+
+test('a handoff that fails records why; a schema v7 record gains workers and placements on upgrade', async () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    t.patchHerdr(s => { s.failTabCreate = true; });
+    json(t.run(['handoff', 'new', '--title', 'Doomed', '--request', 'x', '--reason', 'r', '--json']));
+    let h;
+    for (let i = 0; i < 250; i++) { h = json(t.run(['history', '--json'])).handoffs[0]; if (h.state === 'failed') break; await new Promise(r => setTimeout(r, 40)); }
+    assert.strictEqual(h.state, 'failed');
+    assert.match(h.outcome, /tab creation/);
+  } finally { t.cleanup(); }
+  const u = setup();
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    fs.mkdirSync(path.dirname(u.db), { recursive: true });
+    const old = new DatabaseSync(u.db);
+    for (let v = 1; v <= 7; v++) old.exec(store.MIGRATIONS[v]);
+    old.exec('PRAGMA user_version = 7');
+    const insert = old.prepare("INSERT INTO sessions (title, intent, harness, cwd, started_at, last_active_at, parent_id, pane_id, tab_id) VALUES ('t', 'i', 'claude', '/x', 'a', 'a', ?, ?, ?)");
+    insert.run(null, null, null); insert.run(1, 'w1:p5', 'w1:t5'); insert.run(2, null, null); insert.run(null, null, null);
+    old.close();
+    const d = u.open();
+    try {
+      const rows = [1, 2, 3, 4].map(id => store.getSession(d, id));
+      assert.deepStrictEqual(rows.map(r => r.worker_id), [1, 1, 1, 4], 'a line of successors shares its root\'s worker');
+      assert.deepStrictEqual(rows.map(r => r.fixed_name), ['Worker 1', 'Worker 1', 'Worker 1', 'Worker 4']);
+      assert.deepStrictEqual(d.prepare('SELECT session_id, pane_id FROM placement_history').all().map(r => ({ ...r })), [{ session_id: 2, pane_id: 'w1:p5' }]);
+      store.updateSession(d, 2, { pane_id: null, tab_id: null });
+      assert.ok(d.prepare('SELECT released_at FROM placement_history WHERE session_id = 2').get().released_at);
+      const id = store.transaction(d, () => store.createSession(d, { title: 'n', intent: 'i', harness: 'claude', cwd: '/x' }));
+      assert.strictEqual(store.getSession(d, id).fixed_name, `Worker ${store.getSession(d, id).worker_id}`);
+      assert.notStrictEqual(store.getSession(d, id).worker_id, 4, 'a new worker never reuses a backfilled id');
+    } finally { d.close(); }
+  } finally { u.cleanup(); }
+});

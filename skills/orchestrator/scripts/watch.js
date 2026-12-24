@@ -60,13 +60,18 @@ const sources = {
   },
 };
 
+function alive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+}
+
 function readRecord(file) {
   const db = store.open(file, { create: false, busyTimeout: 2000 });
   if (!db) return null;
   try {
     const last = (id, kinds) => db.prepare(`SELECT MAX(id) AS id FROM events WHERE session_id = ? AND kind IN (${kinds.map(() => '?').join(',')})`)
       .get(id, ...kinds).id || 0;
-    const sessions = db.prepare('SELECT id, status, title, ticket, pane_id, pending, last_active_at FROM sessions').all().map(r => {
+    const sessions = db.prepare('SELECT id, status, title, ticket, pane_id, pending, last_active_at, delegated_by FROM sessions').all().map(r => {
       const waitingId = last(r.id, ['waiting', 'needs-owner']);
       const waiting = waitingId > last(r.id, ['report']) && db.prepare('SELECT at FROM events WHERE id = ?').get(waitingId)?.at;
       const prompt = db.prepare('SELECT MAX(at) AS at FROM prompts WHERE session_id = ?').get(r.id).at;
@@ -78,7 +83,10 @@ function readRecord(file) {
       return { ...r, held: store.pendingOf(r).length, byOrchestrator, waiting: waiting && (!prompt || prompt < waiting) ? waiting : null };
     });
     const asks = db.prepare("SELECT id, session_id, detail FROM events WHERE kind = 'needs-owner' ORDER BY id").all();
-    return { owner: store.getOwner(db), root: store.getProjectRoot(db), sessions, asks };
+    // The latest handoffs; a running one whose runner process is gone is dead.
+    const handoffs = db.prepare('SELECT id, action, state, session_id, delegated_by, runner_pid, outcome FROM handoffs ORDER BY id DESC LIMIT 200').all()
+      .map(h => ({ ...h, dead: h.state === 'running' && !alive(h.runner_pid) }));
+    return { owner: store.getOwner(db), root: store.getProjectRoot(db), sessions, asks, handoffs };
   } finally { db.close(); }
 }
 
@@ -114,6 +122,7 @@ function diff(prev, seen, now, { stallMs }) {
       stalled: r.status === 'open' && settled && !r.waiting && idleFor >= stallMs,
     };
     next.sessions[r.id] = s;
+    if (!baseline && !prev.sessions[r.id] && r.delegated_by) lines.push(`${name} delegated by S${r.delegated_by}: ${oneLine(r.title, 80)}`);
     if (baseline || !prev.sessions[r.id]) continue;
     if (was.status === 'open' && r.status === 'resolved' && !r.byOrchestrator) lines.push(`${name} resolved: ${oneLine(r.title, 80)}`);
     if (r.status !== 'open') continue;
@@ -123,6 +132,17 @@ function diff(prev, seen, now, { stallMs }) {
     // Held on two settled polls in a row: not the moment before a delivery.
     if (s.held === 2) lines.push(`${name} holds ${r.held} undelivered prompt(s): see status S${r.id}`);
     if (s.stalled && !was.stalled) lines.push(`${name} stalled: idle ${Math.round(idleFor / MINUTE)}m`);
+  }
+  // How each handoff ended, once; a runner that died is reported once too.
+  next.handoffs = {};
+  for (const h of seen.record.handoffs ?? []) {
+    const state = h.dead ? 'dead' : h.state;
+    next.handoffs[h.id] = state;
+    const was = prev.handoffs?.[h.id];
+    if (baseline || was === state || ['queued', 'running'].includes(state)) continue;
+    const what = `H${h.id} (${h.action}${h.session_id ? ` S${h.session_id}` : ''}${h.delegated_by ? `, from S${h.delegated_by}` : ''})`;
+    if (state === 'dead') lines.push(`handoff ${what}: its runner exited without finishing; check ${h.session_id ? `status S${h.session_id}` : 'history'}, then recover-handoff H${h.id}`);
+    else lines.push(`handoff ${what} ${state}${h.outcome ? `: ${oneLine(h.outcome, 160)}` : ''}`);
   }
   for (const a of seen.record.asks) {
     if (a.id <= next.lastAsk) continue;

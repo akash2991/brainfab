@@ -10,7 +10,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const PROMPT_LIMIT = 4000;
 const ORCHESTRATOR_MARK = /\[orchestrator S\d+\]/;
 const NODE_REQUIREMENT = 'Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+ with node:sqlite enabled';
@@ -150,6 +150,34 @@ ALTER TABLE sessions ADD COLUMN completion_bound_at TEXT;
 -- several processes can share one launch's tab.
 CREATE TABLE recorder_receipts (session_id INTEGER NOT NULL, launch TEXT NOT NULL, recorder TEXT NOT NULL, seq INTEGER NOT NULL,
   PRIMARY KEY (session_id, launch, recorder, seq));
+`, `
+-- A worker is the line of work a fixed name follows across assignments: a
+-- new --from successor keeps it, unrelated work starts another. A worker's
+-- child (delegated_by) is a worker of its own, not a successor.
+CREATE TABLE workers (id INTEGER PRIMARY KEY, fixed_name TEXT NOT NULL UNIQUE COLLATE NOCASE);
+ALTER TABLE sessions ADD COLUMN worker_id INTEGER REFERENCES workers(id);
+ALTER TABLE sessions ADD COLUMN delegated_by INTEGER REFERENCES sessions(id);
+INSERT INTO workers (id, fixed_name) SELECT id, 'Worker ' || id FROM sessions WHERE parent_id IS NULL;
+WITH RECURSIVE line(session, worker) AS (
+  SELECT id, id FROM sessions WHERE parent_id IS NULL
+  UNION ALL SELECT s.id, line.worker FROM sessions s JOIN line ON s.parent_id = line.session)
+UPDATE sessions SET worker_id = (SELECT worker FROM line WHERE session = sessions.id);
+-- Where each assignment's worker ran, kept after its tab is gone.
+CREATE TABLE placement_history (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, pane_id TEXT NOT NULL, tab_id TEXT,
+  recorded_at TEXT, released_at TEXT);
+INSERT INTO placement_history (session_id, pane_id, tab_id) SELECT id, pane_id, tab_id FROM sessions WHERE pane_id IS NOT NULL;
+CREATE TRIGGER placement_changed AFTER UPDATE OF pane_id, tab_id ON sessions
+WHEN OLD.pane_id IS NOT NEW.pane_id OR OLD.tab_id IS NOT NEW.tab_id BEGIN
+  UPDATE placement_history SET released_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = NEW.id AND released_at IS NULL;
+  INSERT INTO placement_history (session_id, pane_id, tab_id, recorded_at)
+    SELECT NEW.id, NEW.pane_id, NEW.tab_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE NEW.pane_id IS NOT NULL;
+END;
+-- A handoff is acknowledged at once and run by a detached runner. Its
+-- arguments (the request text) are dropped once the runner takes it.
+CREATE TABLE handoffs (id INTEGER PRIMARY KEY, action TEXT NOT NULL, state TEXT NOT NULL,
+  delegated_by INTEGER REFERENCES sessions(id), session_id INTEGER REFERENCES sessions(id), decision_id INTEGER REFERENCES decisions(id),
+  caller_pane TEXT NOT NULL, runner_pid INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, args TEXT, outcome TEXT);
+CREATE UNIQUE INDEX one_active_handoff ON handoffs (session_id) WHERE state IN ('queued', 'running');
 `];
 
 const UPDATABLE = new Set([
@@ -234,23 +262,34 @@ function transaction(db, fn, site = null) {
   }
 }
 
+// Run inside the caller's transaction. A successor (parent_id) keeps its
+// parent's worker; any other session gets a new worker, named fixed_name or
+// `Worker <id>`.
 function createSession(db, fields) {
   const at = now();
+  let worker = fields.parent_id ? db.prepare('SELECT worker_id FROM sessions WHERE id = ?').get(fields.parent_id)?.worker_id : null;
+  if (!worker) {
+    worker = Number(db.prepare("INSERT INTO workers (fixed_name) VALUES (?)").run(fields.fixed_name || `pending ${randomUUID()}`).lastInsertRowid);
+    if (!fields.fixed_name) db.prepare('UPDATE workers SET fixed_name = ? WHERE id = ?').run(`Worker ${worker}`, worker);
+  }
   const row = db.prepare(`INSERT INTO sessions
-    (title, intent, summary, status, harness, model, effort, persona, ticket, native_session_id, cwd, parent_id, started_at, last_active_at, worktree)
-    VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    (title, intent, summary, status, harness, model, effort, persona, ticket, native_session_id, cwd, parent_id, started_at, last_active_at, worktree,
+     worker_id, delegated_by)
+    VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     fields.title, fields.intent, fields.summary ?? null, fields.harness, fields.model ?? null,
     fields.effort ?? null, fields.persona ?? null, fields.ticket ?? null, fields.native_session_id ?? null,
-    fields.cwd, fields.parent_id ?? null, at, at, fields.worktree ?? null);
+    fields.cwd, fields.parent_id ?? null, at, at, fields.worktree ?? null, worker, fields.delegated_by ?? null);
   return Number(row.lastInsertRowid);
 }
 
+const SESSION_ROW = 'SELECT s.*, w.fixed_name FROM sessions s LEFT JOIN workers w ON w.id = s.worker_id';
+
 function getSession(db, id) {
-  return db.prepare('SELECT * FROM sessions WHERE id = ?').get(Number(id)) || null;
+  return db.prepare(`${SESSION_ROW} WHERE s.id = ?`).get(Number(id)) || null;
 }
 
 function listSessions(db) {
-  return db.prepare('SELECT * FROM sessions ORDER BY last_active_at DESC').all();
+  return db.prepare(`${SESSION_ROW} ORDER BY s.last_active_at DESC`).all();
 }
 
 // Opening a session (a reopen, a worker's report --open, or a rolled-back

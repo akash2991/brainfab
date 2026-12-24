@@ -2,6 +2,17 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 7.0.0 - 2026-12-25
+
+### Changed
+- FAC-87 — **Upgrade (`/orchestrator` record v7 → v8):** the record migrates on its first open and gives every existing session a worker: a line of `--from` successors shares its first session's worker, named `Worker <id>`. Its current panes start the placement history. A process still running an older copy refuses the newer record and fails closed. After pulling, finish or pause workers, then restart or resume them, and restart the watcher (in Claude Code stop the background `orch watch --once` task and start it again; in Pi call `orchestrator_watch` again).
+
+### Added
+- FAC-87 — `orch handoff new|resume|relaunch|send|deliver|status --ask …` takes the same options as the route, records it, answers at once with a receipt (`H<id>`, `queued`), and runs it in a detached runner, so the orchestrator stays available. The watcher reports how each handoff ends (`delivered`, `waiting` or `failed`, with the session and tab or the reason), and a runner that exited without finishing. `orch recover-handoff H<id> --reason …` then marks it interrupted; nothing is retried. One unfinished handoff per session; the request text is dropped once the runner takes it.
+- FAC-87 — Workers and assignments: `new --worker-name NAME` gives a new worker a unique fixed name (`Worker <id>` by default). A `new --from` successor keeps the worker and its name, and its context now gives the earlier assignment's status and final PR. The brief tells each worker its name.
+- FAC-87 — A worker can delegate a child assignment with `handoff new …` from its own current launch, in its recorded pane with its conversation verified live there. The child is a worker of its own (`delegated_by`), not a successor; a worker cannot route anything else. The watcher reports each delegated child.
+- FAC-87 — `orch history [--json]` lists workers and their assignments (successors and delegated children), every placement (kept after the tab is gone), and the handoffs.
+
 ## 6.0.0 - 2026-12-24
 
 ### Changed
