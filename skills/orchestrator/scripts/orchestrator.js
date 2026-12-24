@@ -51,6 +51,10 @@ const STATUS_TRANSPORT_MARGIN_MS = 1000;
 const HOOK_BUSY_MS = { claude: 1500, pi: 5000 };
 const EXIT = { error: 1, usage: 2, lock: 3, released: 4, replaced: 5 };
 
+// Set only inside a handoff runner (run-handoff): the route's parsed options,
+// and its result, kept for the handoff's outcome instead of being printed.
+let dispatch = null;
+
 class CliError extends Error {
   constructor(message, code = EXIT.error) { super(message); this.exitCode = code; }
 }
@@ -59,6 +63,8 @@ const usageError = message => new CliError(message, EXIT.usage);
 // ─── Arguments ────────────────────────────────────────────────────────────────
 
 function parseArgs(argv, booleans = []) {
+  // A handoff runner hands the route the options parsed when it was queued.
+  if (dispatch?.opts) { const preset = dispatch.opts; dispatch.opts = null; return preset; }
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -1020,9 +1026,6 @@ function clearForLaunch(db, row, owner) {
 
 const transcriptExists = row => !!row.transcript_path && fs.existsSync(row.transcript_path);
 
-// A handoff runner (run-handoff) keeps the route's result for the handoff's
-// outcome instead of printing it; nobody reads its output.
-let dispatch = null;
 function print(value, opts) {
   if (dispatch) { if (value && typeof value === 'object') dispatch.result = value; return; }
   if (opts.json) process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -1228,6 +1231,7 @@ const WORKER_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,47}$/u;
 function delegatingWorker(db) {
   const row = getRow(db, sessionArg({ _: [] }, { fromEnv: true }));
   if (row.status !== 'open') throw new CliError(`S${row.id} is ${row.status}: only an open assignment delegates`, EXIT.lock);
+  if (row.delegated_by) throw new CliError(`S${row.id} is itself a delegated child; ask its delegating worker or the orchestrator instead`, EXIT.lock);
   requireReportingLaunch(row);
   const pane = paneInfo(row.pane_id);
   if (!pane || (row.tab_id && pane.tab_id !== row.tab_id) || !pane.agent || !workerIdentity(row, pane).matches) {
@@ -1244,22 +1248,66 @@ function handoffCaller(db, verb, opts) {
   return delegatingWorker(db).id;
 }
 
+// Delegation is bounded: one level, a few open children per worker, and a
+// harness whose worker reports back.
+const MAX_OPEN_CHILDREN = 3;
+function checkDelegation(db, parentId, opts) {
+  const harness = (opts.harness || DEFAULT_HARNESS).toLowerCase();
+  if (!TRACKED.has(harness)) throw usageError(`a delegated child runs on ${[...TRACKED].join(' or ')}, whose workers report back`);
+  const open = db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE delegated_by = ? AND status = 'open'").get(parentId).n;
+  if (open >= MAX_OPEN_CHILDREN) throw new CliError(`S${parentId} already has ${open} open delegated children; finish one or ask the orchestrator`, EXIT.lock);
+}
+
 function delegationOwner(db) {
   const owner = store.getOwner(db);
-  if (!owner) throw new CliError('no orchestrator is running in this project, so a worker cannot delegate', EXIT.lock);
+  if (!owner || !holderAlive(owner)) throw new CliError('no orchestrator is running in this project, so a worker cannot delegate', EXIT.lock);
   return owner;
 }
 
-// What a finished route says, without the request text.
-function handoffOutcome(result) {
-  if (!result) return null;
-  const parts = [result.session, result.action, result.waiting, result.label && `tab ${result.label}`].filter(Boolean);
-  return parts.length ? oneLine(parts.join(' · '), 300) : 'done';
+// How a finished route ended, without the request text. A status ask is
+// delivered only when the worker took the probe; a waiting route keeps its note.
+function handoffResult(action, result) {
+  if (!result) return { state: 'failed', outcome: 'the route printed no result; check history and status' };
+  if (action === 'status') {
+    const asked = result.asked || 'not asked';
+    return { state: /^yes/.test(asked) ? 'delivered' : /^unconfirmed|^check the record|route changed/.test(asked) ? 'uncertain' : 'failed',
+      outcome: oneLine(`S${result.id} · asked: ${asked} · summary ${result.summary_at ? `reported ${ago(result.summary_at)}` : 'never reported'}`, 600) };
+  }
+  const parts = [result.session, result.action, result.waiting, result.label && `tab ${result.label}`, result.note].filter(Boolean);
+  return { state: result.action === 'waiting' ? 'waiting' : 'delivered', outcome: oneLine(parts.join(' · '), 1200) };
 }
 
-function finishHandoff(id, state, outcome) {
+// A failed route keeps its decision's kind: `failed` when nothing happened,
+// `uncertain` when a worker or delivery may exist. Its full message keeps the
+// recovery it gave.
+function failedHandoff(db, id, err) {
+  const decision = db.prepare('SELECT d.outcome FROM handoffs h JOIN decisions d ON d.id = h.decision_id WHERE h.id = ?').get(id)?.outcome;
+  const kind = decision ? decision.split(':')[0] : 'refused';
+  return { state: ['failed', 'refused', 'error'].includes(kind) ? 'failed' : 'uncertain', outcome: oneLine(err.message, 2000) };
+}
+
+function finishHandoff(id, { state, outcome }) {
   withDb({}, db => db.prepare('UPDATE handoffs SET state = ?, outcome = ?, args = NULL, updated_at = ? WHERE id = ? AND state IN (\'queued\', \'running\')')
     .run(state, outcome, store.now(), id));
+}
+
+// The options a route needs, checked when it is queued, so a receipt is
+// never given for a route that cannot run.
+function checkRoute(db, verb, opts) {
+  if (verb === 'new') {
+    for (const key of ['title', 'request', 'reason']) required(opts, key);
+    if (opts.from) getRow(db, sessionArg({ _: [opts.from] }));
+    const name = opts['worker-name'];
+    if (name !== undefined && (opts.from || !WORKER_NAME.test(String(name).trim()) || /^Worker \d+$/i.test(String(name).trim()))) {
+      throw usageError('--worker-name is a new worker\'s fixed name (letters, digits, space . _ -; up to 48), not a successor\'s or an assignment title');
+    }
+    return null;
+  }
+  const target = getRow(db, sessionArg(opts)).id;
+  if (['send', 'relaunch'].includes(verb)) required(opts, 'request');
+  if (['send', 'relaunch', 'resume'].includes(verb)) required(opts, 'reason');
+  if (verb === 'status' && !opts.ask) throw usageError('handoff status needs --ask; read status without it directly');
+  return target;
 }
 
 const handoffRef = arg => {
@@ -1271,31 +1319,42 @@ const handoffRef = arg => {
 const commands = {
   // Acknowledge a route at once and run it in a detached runner. The result
   // reaches the orchestrator through the watcher, or `history`.
-  handoff([verb, ...raw]) {
+  handoff([verb, ...args]) {
     if (!HANDOFF_VERBS.has(verb)) throw usageError('handoff takes new, resume, relaunch, send, deliver, or status --ask, with that command\'s options');
-    let stdin;
-    const args = raw.map((v, i) => (v === '-' && i > 0 && raw[i - 1].startsWith('--') ? (stdin ??= fs.readFileSync(0, 'utf8').trim()) : v));
+    // Parsed now, as the route will parse them (a - value reads stdin once).
     const opts = parseArgs(args, ['json', 'ask', 'force']);
     if (opts.db !== undefined) throw usageError('a handoff runs against the project\'s own record; --db is not accepted');
-    if (verb === 'status' && !opts.ask) throw usageError('handoff status needs --ask; read status without it directly');
+    const json = !!opts.json;
     return withDb({}, (db, file) => {
       const parent = handoffCaller(db, verb, opts);
-      const target = verb === 'new' ? null : getRow(db, sessionArg(opts)).id;
+      if (parent) checkDelegation(db, parent, opts);
+      const target = checkRoute(db, verb, opts);
+      const owner = store.getOwner(db);
       const at = store.now();
       let id;
       try {
-        id = Number(db.prepare(`INSERT INTO handoffs (action, state, delegated_by, session_id, caller_pane, created_at, updated_at, args)
-          VALUES (?, 'queued', ?, ?, ?, ?, ?, ?)`).run(verb, parent, target, process.env.HERDR_PANE_ID, at, at, JSON.stringify(args.filter(a => a !== '--json'))).lastInsertRowid);
+        id = Number(db.prepare(`INSERT INTO handoffs (action, state, delegated_by, session_id, caller_pane, owner_claim, created_at, updated_at, args)
+          VALUES (?, 'queued', ?, ?, ?, ?, ?, ?, ?)`).run(verb, parent, target, process.env.HERDR_PANE_ID, owner?.claim_id ?? null, at, at,
+          JSON.stringify({ ...opts, json: true })).lastInsertRowid);
       } catch (err) {
         if (/UNIQUE/.test(err.message)) throw new CliError(`S${target} already has a handoff in progress; see history`);
         throw err;
       }
-      const runner = spawn(process.execPath, [__filename, 'run-handoff', String(id)], {
-        detached: true, stdio: 'ignore', cwd: process.cwd(), env: { ...process.env, ORCHESTRATOR_DB: file },
-      });
+      let runner;
+      try {
+        runner = spawn(process.execPath, [__filename, 'run-handoff', String(id)], {
+          detached: true, stdio: 'ignore', cwd: process.cwd(), env: { ...process.env, ORCHESTRATOR_DB: file },
+        });
+      } catch (err) {
+        finishHandoff(id, { state: 'failed', outcome: `its runner could not start: ${err.message}` });
+        throw new CliError(`H${id} was not run: its runner could not start (${err.message})`);
+      }
+      // A runner that never starts is failed; one that dies is found by its pid.
+      runner.on('error', err => finishHandoff(id, { state: 'failed', outcome: `its runner could not start: ${err.message}` }));
+      if (runner.pid) db.prepare("UPDATE handoffs SET runner_pid = ? WHERE id = ? AND state = 'queued'").run(runner.pid, id);
       runner.unref();
       print({ handoff: `H${id}`, state: 'queued', ...(target ? { session: `S${target}` } : {}), ...(parent ? { delegated_by: `S${parent}` } : {}),
-        note: 'Accepted, not yet launched or delivered. The watcher reports how it ends; history shows it meanwhile.' }, opts);
+        note: 'Accepted, not yet launched or delivered. The watcher reports how it ends; history shows it meanwhile.' }, { json });
     });
   },
 
@@ -1308,34 +1367,41 @@ const commands = {
       return j;
     }, 'handoff'));
     if (!job) return;
-    dispatch = { id, parent: job.delegated_by };
+    let ended;
     try {
-      const args = JSON.parse(job.args);
-      // The caller is checked again: a worker's launch or the owner may have changed.
-      const caller = withDb({}, db => handoffCaller(db, job.action, parseArgs(args, ['json', 'ask', 'force'])));
-      if (caller !== job.delegated_by) throw new CliError('the handoff\'s caller changed before it ran');
-      commands[job.action](args);
-      const result = dispatch.result;
-      dispatch = null;
-      finishHandoff(id, result?.action === 'waiting' ? 'waiting' : 'delivered', handoffOutcome(result));
+      const opts = JSON.parse(job.args);
+      // The caller and the owner are checked again: either may have changed since it was queued.
+      withDb({}, db => {
+        const owner = store.getOwner(db);
+        if ((owner?.claim_id ?? null) !== job.owner_claim) throw new CliError('the orchestrator changed after this handoff was queued; nothing was routed');
+        if (handoffCaller(db, job.action, opts) !== job.delegated_by) throw new CliError('the handoff\'s caller changed before it ran; nothing was routed');
+      });
+      dispatch = { id, parent: job.delegated_by, opts };
+      commands[job.action]([]);
+      ended = handoffResult(job.action, dispatch.result);
     } catch (err) {
+      ended = withDb({}, db => failedHandoff(db, id, err));
+    } finally {
       dispatch = null;
-      finishHandoff(id, 'failed', oneLine(err.message, 300));
     }
+    finishHandoff(id, ended);
   },
 
   // A handoff whose runner is gone stays queued or running until the owner,
   // after checking the session and decision, marks it interrupted. Nothing is
   // retried; route again if the work did not happen.
   'recover-handoff'(argv) {
-    const opts = parseArgs(argv, ['json']);
+    const opts = parseArgs(argv, ['json', 'force']);
     const reason = required(opts, 'reason');
     const id = handoffRef(opts._[0]);
     return withDb(opts, db => {
       requireOwner(db);
       const job = db.prepare('SELECT state, runner_pid FROM handoffs WHERE id = ?').get(id);
       if (!job || !['queued', 'running'].includes(job.state)) throw new CliError(`H${id} is not an unfinished handoff`);
-      if (job.state === 'running' && runnerAlive(job.runner_pid)) throw new CliError(`H${id}'s runner (pid ${job.runner_pid}) is still running; its handoff is left alone`);
+      // A pid can be reused: --force, once you have checked that process is not the runner.
+      if (!opts.force && runnerAlive(job.runner_pid)) {
+        throw new CliError(`H${id}'s runner (pid ${job.runner_pid}) is still running; its handoff is left alone. If that pid is another process, add --force`);
+      }
       if (!db.prepare("UPDATE handoffs SET state = 'interrupted', outcome = ?, args = NULL, updated_at = ? WHERE id = ? AND state = ?")
         .run(oneLine(reason, 300), store.now(), id, job.state).changes) throw new CliError(`H${id} changed during recovery; check history`);
       print({ handoff: `H${id}`, state: 'interrupted', note: 'Nothing was retried. Check the session and its decision before routing again.' }, opts);
@@ -1455,6 +1521,13 @@ const commands = {
         const holder = worktree && store.listSessions(db).find(r => r.status === 'open' && r.worktree === worktree && r.id !== parent?.id);
         if (holder) throw usageError(`${worktree} is already assigned to open session S${holder.id}`);
         if (name && db.prepare('SELECT 1 FROM workers WHERE fixed_name = ?').get(name)) throw usageError(`a worker is already named ${name}; fixed names are unique`);
+        // The delegating worker must still be the same open launch in its pane.
+        if (dispatch?.parent) {
+          const by = getRow(db, dispatch.parent);
+          if (by.status !== 'open' || by.launch_token !== process.env.ORCHESTRATOR_LAUNCH || by.pane_id !== process.env.HERDR_PANE_ID) {
+            throw new CliError(`S${by.id}'s launch changed before its child was created; nothing was created`, EXIT.lock);
+          }
+        }
         const id = store.createSession(db, {
           title,
           intent: (opts.intent || request).trim(),
@@ -1471,6 +1544,7 @@ const commands = {
           fixed_name: name,
         });
         if (parent && opts.ticket) store.recordTabTicket(db, id, opts.ticket);
+        if (dispatch) db.prepare('UPDATE handoffs SET session_id = ?, updated_at = ? WHERE id = ?').run(id, store.now(), dispatch.id);
         const context = parent ? priorContext(db, parent, 'Related earlier session', { related: true }) : null;
         const prompts = brief(store.getSession(db, id), request, { context });
         // A launch that fails before staging still leaves the brief for resume.
@@ -2014,7 +2088,7 @@ Orchestrator (needs ownership; run inside Herdr):
       [--harness claude|pi|<herdr kind>] [--model M] [--effort E] [--cwd DIR|--worktree DIR] [--from S<id>] [--considered S1,S2]
   handoff new|resume|relaunch|send|deliver|status --ask ...   the same route, acknowledged at once (H<id>) and run
                              in a detached runner; the watcher reports how it ends
-  recover-handoff H<id> --reason W   mark a handoff whose runner is gone interrupted; nothing is retried
+  recover-handoff H<id> --reason W [--force]   mark a handoff whose runner is gone interrupted; nothing is retried
   resume S<id> [--request R] --reason W [--considered ...]  reopen an open session's conversation in a new tab
   relaunch S<id> --request R --reason W [--considered ...]  give an open session a new conversation, seeded from the record
       An earlier pane without a verified worker may need manual cleanup before either command.

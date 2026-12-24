@@ -273,12 +273,12 @@ test('handoffs are reported once when they end, a dead runner once, and a delega
   assert.deepStrictEqual(r.lines, ['S2 FAC-2 delegated by S1: footer', 'handoff H1 (new S2, from S1) delivered: S2 · new · tab FAC-2 S2']);
   const two = [session(1), session(2, { delegated_by: 1 })];
   r = step(r.next, seen({ sessions: two, agents, handoffs: [h(3, 'failed', { action: 'send', session_id: 1, outcome: 'no live tab' }), h(4, 'running', { dead: true, session_id: 2 })] }));
-  assert.deepStrictEqual(r.lines, ['handoff H3 (send S1) failed: no live tab',
+  assert.deepStrictEqual(r.lines, ['handoff H3 (send S1) failed: no live tab; read status S1 before routing again',
     'handoff H4 (new S2): its runner exited without finishing; check status S2, then recover-handoff H4']);
   r = step(r.next, seen({ sessions: two, agents, handoffs: [h(3, 'failed', { action: 'send', session_id: 1, outcome: 'no live tab' }), h(4, 'running', { dead: true, session_id: 2 })] }));
   assert.deepStrictEqual(r.lines, [], 'each ending is told once');
   r = step(r.next, seen({ sessions: two, agents, handoffs: [h(4, 'interrupted', { session_id: 2, outcome: 'checked' })] }));
-  assert.deepStrictEqual(r.lines, ['handoff H4 (new S2) interrupted: checked']);
+  assert.deepStrictEqual(r.lines, ['handoff H4 (new S2) interrupted: checked; read status S2 before routing again']);
 });
 
 test('the record marks a running handoff whose runner process is gone', () => {
@@ -289,6 +289,9 @@ test('the record marks a running handoff whose runner process is gone', () => {
   try {
     const add = db.prepare("INSERT INTO handoffs (action, state, caller_pane, runner_pid, created_at, updated_at) VALUES ('new', 'running', 'w1:p0', ?, 'x', 'x')");
     add.run(dead); add.run(process.pid);
+    const queued = db.prepare("INSERT INTO handoffs (action, state, caller_pane, runner_pid, created_at, updated_at) VALUES ('send', 'queued', 'w1:p0', ?, ?, 'x')");
+    queued.run(dead, new Date().toISOString()); queued.run(null, new Date().toISOString()); queued.run(null, new Date(Date.now() - 2 * MIN).toISOString());
   } finally { db.close(); }
-  assert.deepStrictEqual(readRecord(fx.file).handoffs.map(h => [h.id, h.dead]), [[2, false], [1, true]]);
+  assert.deepStrictEqual(readRecord(fx.file).handoffs.map(h => [h.id, h.dead]), [[5, true], [4, false], [3, true], [2, false], [1, true]],
+    'a queued handoff is dead when its runner is gone, or when none recorded itself within a minute');
 });

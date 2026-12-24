@@ -5485,3 +5485,80 @@ test('a handoff that fails records why; a schema v7 record gains workers and pla
     } finally { d.close(); }
   } finally { u.cleanup(); }
 });
+
+test('handoffs: arguments are checked when queued; a status ask, a failure and an uncertain start keep what happened; changed callers and owners route nothing', async () => {
+  const t = setup();
+  const history = () => json(t.run(['history', '--json'])).handoffs;
+  const ended = async id => {
+    for (let i = 0; i < 250; i++) { const h = history().find(x => x.id === id); if (h && !['queued', 'running'].includes(h.state)) return h; await new Promise(r => setTimeout(r, 40)); }
+    throw new Error(`H${id} did not end: ${JSON.stringify(history())}`);
+  };
+  const args = ['--title', 'Work', '--request', 'do it', '--reason', 'r'];
+  try {
+    ok(t.run(['start']));
+    // Nothing is queued for a route that cannot run.
+    assert.match(t.run(['handoff', 'new', '--title', 'x', '--request', 'y']).stderr, /--reason is required/);
+    assert.match(t.run(['handoff', 'send', 'S9', '--request', 'y', '--reason', 'r']).stderr, /no session S9/);
+    assert.match(t.run(['handoff', 'new', '--worker-name', 'Worker 3', ...args]).stderr, /--worker-name is a new worker's fixed name/);
+    assert.deepStrictEqual(history(), []);
+    // Text from stdin is the route's own, even when it starts with --.
+    json(t.run(['handoff', 'new', '--title', 'Stdin', '--request', '-', '--reason', 'r', '--json'], {}, '--verbose is a word here'));
+    assert.strictEqual((await ended(1)).state, 'delivered');
+    assert.match(t.herdrState().prompts.at(-1).text, /--verbose is a word here/);
+
+    // A status ask is delivered only when the worker took the probe.
+    t.patchHerdr(s => { s.panes[t.row(1).pane_id].agent_status = 'working'; });
+    json(t.run(['handoff', 'status', 'S1', '--ask', '--json']));
+    const busy = await ended(2);
+    assert.strictEqual(busy.state, 'failed');
+    assert.match(busy.outcome, /^S1 · asked: no: the worker is working · summary never reported/);
+    assert.ok(history().every(h => h.outcome === null || !h.outcome.includes('do it')), 'no request text in outcomes');
+
+    // A start whose pane is left behind is uncertain, with the recovery it printed.
+    t.patchHerdr(s => { s.failStart = 'timeout'; s.keepFailedPane = true; });
+    json(t.run(['handoff', 'new', ...args, '--json']));
+    const unsure = await ended(3);
+    assert.strictEqual(unsure.state, 'uncertain');
+    assert.strictEqual(unsure.session_id, 2, 'the session is linked as soon as it exists');
+    assert.match(unsure.outcome, /S2 is recorded with its brief held, but whether its agent started is uncertain/);
+    t.patchHerdr(s => { s.failStart = null; s.keepFailedPane = false; });
+
+    // A queued handoff runs only under the owner claim and the caller it was queued with.
+    const queue = (owner_claim, delegated_by = null, opts = { title: 'Late', request: 'late', reason: 'r', json: true, _: [] }) => {
+      const d = t.open();
+      try {
+        return Number(d.prepare(`INSERT INTO handoffs (action, state, delegated_by, caller_pane, owner_claim, created_at, updated_at, args)
+          VALUES ('new', 'queued', ?, 'w1:p0', ?, 'x', 'x', ?)`).run(delegated_by, owner_claim, JSON.stringify(opts)).lastInsertRowid);
+      } finally { d.close(); }
+    };
+    const sessions = () => json(t.run(['history', '--json'])).assignments.length;
+    const before = sessions();
+    const stale = queue('an earlier claim');
+    ok(t.run(['run-handoff', `H${stale}`]));
+    assert.match(history().find(h => h.id === stale).outcome, /orchestrator changed after this handoff was queued/);
+    const claim = t.owner().claim_id;
+    const asWorker = queue(claim, 1);
+    ok(t.run(['run-handoff', `H${asWorker}`]));
+    assert.match(history().find(h => h.id === asWorker).outcome, /caller changed before it ran/);
+    assert.strictEqual(sessions(), before, 'neither created a session');
+
+    // Delegation is bounded: Claude or Pi only, one level, a few open children.
+    const me = t.worker(1);
+    t.patchHerdr(s => { s.panes[t.row(1).pane_id].agent_status = 'idle'; });
+    assert.match(t.run(['handoff', 'new', '--harness', 'codex', ...args], me).stderr, /a delegated child runs on/);
+    for (let i = 0; i < 3; i++) {
+      const r = json(t.run(['handoff', 'new', '--title', `Child ${i}`, '--request', 'child', '--reason', 'r', '--json'], me));
+      await ended(Number(r.handoff.slice(1)));
+    }
+    assert.match(t.run(['handoff', 'new', ...args], me).stderr, /already has 3 open delegated children/);
+    const child = json(t.run(['history', '--json'])).assignments.find(a => a.delegated_by === 1);
+    assert.match(t.run(['handoff', 'new', ...args], t.worker(child.session_id)).stderr, /is itself a delegated child/);
+
+    // A reused pid: --force, once the owner has checked it is not the runner.
+    const d = t.open();
+    let held;
+    try { held = Number(d.prepare("INSERT INTO handoffs (action, state, caller_pane, runner_pid, created_at, updated_at) VALUES ('new', 'running', 'w1:p0', ?, 'x', 'x')").run(process.pid).lastInsertRowid); } finally { d.close(); }
+    assert.match(t.run(['recover-handoff', `H${held}`, '--reason', 'r']).stderr, /add --force/);
+    ok(t.run(['recover-handoff', `H${held}`, '--reason', 'pid belongs to the test runner', '--force']));
+  } finally { t.cleanup(); }
+});

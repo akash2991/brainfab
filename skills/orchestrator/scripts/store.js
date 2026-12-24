@@ -173,10 +173,11 @@ WHEN OLD.pane_id IS NOT NEW.pane_id OR OLD.tab_id IS NOT NEW.tab_id BEGIN
     SELECT NEW.id, NEW.pane_id, NEW.tab_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE NEW.pane_id IS NOT NULL;
 END;
 -- A handoff is acknowledged at once and run by a detached runner. Its
--- arguments (the request text) are dropped once the runner takes it.
+-- parsed options (the request text) are dropped once the runner takes it;
+-- owner_claim is the orchestrator claim it was queued under.
 CREATE TABLE handoffs (id INTEGER PRIMARY KEY, action TEXT NOT NULL, state TEXT NOT NULL,
   delegated_by INTEGER REFERENCES sessions(id), session_id INTEGER REFERENCES sessions(id), decision_id INTEGER REFERENCES decisions(id),
-  caller_pane TEXT NOT NULL, runner_pid INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, args TEXT, outcome TEXT);
+  caller_pane TEXT NOT NULL, owner_claim TEXT, runner_pid INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, args TEXT, outcome TEXT);
 CREATE UNIQUE INDEX one_active_handoff ON handoffs (session_id) WHERE state IN ('queued', 'running');
 `];
 

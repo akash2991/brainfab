@@ -937,7 +937,7 @@
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
-          "Optionally hand a route off: record it, answer with a receipt at once, and run it in a detached runner; one unfinished handoff per session",
+          "Optionally hand a route off: check its options, record it, answer with a receipt at once, and run it in a detached runner under the owner claim it was queued with; one unfinished handoff per session",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -949,7 +949,7 @@
           ""
         ],
         [
-          "Let a worker delegate only a new child, from its own current launch with its conversation verified live in its recorded pane",
+          "Let a worker delegate only a new child, from its own current launch with its conversation verified live in its recorded pane: Claude or Pi, one level, three open at most",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

@@ -83,9 +83,11 @@ function readRecord(file) {
       return { ...r, held: store.pendingOf(r).length, byOrchestrator, waiting: waiting && (!prompt || prompt < waiting) ? waiting : null };
     });
     const asks = db.prepare("SELECT id, session_id, detail FROM events WHERE kind = 'needs-owner' ORDER BY id").all();
-    // The latest handoffs; a running one whose runner process is gone is dead.
-    const handoffs = db.prepare('SELECT id, action, state, session_id, delegated_by, runner_pid, outcome FROM handoffs ORDER BY id DESC LIMIT 200').all()
-      .map(h => ({ ...h, dead: h.state === 'running' && !alive(h.runner_pid) }));
+    // The latest handoffs. An unfinished one whose runner process is gone, or
+    // a queued one whose runner never recorded itself within a minute, is dead.
+    const handoffs = db.prepare('SELECT id, action, state, session_id, delegated_by, runner_pid, outcome, created_at FROM handoffs ORDER BY id DESC LIMIT 200').all()
+      .map(h => ({ ...h, dead: ['queued', 'running'].includes(h.state) &&
+        (h.runner_pid ? !alive(h.runner_pid) : h.state === 'running' || Date.now() - Date.parse(h.created_at) > MINUTE) }));
     return { owner: store.getOwner(db), root: store.getProjectRoot(db), sessions, asks, handoffs };
   } finally { db.close(); }
 }
@@ -141,8 +143,9 @@ function diff(prev, seen, now, { stallMs }) {
     const was = prev.handoffs?.[h.id];
     if (baseline || was === state || ['queued', 'running'].includes(state)) continue;
     const what = `H${h.id} (${h.action}${h.session_id ? ` S${h.session_id}` : ''}${h.delegated_by ? `, from S${h.delegated_by}` : ''})`;
-    if (state === 'dead') lines.push(`handoff ${what}: its runner exited without finishing; check ${h.session_id ? `status S${h.session_id}` : 'history'}, then recover-handoff H${h.id}`);
-    else lines.push(`handoff ${what} ${state}${h.outcome ? `: ${oneLine(h.outcome, 160)}` : ''}`);
+    const check = h.session_id ? `status S${h.session_id}` : 'history';
+    if (state === 'dead') lines.push(`handoff ${what}: its runner exited without finishing; check ${check}, then recover-handoff H${h.id}`);
+    else lines.push(`handoff ${what} ${state}${h.outcome ? `: ${oneLine(h.outcome, 160)}` : ''}${state === 'delivered' ? '' : `; read ${check} before routing again`}`);
   }
   for (const a of seen.record.asks) {
     if (a.id <= next.lastAsk) continue;
