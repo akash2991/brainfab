@@ -28,17 +28,24 @@ One entry serves both. Claude Code runs `headersHelper` and ignores `auth` and `
     "github": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",
-      "headersHelper": "t=$(gh auth token) && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\"",
+      "headersHelper": "t=$(gh auth token --hostname github.com) && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\"",
       "auth": "bearer",
-      "bearerToken": "!gh auth token"
+      "bearerToken": "!gh auth token --hostname github.com"
     }
   }
 }
 ```
 
-If `gh` is missing or logged out, the server does not connect: Pi reports that the command failed, and Claude Code reports that the `headersHelper` returned no valid value. Run `gh auth login`, or use the `GITHUB_PAT` form for that tool.
+Both commands ask for the github.com token explicitly, so a `GH_HOST` pointing at another host is never sent here. If `gh` is missing or logged out, the server does not connect. Pi reports that the command failed. Claude Code shows "Incompatible auth server: does not support dynamic client registration", and `claude --debug` logs that the `headersHelper` returned no valid value. Run `gh auth login`, or use the `GITHUB_PAT` form for that tool.
 
-If a project gitignores `.mcp.json`, a worktree does not have it. An agent that works in worktrees then also needs the servers in its tool's user-level config: in Pi, the `mcpServers` entries above in `~/.pi/agent/mcp.json`; in Claude Code, `claude mcp add-json --scope user github '<the github entry above>'` (`claude mcp add` takes only static headers).
+If a project gitignores `.mcp.json`, a worktree does not have it. An agent that works in worktrees then also needs the servers in its tool's user-level config: in Pi, the `mcpServers` entries above in `~/.pi/agent/mcp.json`; in Claude Code, pass the inner `github` object to `claude mcp add-json` through a quoted heredoc, because the entry contains single quotes (`claude mcp add` takes only static headers):
+
+```sh
+claude mcp add-json --scope user github "$(cat <<'EOF'
+{"type":"http","url":"https://api.githubcopilot.com/mcp/","headersHelper":"t=$(gh auth token --hostname github.com) && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\"","auth":"bearer","bearerToken":"!gh auth token --hostname github.com"}
+EOF
+)"
+```
 
 ## Per tool
 
