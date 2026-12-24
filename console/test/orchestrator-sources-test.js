@@ -146,8 +146,10 @@ test('a prompt typed while the orchestrator is busy appears with its reply; queu
 });
 
 // FAC-102: a pull leaves a record made before 7.0.0 in .agent-brain/ until `orch migrate-db` moves it.
-test('a record still in the old folder is read there',t=>{
+test('a record a pull left in the old folder is read there',t=>{
   const f=fixture(t);f.piAdd('user',[{type:'text',text:'from the old record'}],'2026-12-14T00:00:00Z');
-  const legacy=path.join(f.root,'.agent-brain');fs.renameSync(path.join(f.root,'.brainfab'),legacy); // FAC-102
+  const legacy=path.join(f.root,'.agent-brain');fs.mkdirSync(legacy); // FAC-102: the layout a pull leaves, only the record here
+  for(const n of fs.readdirSync(path.join(f.root,'.brainfab')).filter(n=>n.startsWith('orchestrator.db')))fs.renameSync(path.join(f.root,'.brainfab',n),path.join(legacy,n));
+  fs.writeFileSync(path.join(f.root,'.brainfab','install-state.json'),'{}');
   assert.deepEqual(users(capture(f.config,f.root)).map(u=>u.text),['from the old record']);
 });

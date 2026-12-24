@@ -116,10 +116,17 @@ function legacyTracingRegistered(targetRoot) {
 }
 
 // Harnesses without native hooks reach the guard through `<project>/.agent-brain/guard/bin` first on PATH, set in a shell
-// profile or harness config that a pull cannot see. After the move that folder is gone and git runs unguarded.
-function legacyGuardOnPath(targetRoot, env = process.env) {
-  const old = path.join(targetRoot, LEGACY.guardBin);
-  return String(env.PATH || '').split(path.delimiter).some(entry => entry && path.resolve(entry) === old);
+// profile or harness config that a pull cannot see. After the move that folder is gone and git runs unguarded. Any
+// such entry that no longer exists is the failure itself, whichever checkout it names or however it is spelled (a
+// symlink, /tmp for /private/tmp); one that still exists (a dry run, a project not yet moved) is still guarded.
+function legacyGuardOnPath(_targetRoot, env = process.env) {
+  const tail = path.join(path.sep, LEGACY.guardBin);
+  return String(env.PATH || '').split(path.delimiter).some(entry => {
+    if (!entry) return false;
+    const full = path.resolve(entry);
+    if (!full.endsWith(tail)) return false;
+    try { return !fs.statSync(full).isDirectory(); } catch { return true; }
+  });
 }
 
 const GUARD_PATH_NOTICE = `PATH still lists ${LEGACY_STATE_DIR}/guard/bin, which a pull moved: change it to ${STATE_DIR}/guard/bin wherever it is set (shell profile, .envrc, harness config), or git and gh run without the branch guard.`;

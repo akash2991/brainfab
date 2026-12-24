@@ -153,13 +153,18 @@ test('every legacy command file is a /brain or /brain-status command in a harnes
   assert.equal(new Set(LEGACY_COMMAND_FILES).size, 10);
 });
 
-test('the old guard folder still on PATH is noticed, by exact entry only', () => {
-  const root = '/p/proj';
-  const old = path.join(root, '.agent-brain', 'guard', 'bin');
-  assert.equal(legacyGuardOnPath(root, { PATH: ['/usr/bin', old, '/bin'].join(path.delimiter) }), true);
-  assert.equal(legacyGuardOnPath(root, { PATH: `${old}/`}), true);
-  assert.equal(legacyGuardOnPath(root, { PATH: path.join(root, '.brainfab', 'guard', 'bin') }), false);
-  assert.equal(legacyGuardOnPath(root, { PATH: path.join('/p/other', '.agent-brain', 'guard', 'bin') }), false);
-  assert.equal(legacyGuardOnPath(root, {}), false);
-  assert.match(GUARD_PATH_NOTICE, /\.brainfab\/guard\/bin/);
+test('an old guard folder on PATH is noticed once it is gone, wherever it points', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-guard-')));
+  try {
+    const gone = path.join(dir, 'moved', '.agent-brain', 'guard', 'bin');
+    const kept = path.join(dir, 'kept', '.agent-brain', 'guard', 'bin');
+    fs.mkdirSync(kept, { recursive: true });
+    const at = (...entries) => legacyGuardOnPath(dir, { PATH: entries.join(path.delimiter) });
+    assert.equal(at('/usr/bin', gone, '/bin'), true, 'any checkout, not only this one');
+    assert.equal(at(`${gone}/`), true);
+    assert.equal(at(kept), false, 'a folder not yet moved still guards');
+    assert.equal(at(path.join(dir, 'moved', '.brainfab', 'guard', 'bin')), false);
+    assert.equal(legacyGuardOnPath(dir, {}), false);
+    assert.match(GUARD_PATH_NOTICE, /\.brainfab\/guard\/bin/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
