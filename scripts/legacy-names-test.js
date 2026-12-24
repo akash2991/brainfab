@@ -1,6 +1,6 @@
 'use strict';
 
-// Tests for the FAC-102 migration from the pre-3.0.0 agent-brain names to brainfab.
+// Tests for the FAC-102 migration from the pre-5.0.0 agent-brain names to brainfab.
 
 const assert = require('assert/strict');
 const fs = require('fs');
@@ -144,7 +144,7 @@ test('envValue prefers the new name and warns once for the old one', () => {
   assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
   assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
   assert.equal(envValue('WIP_ROOTS', {}, warn), undefined);
-  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in brainfab 4.0.0']);
+  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in brainfab 6.0.0']);
 });
 
 test('every legacy command file is a /brain or /brain-status command in a harness folder', () => {

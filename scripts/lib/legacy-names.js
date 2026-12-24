@@ -1,15 +1,15 @@
 'use strict';
 
-// Migration code (FAC-102): the product was called agent-brain before 3.0.0 and is now brainfab.
+// Migration code (FAC-102): the product was called agent-brain before 5.0.0 and is now brainfab.
 // This is the only module that may spell the old names. Every old name below exists to find and move what an
-// earlier install left behind, never to write it again. The whole module is removed in 4.0.0.
+// earlier install left behind, never to write it again. The whole module is removed in 6.0.0.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const STATE_DIR = '.brainfab';
-const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-3.0.0 project state folder
+const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-5.0.0 project state folder
 // The orchestrator's record can be open in live sessions. A pull never moves it; `orchestrator.js migrate-db` does,
 // when no session is live. These are the record's files: the database, its WAL and shared-memory files, and the
 // Claude settings the orchestrator writes beside it.
@@ -161,15 +161,15 @@ function migrateUserState({ home = os.homedir(), gitCommonDir = null, dryRun = f
 }
 
 // The BRAIN_* variables became BRAINFAB_*. The new name wins; the old one is read, with one warning per name, until
-// 4.0.0. `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
+// 6.0.0. `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
 const warned = new Set();
 function envValue(suffix, env = process.env, warn = message => process.stderr.write(`${message}\n`)) {
   const current = env[`BRAINFAB_${suffix}`];
   if (current !== undefined) return current;
-  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-3.0.0 name
+  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-5.0.0 name
   if (legacy !== undefined && !warned.has(suffix)) {
     warned.add(suffix);
-    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab 4.0.0`);
+    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab 6.0.0`);
   }
   return legacy;
 }
