@@ -337,7 +337,7 @@ test('status reports drift and local edits, and changes nothing', () => {
   const source = laterSource([[major, 'FAC-902 — a rule removed']]);
   const behind = installStatus({ sourceRoot: source, target });
   assert.equal(behind.behind, true);
-  assert.ok(behind.message.startsWith(`installed: ${CURRENT}\navailable: ${major}\nbehind: a major update; run agent-brain pull to update\n\nchanges since ${CURRENT}:\n\n${major} - 2026-12-01\n  ### Changed\n  - FAC-902 — a rule removed`), behind.message);
+  assert.ok(behind.message.startsWith(`installed: ${CURRENT}\navailable: ${major}\nbehind: a major update; run the same CLI with pull instead of status (omit --check) to update\n\nchanges since ${CURRENT}:\n\n${major} - 2026-12-01\n  ### Changed\n  - FAC-902 — a rule removed`), behind.message);
   assert.equal(snapshot(), before, 'status writes nothing');
 
   fs.appendFileSync(path.join(target, 'SOUL.md'), 'local edit\n');

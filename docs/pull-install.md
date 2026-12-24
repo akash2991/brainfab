@@ -3,15 +3,15 @@
 From the **consuming repository's root**, run:
 
 ```bash
-npx --yes --package=github:akash2991/brainfab#main agent-brain pull
+npx brainfab pull
 ```
 
-Requires Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+, plus npm/npx and Git. Review the package source before running it. Replace `main` with a version tag (`#brain-v1.0.0`) or a reviewed commit SHA to pin a version. Rerun the command to update; the brain itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
+Requires Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+, plus npm/npx and Git. Review the package source before running it. Pin an npm release with `npx brainfab@2.3.0 pull`. To keep the CLI as a project dev dependency, run `npm install --save-dev brainfab`, then `npx brainfab pull`; npm install alone does not run a pull. `npx` uses the local copy when present, so update the dependency to pull a newer release. The `agent-brain` bin remains available; for a reviewed GitHub revision, use `npx --yes --package=github:akash2991/brainfab#<revision> agent-brain pull`. Rerun the command to update; the brain itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
 
 Preview without changing files:
 
 ```bash
-npx --yes --package=github:akash2991/brainfab#main agent-brain pull --dry-run
+npx brainfab pull --dry-run
 ```
 
 ## Versions, drift, and the changelog
@@ -21,13 +21,13 @@ The brain has a semver version. Major means the project must act after pulling; 
 See how far the project is from the latest brain, without changing anything:
 
 ```bash
-npx --yes --package=github:akash2991/brainfab#main agent-brain status
+npx brainfab status
 ```
 
 ```text
 installed: 1.2.0
 available: 1.4.1
-behind: a minor update; run agent-brain pull to update
+behind: a minor update; run the same CLI with pull instead of status (omit --check) to update
 
 changes since 1.2.0:
 
@@ -36,7 +36,7 @@ changes since 1.2.0:
   - FAC-71 — ...
 ```
 
-`status` compares the install with the brain the command was run from, so `#main` answers "how far behind the latest" and `#brain-v1.3.0` answers "what would 1.3.0 bring". It also lists brain files edited or deleted since the install, which the next pull replaces or restores. A project is meant to edit its own part of `AGENTS.md` (the `## This project` section) and of `models.json` (its `artifacts`), and a pull keeps that part, so such an edit is listed apart; an edit anywhere else in those files is listed with the rest, because a pull overwrites it. `status --check` exits 1 when the brain is not installed, is behind, or has an edit a pull would overwrite or a file missing, for a scheduled job or a CI step. An edit to the project's own part does not fail it, and neither does an install newer than the brain it is compared with.
+`status` compares the install with the brain the command was run from, so a fresh registry invocation answers "how far behind the latest npm release" and `brainfab@2.3.0` answers "what would 2.3.0 bring". It also lists brain files edited or deleted since the install, which the next pull replaces or restores. A project is meant to edit its own part of `AGENTS.md` (the `## This project` section) and of `models.json` (its `artifacts`), and a pull keeps that part, so such an edit is listed apart; an edit anywhere else in those files is listed with the rest, because a pull overwrites it. `status --check` exits 1 when the brain is not installed, is behind, or has an edit a pull would overwrite or a file missing, for a scheduled job or a CI step. An edit to the project's own part does not fail it, and neither does an install newer than the brain it is compared with.
 
 `pull` and `pull --dry-run` open with the same comparison (`brain: 1.2.0 → 1.4.1 (minor)`) and the changelog sections in between. Pulling an older version says `(downgrade)` and lists what it removes, as does `status`; the list comes from the installed changelog, so when that file was edited or deleted the command says it cannot list the removals instead. An install made before the brain had versions shows as `unversioned`; the next pull gives it one. A brain older than 1.0.0 does not know the installed changelog and refuses to pull over a 1.0.0 or later install; to go back that far, revert the pull in Git.
 
@@ -75,7 +75,7 @@ Commit or stash your work before pulling. Do not edit installed files or run ano
 
 Previously managed anatomy guides and the dev-machine files that used to ship with `development-setup` (its Terraform, `cloud.md`, and the cloud scripts) are pruned on update. Unmanaged files, including local Terraform state and variables, are not removed.
 
-Old copy-based installations are replaced directly without hash-based reconciliation. Redundant managed skill copies under `.pi/`, `.hermes/`, and `.gemini/` are removed in favor of `.agents/skills/`, even if those folders already exist. Unrelated skills and harness settings are left alone. Hermes requires project trust before loading shared project skills; the installer does not grant it. An install made by the earlier wrapper-based version is migrated automatically: wrappers become full copies and only previously managed root skill/persona files are removed. Empty directories left by those managed files are removed; unrelated files remain. Unlisted files are not swept up or deleted. Symlink/nonregular destinations and source/target overlap are still refused to prevent writes outside the intended project.
+Old copy-based installations are replaced directly without hash-based reconciliation. Redundant managed skill copies under `.pi/`, `.hermes/`, and `.gemini/` are removed in favor of `.agents/skills/`, even if those folders already exist. Unrelated skills and harness settings are left alone. Hermes requires project trust before loading shared project skills; the installer does not grant it. An install made by the earlier wrapper-based version is migrated automatically: wrappers become full copies and only previously managed root skill/persona files are removed. Empty directories left by those managed files are removed; unrelated files remain. Unlisted files are not swept up or deleted. Symlink/nonregular destinations and source/target overlap are refused to prevent writes outside the intended project. The one overlap exception is the CLI's own package at the consumer's canonical `node_modules/brainfab` path; `node_modules` is never a managed destination.
 
 The source repository's contributor-facing root `AGENTS.md` is never installed: the organization's shared instructions come from `project/AGENTS.md`. Start a new agent session after pulling. See [pi setup](pi-setup.md) and [Codex setup](codex-setup.md); Codex global prompts still require an explicit copy.
 
