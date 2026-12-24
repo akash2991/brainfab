@@ -13,18 +13,32 @@ function reader() {
   return require(path.resolve(__dirname, '..', '..', '..', 'runtime', 'telemetry', 'read.cjs'));
 }
 
-// Totals over a factory's sessions. A count a harness cannot report is summed
-// only over the sessions that can, and `can` says how many those are.
+// Totals over a factory's sessions. The runtime reports a count only for the
+// sessions whose harness can observe it (runtime/telemetry/README.md), so each
+// count is summed over those sessions alone and `can` says how many those are.
+// An absent count is unknown, never zero.
+const COUNTS = ['prompts', 'turns', 'waitMs', 'blockedMs', 'tools', 'toolFails', 'testFails', 'permissions', 'compactions', 'failedTurns'];
+const ACTS = { tests: 'test', commits: 'commit', pushes: 'push', prsOpened: 'pr.create', prsMerged: 'pr.merge', launches: 'spawn' };
+
+// One session in the console's shape: the runtime's idle gap before input is the
+// console's `waitMs`, acts exist only where the harness reports tool events, and a
+// matched launch is a parent link marked unconfirmed, never proven ancestry.
+function shape(s) {
+  const { promptGapMs, unconfirmedSpawnFrom, ...rest } = s;
+  const out = { ...rest, waitMs: promptGapMs };
+  if (unconfirmedSpawnFrom) Object.assign(out, { parent: unconfirmedSpawnFrom, parentFrom: 'unconfirmed-spawn' });
+  return out;
+}
+
 function totals(sessions) {
-  const t = { sessions: sessions.length, prompts: 0, turns: 0, waitMs: 0, blockedMs: 0, tools: 0, toolFails: 0, tests: 0, testFails: 0, commits: 0, pushes: 0, prsOpened: 0, prsMerged: 0, launches: 0,
-    permissions: 0, compactions: 0, failedTurns: 0, can: { permissions: 0, compactions: 0, failedTurns: 0 }, byHarness: {} };
+  const t = { sessions: sessions.length, can: { acts: 0 }, byHarness: {} };
+  for (const k of [...COUNTS, ...Object.keys(ACTS)]) t[k] = 0;
+  for (const k of COUNTS) t.can[k] = 0;
   for (const s of sessions) {
-    t.prompts += s.prompts; t.turns += s.turns; t.waitMs += s.waitMs; t.blockedMs += s.blockedMs; t.tools += s.tools; t.toolFails += s.toolFails;
-    t.tests += s.acts.test || 0; t.testFails += s.testFails; t.commits += s.acts.commit || 0; t.pushes += s.acts.push || 0;
-    t.prsOpened += s.acts['pr.create'] || 0; t.prsMerged += s.acts['pr.merge'] || 0; t.launches += s.acts.spawn || 0;
-    for (const k of ['permissions', 'compactions', 'failedTurns']) if (s[k] !== undefined) { t[k] += s[k]; t.can[k] += 1; }
+    for (const k of COUNTS) if (Number.isFinite(s[k])) { t[k] += s[k]; t.can[k] += 1; }
+    if (s.acts) { t.can.acts += 1; for (const [k, act] of Object.entries(ACTS)) t[k] += s.acts[act] || 0; }
     const h = t.byHarness[s.harness] || (t.byHarness[s.harness] = { sessions: 0, prompts: 0, last: 0 });
-    h.sessions += 1; h.prompts += s.prompts; h.last = Math.max(h.last, s.end);
+    h.sessions += 1; h.prompts += s.prompts || 0; h.last = Math.max(h.last, s.end);
   }
   return t;
 }
@@ -32,7 +46,7 @@ function totals(sessions) {
 function collect(factories, now = Date.now(), env = process.env) {
   const { load, summarize } = reader();
   const events = load({ days: DAYS, env, now });
-  const sessions = summarize(events);
+  const sessions = summarize(events).map(shape);
   const calls = new Map();
   for (const event of events) {
     if (event.event !== 'tool' || !event.session || !event.project) continue;

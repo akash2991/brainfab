@@ -71,12 +71,15 @@ function flow(fs) {
   `;
 }
 
-// What a session did, from telemetry: prompts, the wait on a person, and its acts.
+// What a session did, from telemetry: prompts, the idle gap before input, and its acts.
+// A count the session's harness cannot report is left out, never shown as zero.
 function workLine(w) {
-  const bits = [`${w.prompts} prompt${w.prompts === 1 ? '' : 's'}`];
-  if (w.waitMs) bits.push(`waited ${dur(w.waitMs)}`);
-  if (w.acts.commit) bits.push(`${w.acts.commit} commit${w.acts.commit === 1 ? '' : 's'}`);
-  if (w.acts.test) bits.push(`${w.acts.test} test run${w.acts.test === 1 ? '' : 's'}${w.testFails ? ` (${w.testFails} failed)` : ''}`);
+  const bits = [];
+  if (w.prompts != null) bits.push(`${w.prompts} prompt${w.prompts === 1 ? '' : 's'}`);
+  if (w.waitMs) bits.push(`idle ${dur(w.waitMs)} before input`);
+  const acts = w.acts || {};
+  if (acts.commit) bits.push(`${acts.commit} commit${acts.commit === 1 ? '' : 's'}`);
+  if (acts.test) bits.push(`${acts.test} test run${acts.test === 1 ? '' : 's'}${w.testFails ? ` (${w.testFails} failed)` : ''}`);
   return esc(bits.join(' · '));
 }
 
@@ -156,26 +159,27 @@ function work(fs) {
   for (const f of ok) for (const [h, v] of Object.entries(f.work.byHarness)) { const e = harness[h] || (harness[h] = { sessions: 0, prompts: 0, last: 0 }); e.sessions += v.sessions; e.prompts += v.prompts; e.last = Math.max(e.last, v.last); }
   const without = fs.filter(f => f.work.ok && !f.work.installed).map(f => f.name);
   const opt = (k, n) => can(k) ? n : '–';
+  const val = v => v == null ? '–' : v;
   return `
   <div class="cards">
-    <div class="card"><label>Agents waited on a person</label><b>${dur(t('waitMs'))}</b><span>between a turn ending and the next prompt · ${dur(t('blockedMs'))} at permission prompts</span></div>
-    <div class="card"><label>Times a person stepped in</label><b>${t('prompts')}</b><span>prompts across ${t('sessions')} sessions</span></div>
-    <div class="card"><label>Shipped</label><b>${t('commits')}</b><span>commits · ${t('pushes')} pushes · ${t('prsOpened')} PRs opened · ${t('prsMerged')} merged</span></div>
-    <div class="card"><label>Test runs</label><b>${t('tests')}</b><span>${t('testFails')} failed · ${t('toolFails')} of ${t('tools')} tool calls failed</span></div>
+    <div class="card"><label>Idle before input</label><b>${opt('waitMs', dur(t('waitMs')))}</b><span>between a turn ending and the next input · ${opt('blockedMs', dur(t('blockedMs')))} after permission requests</span></div>
+    <div class="card"><label>Inputs</label><b>${opt('prompts', t('prompts'))}</b><span>prompts, automated ones included, across ${t('sessions')} sessions</span></div>
+    <div class="card"><label>Shipped</label><b>${opt('acts', t('commits'))}</b><span>commits · ${opt('acts', t('pushes'))} pushes · ${opt('acts', t('prsOpened'))} PRs opened · ${opt('acts', t('prsMerged'))} merged</span></div>
+    <div class="card"><label>Test runs</label><b>${opt('acts', t('tests'))}</b><span>${opt('testFails', t('testFails'))} failed · ${opt('toolFails', t('toolFails'))} of ${opt('tools', t('tools'))} tool calls failed</span></div>
   </div>
   <p class="note">Recorded by each agent's own hooks, last ${(ok[0] && ok[0].work.windowDays) || 7} days. Nothing here is reported by an agent.${without.length ? ` The hooks are not in the main checkout of ${esc(without.join(', '))} yet, so only sessions in a worktree that carries them report from there.` : ''}${t('sessions') ? '' : ' No session has reported yet.'}</p>
   <div class="grid2"><div><h3>Trouble</h3><div class="list"><table>
     <tr><td>Permission prompts</td><td class="r">${opt('permissions', t('permissions'))}</td></tr>
     <tr><td>Context compactions</td><td class="r">${opt('compactions', t('compactions'))}</td></tr>
     <tr><td>Turns that failed</td><td class="r">${opt('failedTurns', t('failedTurns'))}</td></tr>
-    <tr><td>Agents launched by agents</td><td class="r">${t('launches')}</td></tr></table></div>
-    <p class="note">A dash means no session in view ran on a harness that can report it.</p></div>
+    <tr><td>Agents launched by agents</td><td class="r">${opt('acts', t('launches'))}</td></tr></table></div>
+    <p class="note">A dash means no session in view ran on a harness that can report it. Totals count only the sessions that can.</p></div>
   <div><h3>By harness</h3><div class="list"><table><tr><th></th><th class="r">Sessions</th><th class="r">Prompts</th><th class="r">Last event</th></tr>
     ${Object.entries(harness).sort((a, b) => b[1].sessions - a[1].sessions).map(([h, v]) => `<tr><td>${esc(h)}</td><td class="r">${v.sessions}</td><td class="r">${v.prompts}</td><td class="r">${ago(new Date(v.last).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No harness has reported.</td></tr>'}</table></div></div></div>
   <h3>Sessions <small>${sessions.length}</small></h3>
-  <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Prompts</th><th class="r">Waited</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
+  <div class="list"><table><tr><th>Session</th><th>Factory</th><th>Ticket</th><th>Persona</th><th>Harness</th><th class="r">Prompts</th><th class="r">Idle</th><th class="r">Commits</th><th class="r">Tests</th><th class="r">Tool fails</th><th class="r">Last</th></tr>
   ${sessions.slice(0, 60).map(n => `<tr><td>${esc(n.label || n.title || n.agentName || n.session.slice(0, 8))}${n.parent ? ' <span class="tag">subagent</span>' : ''}</td><td>${esc(n.name)}</td><td>${esc(n.work.ticket || '–')}</td><td>${esc(n.work.persona || '–')}</td><td>${esc(n.work.harness)}</td>
-    <td class="r">${n.work.prompts}</td><td class="r">${dur(n.work.waitMs)}</td><td class="r">${n.work.acts.commit || 0}</td><td class="r">${n.work.acts.test || 0}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${n.work.toolFails}/${n.work.tools}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
+    <td class="r">${val(n.work.prompts)}</td><td class="r">${n.work.waitMs == null ? '–' : dur(n.work.waitMs)}</td><td class="r">${n.work.acts ? n.work.acts.commit || 0 : '–'}</td><td class="r">${n.work.acts ? n.work.acts.test || 0 : '–'}${n.work.testFails ? ` <span class="tag bad">${n.work.testFails} failed</span>` : ''}</td><td class="r">${val(n.work.toolFails)}/${val(n.work.tools)}</td><td class="r">${ago(new Date(n.work.end).toISOString())}</td></tr>`).join('') || '<tr><td class="muted">No session has reported yet.</td></tr>'}</table></div>`;
 }
 
 const VIEWS = { home, flow, employees, skills, work, spend, sources };
