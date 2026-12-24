@@ -138,7 +138,7 @@ function projectRoot(cwd = process.cwd()) {
 }
 
 // migration (FAC-102): before 7.0.0 the record lived in .agent-brain/. A pull leaves it there, because live sessions
-// may hold it open, until `migrate-db` moves it; until then it is read where it is. Removed in 7.0.0.
+// may hold it open, until `migrate-db` moves it; until then it is read where it is. Removed in a major release after 7.x (FAC-128).
 const LEGACY_RECORD_DIR = '.agent-brain';
 
 function defaultDbPaths(root = projectRoot()) {

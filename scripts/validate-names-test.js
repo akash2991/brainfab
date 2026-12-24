@@ -25,9 +25,9 @@ function repo(files) {
 test('flags each other name for the product', () => {
   const root = repo({
     'a.md': ['Run agent-brain pull.', 'See .agent-brain/state.', 'Set BRAIN_PR_MAX_LINES.', 'Set AGENT_BRAIN_TELEMETRY=off.',
-      'Install agent-skills.', 'Type /brain backend-engineer.', 'Type /brain-status.', 'The brain installs it.', 'buildBrain(x)', 'brain_context', 'brainVersion', 'Brainfab is fine; buildBrainfab and brainfab_context too.'].join('\n'),
+      'Install agent-skills.', 'Type /brain backend-engineer.', 'Type /brain-status.', 'The brain installs it.', 'buildBrain(x)', 'brain_context', 'brainVersion', 'class BrainStore {}', 'const DEFAULT_BRAIN_DIR = 1;', 'Brainfab is fine; buildBrainfab and brainfab_context too.'].join('\n'),
   });
-  assert.deepEqual(findings(root).map(f => f.line), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(findings(root).map(f => f.line), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 });
 
 test('allows the exceptions: upstream credit, Langfuse names, past tags, cited migration code, exempt files', () => {

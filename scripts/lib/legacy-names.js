@@ -115,6 +115,15 @@ function legacyTracingRegistered(targetRoot) {
   });
 }
 
+// Harnesses without native hooks reach the guard through `<project>/.agent-brain/guard/bin` first on PATH, set in a shell
+// profile or harness config that a pull cannot see. After the move that folder is gone and git runs unguarded.
+function legacyGuardOnPath(targetRoot, env = process.env) {
+  const old = path.join(targetRoot, LEGACY.guardBin);
+  return String(env.PATH || '').split(path.delimiter).some(entry => entry && path.resolve(entry) === old);
+}
+
+const GUARD_PATH_NOTICE = `PATH still lists ${LEGACY_STATE_DIR}/guard/bin, which a pull moved: change it to ${STATE_DIR}/guard/bin wherever it is set (shell profile, .envrc, harness config), or git and gh run without the branch guard.`;
+
 const TRACING_NOTICE = 'Langfuse tracing was registered before the rename and traces nothing until it is registered again: run `brainfab pull --langfuse` once (it keeps the capture policy).';
 
 function upgradeTracing(marker) {
@@ -198,7 +207,7 @@ function userPath(current, legacy) {
 }
 
 // The BRAIN_* variables became BRAINFAB_*. The new name wins; the old one is read, with one warning per name, until
-// 6.0.0. `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
+// a major release after 7.x (FAC-128). `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
 // User-settable variables whose old names still work through 7.x. AGENT_BRAIN_TELEMETRY* were the telemetry names.
 const LEGACY_ENV_NAMES = Object.freeze({
   BRAIN_TRACING_ENABLED: 'BRAINFAB_TRACING_ENABLED', BRAIN_TRACE_STATE_DIR: 'BRAINFAB_TRACE_STATE_DIR',
@@ -226,7 +235,7 @@ function envValue(suffix, env = process.env, warn = message => process.stderr.wr
 }
 
 module.exports = {
-  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyTracingRegistered, TRACING_NOTICE,
+  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, GUARD_PATH_NOTICE,
   STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES, ORCHESTRATOR_RECORD,
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, LEGACY_ENV_NAMES, legacyEnvWarnings,
 };

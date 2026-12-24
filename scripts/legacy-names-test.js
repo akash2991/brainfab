@@ -10,6 +10,7 @@ const test = require('node:test');
 
 const {
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, legacyEnvWarnings, LEGACY_COMMAND_FILES,
+  legacyGuardOnPath, GUARD_PATH_NOTICE,
 } = require('./lib/legacy-names');
 
 function tmp() {
@@ -150,4 +151,15 @@ test('envValue prefers the new name and warns once for the old one', () => {
 test('every legacy command file is a /brain or /brain-status command in a harness folder', () => {
   for (const rel of LEGACY_COMMAND_FILES) assert.match(rel, /^(\.claude\/commands|\.pi\/prompts|\.codex\/prompts|\.gemini\/commands|commands)\/brain(-status)?\.(md|toml)$/);
   assert.equal(new Set(LEGACY_COMMAND_FILES).size, 10);
+});
+
+test('the old guard folder still on PATH is noticed, by exact entry only', () => {
+  const root = '/p/proj';
+  const old = path.join(root, '.agent-brain', 'guard', 'bin');
+  assert.equal(legacyGuardOnPath(root, { PATH: ['/usr/bin', old, '/bin'].join(path.delimiter) }), true);
+  assert.equal(legacyGuardOnPath(root, { PATH: `${old}/`}), true);
+  assert.equal(legacyGuardOnPath(root, { PATH: path.join(root, '.brainfab', 'guard', 'bin') }), false);
+  assert.equal(legacyGuardOnPath(root, { PATH: path.join('/p/other', '.agent-brain', 'guard', 'bin') }), false);
+  assert.equal(legacyGuardOnPath(root, {}), false);
+  assert.match(GUARD_PATH_NOTICE, /\.brainfab\/guard\/bin/);
 });

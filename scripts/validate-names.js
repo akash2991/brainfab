@@ -19,6 +19,8 @@ const OLD_NAMES = [
   /\bbrain\b/i,
   /brain(?=[A-Z_])/,                           // brainVersion, brain_context
   /[a-z]Brain/,                                // buildBrain, readBrainVersion
+  /Brain(?=[A-Z0-9_])/,                         // BrainStore, BrainVersion
+  /_BRAIN(?![a-z])/,                           // DEFAULT_BRAIN_DIR
 ];
 
 // Whole files that keep other names on purpose.
@@ -43,7 +45,7 @@ const EXEMPT_TEXT = [
   /addyosmani\/agent-skills/g,                   // the original project, credited and linked
   /agent-brain\.(?:metadata|observations)/g,     // Langfuse tracer names, on the owner's hold
   /`brain:(?:pi:|claude:)?\$\{/g,                 // Langfuse launch identities, on the same hold
-  /\bbrain-v[0-4]\.\d+\.\d+/g,                   // past release tags
+  /\bbrain-v[0-6]\.\d+\.\d+/g,                   // past release tags
   /list_agent_skills/g,                          // a Linear tool name
   /"agent-brain": "scripts\/legacy-agent-brain\.js"|scripts\/legacy-agent-brain\.js/g, // the old command's shim (FAC-102)
   /code\.visualstudio\.com\/docs\/[\w/-]*agent-skills/g, // a VS Code docs URL

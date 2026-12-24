@@ -19,7 +19,7 @@ function checker() {
   if (fs.existsSync(sibling)) return sibling;
   const base = process.env.BASE_REF;
   if (!base) return null;
-  const listed = execFileSync('git', ['ls-tree', '-r', '--name-only', `origin/${base}`], { encoding: 'utf8' })
+  const listed = execFileSync('git', ['ls-tree', '-r', '--name-only', `origin/${base}`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
     .split('\n').find(file => file.endsWith(`/skills/git-workflow-and-versioning/scripts/${NAME}`));
   if (!listed) return null;
   fs.writeFileSync(sibling, execFileSync('git', ['show', `origin/${base}:${listed}`]));

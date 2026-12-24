@@ -144,3 +144,10 @@ test('a prompt typed while the orchestrator is busy appears with its reply; queu
   const foreign=f.claude('00000000-0000-4000-9000-0000000000c4');start(foreign);foreign.raw({type:'attachment',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000ff',cwd:f.root,attachment:{type:'queued_command',prompt:'x',origin:{kind:'human'}}});
   assert.ok(capture(f.config,f.root).gaps.some(g=>g.includes('00000000-0000-4000-9000-0000000000c4')&&g.includes('identity mismatch')));
 });
+
+// FAC-102: a pull leaves a record made before 7.0.0 in .agent-brain/ until `orch migrate-db` moves it.
+test('a record still in the old folder is read there',t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'from the old record'}],'2026-12-14T00:00:00Z');
+  const legacy=path.join(f.root,'.agent-brain');fs.renameSync(path.join(f.root,'.brainfab'),legacy); // FAC-102
+  assert.deepEqual(users(capture(f.config,f.root)).map(u=>u.text),['from the old record']);
+});

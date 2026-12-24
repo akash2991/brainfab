@@ -6,8 +6,9 @@ Every version of brainfab a project can install, newest first. The version is `v
 
 ### Changed
 - FAC-102 — **The product is brainfab everywhere.** The `agent-brain` command, the `.agent-brain/` folder, the `/brain` and `/brain-status` commands, the `BRAIN_*` and `AGENT_BRAIN_*` variables, the `agent-skills` plugin and marketplace names, and the `using-agent-skills` skill are now `brainfab`, `.brainfab/`, `/brainfab`, `/brainfab-status`, `BRAINFAB_*`, `brainfab` and `using-brainfab`. New release tags are `brainfab-vX.Y.Z`; past `brain-v*` tags stay.
-- FAC-102 — **Upgrade:** run `npx brainfab pull` once. It moves `.agent-brain/` to `.brainfab/`. It rewrites in place the hooks, Pi extensions, guard shims and Antigravity keys it registered in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` and `.pi/settings.json`, and a project's own hooks keep their places. It removes the old `/brain` command files and updates the template's line naming them in `## This project`. `--dry-run` shows the move without making it, and a pull that refuses puts the folder back. Then:
+- FAC-102 — **Upgrade:** run `npx brainfab pull` once. It moves `.agent-brain/` to `.brainfab/`. It rewrites in place the hooks, Pi extensions and Antigravity keys it registered in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` and `.pi/settings.json`, and a project's own hooks keep their places. It removes the old `/brain` command files and updates the template's line naming them in `## This project`. `--dry-run` shows the move without making it, and a pull that refuses puts the folder back. Then:
   - restart agent sessions in the project, which hold the old hook paths;
+  - where you put `.agent-brain/guard/bin` on `PATH` for a harness without native hooks (Codex, Gemini CLI, Hermes, OpenCode, Cursor), change it to `.brainfab/guard/bin`; until then git and gh run unguarded there, and `pull` and `status` warn;
   - approve the rewritten telemetry hooks when Codex asks;
   - if Langfuse tracing is on, run `npx brainfab pull --langfuse` once;
   - pin CI's `status --check` to this release, since an older CLI reports the moved install as missing.

@@ -10,7 +10,7 @@ const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath,
 const { nativePersona } = require('./persona-tools');
 const { planArtifactSyncSettings, applyArtifactSyncSettings } = require('./artifact-sync-settings');
 const { assertInitialSettings, projectSettingsScope } = require('./native-settings');
-const { migrateProjectState, upgradeState, LEGACY_STATE_DIR, upgradeProjectSection, legacyTracingRegistered, TRACING_NOTICE } = require('./legacy-names');
+const { migrateProjectState, upgradeState, LEGACY_STATE_DIR, upgradeProjectSection, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, GUARD_PATH_NOTICE } = require('./legacy-names');
 const { parseVersion, readBrainfabVersion, sectionsBetween, formatSections, describeDrift } = require('./brainfab-version');
 
 const STATE_DIR = '.brainfab';
@@ -659,7 +659,9 @@ function installStatus(options = {}) {
   // FAC-102: tracing registered before the rename is off until a pull with --langfuse; --check fails until then.
   const tracingPending = legacyTracingRegistered(targetRoot);
   if (tracingPending) lines.push(TRACING_NOTICE);
-  return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, registryRecovery, tracingPending, message: lines.join('\n') };
+  const guardPathPending = legacyGuardOnPath(targetRoot);
+  if (guardPathPending) lines.push(GUARD_PATH_NOTICE);
+  return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, registryRecovery, tracingPending, guardPathPending, message: lines.join('\n') };
 }
 
 module.exports = {

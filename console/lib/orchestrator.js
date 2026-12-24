@@ -175,14 +175,15 @@ function capture(config, scopedRoot, intake) {
   c.turns=c.turns||{}; c.topics=c.topics||{}; c.routes=c.routes||{};
   if(scopedRoot!==undefined && c.root!==scopedRoot) throw Error('No orchestrator conversation for this factory');
   const gaps = [], turns = [], sessions = {}, reportDigests = {};
-  const db = new DatabaseSync(path.join(c.root, '.brainfab/orchestrator.db'), {readOnly:true});
+  // FAC-102: a pull leaves a record made before 7.0.0 in the old folder until `orch migrate-db` moves it.
+  const record = userPath(path.join(c.root, '.brainfab', 'orchestrator.db'), path.join(c.root, '.agent-brain', 'orchestrator.db'));
+  const db = new DatabaseSync(record, {readOnly:true});
   try {
     if (db.prepare('select root from project').get()?.root !== c.root) throw Error('Project identity mismatch');
     const owner = db.prepare('select agent_session from owner').get()?.agent_session;
     const sources = orchestratorSources(c, owner);
     if (!sources.length) throw Error('No orchestrator transcript found');
-    // FAC-102: a factory or console set up before 7.0.0 keeps the old location until it moves.
-    if (intake?.watchTarget) intake.watchTarget(sources.map(s => s.file), path.dirname(userPath(path.join(c.root, '.brainfab', 'orchestrator.db'), path.join(c.root, '.agent-brain', 'orchestrator.db'))));
+    if (intake?.watchTarget) intake.watchTarget(sources.map(s => s.file), path.dirname(record));
     for (const src of sources) {
       const owners = new Map(), seen = new Set();
       for (const e of readSource(src, c.root, gaps)) {
