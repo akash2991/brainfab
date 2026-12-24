@@ -31,6 +31,7 @@ A controlled experiment harness for questions about the brain's *structure* (per
 ./setup.sh
 ./drive.sh claude-opus-5-5 3 pointer embedded rules-only none              # task 1, 12 runs
 LAB_FIXTURE_SUFFIX=2 ./drive.sh claude-opus-5-5 3 pointer embedded rules-only none   # task 2
+LAB_FIXTURE_SUFFIX=2 ./drive.sh claude-sonnet-5-5 3 pointer rules-only none          # task 2 on Sonnet
 python3 regrade.py
 ```
 

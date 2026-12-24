@@ -74,7 +74,7 @@ Two tasks on a 12-file two-service repository (`evals/lab/`), four briefs: `poin
 - The rule in the brief is what changes behaviour. `rules-only` matched or beat the installed brain on every grader, on both models and both tasks, at a third of the tokens. `embedded` (brain plus rules) was never worse than `pointer` and cost less.
 - The brain's gain over the bare ticket on Opus is test-first and the contract/consumer handling; a three-line brief delivers both.
 - On Sonnet the brain arm was the worst arm (one boundary violation, 0/3 compat), and the only arm where the agent, having read a persona that forbids web edits, shipped a required field that breaks the web and left the fix to someone else. Small n, but the direction matches the published persona and instruction-overhead results.
-- When the brief says "read your persona and fetch your skills", Opus does (3/3, 4 to 7 skills read in full). The 326 real briefs did not say it, and 307 of those subagents read nothing. The mechanism works when the brief carries it, and the brief is written by the main agent, which has no rule telling it to.
+- When the brief says "read your persona and fetch your skills", Opus does (persona file read 3/3; up to 7 skills read in full in a run, and at least 4 in every run whose skill reads the grader could name). The 326 real briefs did not say it, and 307 of those subagents read nothing. The mechanism works when the brief carries it, and the brief is written by the main agent, which has no rule telling it to.
 
 ### 8. Routing experiment: nine personas vs four
 
@@ -111,12 +111,12 @@ Each is tied to a finding and comes with the eval that accepts or rejects it.
 ## How to re-run
 
 ```bash
-python3 scripts/sessions/mine-claude-sessions.py ~/.claude/projects/<project-a-dir> ~/.claude/projects/<project-b-dir>
-python3 scripts/sessions/mine-pi-sessions.py '~/.pi/agent/sessions/*<project-a>*/*.jsonl' '~/.pi/agent/sessions/*<project-b>*/*.jsonl'
+OUT=evals/lab/claude-sessions.json python3 scripts/sessions/mine-claude-sessions.py ~/.claude/projects/<project-a-dir> ~/.claude/projects/<project-b-dir>
+OUT=evals/lab/pi-sessions.json python3 scripts/sessions/mine-pi-sessions.py '~/.pi/agent/sessions/*<project-a>*/*.jsonl' '~/.pi/agent/sessions/*<project-b>*/*.jsonl'
 (cd evals/lab && ./setup.sh && ./drive.sh claude-opus-5-5 3 pointer embedded rules-only none \
   && LAB_FIXTURE_SUFFIX=2 ./drive.sh claude-opus-5-5 3 pointer embedded rules-only none \
   && LAB_FIXTURE_SUFFIX=2 ./drive.sh claude-sonnet-5-5 3 pointer rules-only none && python3 regrade.py)
-PROMPTS=evals/lab/prompts.json python3 evals/lab/route.py   # prompts.json: [{"src", "text"}] from the miners' OUT files; git-ignored
+PROMPTS=evals/lab/prompts.json python3 evals/lab/route.py   # prompts.json: [{"src", "text"}] built from the two OUT files; all three are git-ignored, since they hold verbatim prompts
 python3 scripts/sessions/classify-learnings.py evals/lab/notes.json evals/lab/notes_classified.json   # notes: [{"project", "text"}] from docs/LEARNINGS.md; git-ignored
 ```
 

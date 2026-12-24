@@ -39,7 +39,7 @@ def route(scheme, text):
         m = re.search(r"\{[\s\S]*\}", r)
         return json.loads(m.group(0)) if m else {"persona": "ERR", "error": "no JSON in the model reply"}
     except Exception as e:
-        return {"persona": "ERR", "error": f"unparsable CLI output (exit {p.returncode})"}
+        return {"persona": "ERR", "error": f"unparsable reply or CLI output (exit {p.returncode})"}
 
 def main():
     jobs = [(i, s, pr) for i, pr in enumerate(PROMPTS) for s in SCHEMES]
