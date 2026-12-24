@@ -18,5 +18,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core'),s=req
  await page.getByRole('button',{name:'Show each'}).click();assert.deepEqual(await ids(),['u6','u5','u5','u4','u3','u2','u1']);
  await page.getByLabel('Show',{exact:true}).selectOption('owner');assert.deepEqual(await ids(),['u6','u1']);await page.getByLabel('Show',{exact:true}).selectOption('all');assert.deepEqual(await ids(),['u6','u5','u4','u3','u2','u1']);
  await page.getByRole('searchbox').fill('build finished');assert.deepEqual(await ids(),['u4']);
+ const broken={...sample,gaps:['Prompt decisions unavailable: the manifest\'s folder must be owner-only (0700) and not reached through a symlink'],turns:sample.turns.map(t=>t.role==='user'?{...t,state:{resolution:'open',actor:null,archived:false,revision:0,assessment:'unassessed',unavailable:"the manifest's folder must be owner-only (0700) and not reached through a symlink"}}:t)};
+ await page.unroute(origin+'/api/orchestrator?scope=all');await page.route(origin+'/api/orchestrator?scope=all',r=>r.fulfill({json:broken}));await page.reload();await page.getByText('Prompt decisions unavailable: the manifest',{exact:false}).waitFor();
+ assert.equal(await page.getByText('Part of an orchestrator transcript could not be read',{exact:false}).count(),0);assert.equal(await page.getByRole('button',{name:'Resolved',exact:true}).count(),0);assert.ok(await page.getByText('Decisions cannot be saved',{exact:false}).count()>0);
  console.log('PASS: real text only; automatic prompts grouped between owner prompts, expandable, hideable and searchable; no placeholders or pairing.');
  }finally{await browser.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e.message.slice(0,600));process.exitCode=1;});

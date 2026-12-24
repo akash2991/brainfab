@@ -97,5 +97,24 @@ test('a decision store the server cannot use hides no prompt, and says why',asyn
   const old=process.env.FACTORY_PRIVATE_PARENT;process.env.FACTORY_PRIVATE_PARENT=config;t.after(()=>{if(old===undefined)delete process.env.FACTORY_PRIVATE_PARENT;else process.env.FACTORY_PRIVATE_PARENT=old;});
   const {promptApi}=require('../lib/prompt-api'),res={headers:{},setHeader(k,v){this.headers[k]=v;},writeHead(s){this.status=s;return this;},end(b){this.body=b;}};
   await promptApi({method:'GET',headers:{}},res,new URL('http://127.0.0.1:4517/api/orchestrator'));const d=JSON.parse(res.body);
-  assert.equal(res.status,200);assert.deepEqual(users(d).map(u=>u.text),['still shown']);assert.equal(users(d)[0].state.assessment,'unassessed');assert.ok(d.gaps.some(g=>g.includes('0700')));
+  assert.equal(res.status,200);assert.deepEqual(users(d).map(u=>u.text),['still shown']);assert.equal(users(d)[0].state.assessment,'unassessed');assert.match(users(d)[0].state.unavailable,/0700/);assert.ok(d.gaps.some(g=>g.includes('0700')));
+  const look={...res,headers:{}};await promptApi({method:'GET',headers:{}},look,new URL('http://127.0.0.1:4517/api/orchestrator/lookup?ref='+encodeURIComponent(users(d)[0].promptId)));assert.ok(JSON.parse(look.body).gaps.some(g=>g.includes('0700')),'lookup says why too');
+  const {Readable}=require('node:stream'),req=Readable.from([Buffer.from(JSON.stringify({id:users(d)[0].promptId,action:'resolve',revision:0}))]);Object.assign(req,{method:'POST',socket:{localPort:4517},headers:{host:'127.0.0.1:4517',origin:'http://127.0.0.1:4517','content-type':'application/json'}});
+  const post={...res,headers:{}};await promptApi(req,post,new URL('http://127.0.0.1:4517/api/orchestrator/state'));assert.equal(post.status,409);assert.match(JSON.parse(post.body).error,/0700/);
 });
+
+test('a factory that is not the manifest project says so instead of blaming its transcript',async t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'x'}],'2026-12-14T00:00:00Z');const old=process.env.FACTORY_PRIVATE_PARENT;process.env.FACTORY_PRIVATE_PARENT=f.config;t.after(()=>{if(old===undefined)delete process.env.FACTORY_PRIVATE_PARENT;else process.env.FACTORY_PRIVATE_PARENT=old;});
+  const {promptApi}=require('../lib/prompt-api'),res={headers:{},setHeader(k,v){this.headers[k]=v;},writeHead(s){this.status=s;return this;},end(b){this.body=b;}};
+  await promptApi({method:'GET',headers:{}},res,new URL('http://127.0.0.1:4517/api/orchestrator'),(c)=>require('../lib/orchestrator').capture(c,'/elsewhere'));
+  assert.deepEqual(JSON.parse(res.body).gaps,['Orchestrator conversation unavailable: No orchestrator conversation for this factory.']);
+});
+
+test('a Pi skill command shows as typed, and masking stays bounded and local',()=>{
+  assert.equal(ownerText('<skill name="brain" location="/x/skills/brain/SKILL.md">\nReferences are relative to /x.\n\n# Brain\nlong body\n</skill>\n\nweb-engineer go'),'/skill:brain web-engineer go');
+  assert.equal(ownerText('<skill name="plan" location="/x/SKILL.md">body</skill>'),'/skill:plan');
+  assert.equal(maskCredentials('it starts with -----BEGIN OPENSSH PRIVATE KEY----- and then the explanation continues'),'it starts with -----BEGIN OPENSSH PRIVATE KEY----- and then the explanation continues');
+  assert.equal(maskCredentials('-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAabcdefghijklmnop\nqrstuvwxyz0123456789ABCDEFGH\nrest of my note'),'-----BEGIN RSA PRIVATE KEY-----\n[masked]\nrest of my note');
+  const blob='a_'.repeat(200000),started=performance.now();maskCredentials(blob);assert.ok(performance.now()-started<500,'no quadratic backtracking');
+});
+

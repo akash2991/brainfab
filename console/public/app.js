@@ -210,8 +210,8 @@ function render() {
   const frame=snap||{totals:{},factories:[]};
   document.getElementById('side').innerHTML = `<h1><a class="brand" href="#/all/home" aria-label="brainfab home"><i aria-hidden="true"></i>brainfab</a></h1>
     <a href="#/all/${scopedPath}" class="${scope === 'all' ? 'on' : ''}"><span>All factories</span>${frame.totals.needsYou ? `<span class="badge">${frame.totals.needsYou}</span>` : ''}</a>
-    <h2>Factories</h2>${frame.factories.map(f => `<a href="#/${f.id}/${scopedPath}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
-  document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${scope}/${id}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
+    <h2>Factories</h2>${frame.factories.map(f => `<a href="#/${esc(encodeURIComponent(f.id))}/${esc(scopedPath)}" class="${scope === f.id ? 'on' : ''}"><span>${esc(f.name)}</span>${f.needsYou.length ? `<span class="badge">${f.needsYou.length}</span>` : ''}</a>`).join('') || '<p class="note" style="padding:0 8px">None registered. Run <code>console register &lt;path&gt;</code>.</p>'}`;
+  document.getElementById('tabs').innerHTML = PAGES.map(([id, name]) => `<a href="#/${esc(encodeURIComponent(scope))}/${esc(id)}" class="${page === id ? 'on' : ''}">${name}</a>`).join('');
   const tabs = document.getElementById('tabs');
   const selected = frame.factories.find(f => f.id === scope);
   if (selected) tabs.insertAdjacentHTML('beforeend', `<a href="/artifacts/${esc(encodeURIComponent(selected.id))}/">Artifacts</a>`);

@@ -31,7 +31,7 @@ const brainfabTimeline=(()=>{
     select('Visibility',[['active','Active prompts'],['archived','Archived prompts']],s.visibility,v=>{s.visibility=v;rows();});
     select('Show',[['','Your prompts, automatic ones grouped'],['owner','Your prompts only'],['all','Every prompt']],s.show,v=>{s.show=v;rows();});
     if(intent){add(host,'h3',topics[intent]?.[0]||'Unknown intent');add(host,'p',`Parent goal · intent:${intent}. These prompts share a goal, not necessarily a ticket or worker.`,'note');}
-    if(d.gaps?.some(g=>/incomplete transcript|identity mismatch|unavailable/.test(g)))add(host,'p','Part of an orchestrator transcript could not be read. Check the local source.','note');
+    for(const g of [...new Set(d.gaps||[])].slice(0,6))add(host,'p',g,'note gap');
     const msg=add(host,'p','','note');msg.setAttribute('role','status');const table=add(host,'table','','prompt-ledger');table.setAttribute('aria-label','Prompts');const head=add(add(table,'thead'),'tr');for(const title of titles)add(head,'th',title).scope='col';const body=add(table,'tbody');
     function row(t,muted){const tr=add(body,'tr');tr.dataset.turn=t.id;if(muted)tr.className='auto-row';const cells=titles.map(title=>{const td=add(tr,'td');td.dataset.column=title;return td;});
       const id=add(cells[0],'button','prompt:'+t.id,'ledger-id');id.type='button';id.title='Copy full prompt ID';id.onclick=async()=>{try{await navigator.clipboard.writeText(t.promptId);msg.textContent='Prompt ID copied.';}catch{msg.textContent=`Full prompt ID: ${t.promptId}`;}};

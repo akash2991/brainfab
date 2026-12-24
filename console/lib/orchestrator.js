@@ -33,7 +33,8 @@ function ownerOfEntry(owners,e){if(!e.id)return null;if(owners.has(e.id))throw E
 
 const piDir = root => path.join(os.homedir(), '.pi/agent/sessions', '--'+root.split('/').filter(Boolean).join('-')+'--');
 const claudeDir = root => path.join(os.homedir(), '.claude/projects', root.replace(/[^A-Za-z0-9]/g, '-'));
-function ownedFile(file){try{const st=fs.lstatSync(file);return st.isFile()&&st.uid===process.getuid()&&fs.realpathSync(file)===file;}catch{return false;}}
+// The file itself is no symlink; a symlinked ~/.claude or ~/.pi folder is fine.
+function ownedFile(file){try{const st=fs.lstatSync(file);return st.isFile()&&st.uid===process.getuid()&&fs.realpathSync(file)===path.join(fs.realpathSync(path.dirname(file)),path.basename(file));}catch{return false;}}
 
 // Which transcripts claimed orchestration. Each file is scanned once, then only
 // its appended bytes; a claimed file stays claimed.
@@ -86,6 +87,9 @@ function ownerText(raw) {
   let t = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
   const name = t.match(/<command-name>([\s\S]*?)<\/command-name>/)?.[1]?.trim();
   if (name) { const args = t.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1]?.trim(); t = name + (args ? ' ' + args : ''); }
+  // Pi stores `/skill:name args` expanded into the skill file; show what was typed.
+  const skill = t.match(/^\s*<skill name="([a-z][a-z0-9-]{0,79})" location="[^"]*">[\s\S]*?<\/skill>\s*([\s\S]*)$/);
+  if (skill) t = '/skill:' + skill[1] + (skill[2].trim() ? ' ' + skill[2].trim() : '');
   t = t.replace(/<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content\b[^>]*>/g, '$1');
   return t.trim();
 }

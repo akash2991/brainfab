@@ -31,7 +31,7 @@ function serve({ port = 4517 } = {}) {
     // Every request: a loopback peer, a loopback Host (no DNS rebinding) and no
     // forwarding. The artifact viewer checks its own fetch metadata; everything
     // else also refuses foreign origins and cross-site fetches.
-    const host = req.headers.host, artifacts = /^\/artifacts(?:[/?]|$)/.test(req.url);
+    const host = req.headers.host, artifacts = /^\/artifacts(?:\/|$)/.test(url.pathname); // parsed path: dot segments already resolved
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '') ||
         !['127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
         Object.keys(req.headers).some(k => k === 'forwarded' || k.startsWith('x-forwarded-')) ||

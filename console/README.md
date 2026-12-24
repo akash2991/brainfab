@@ -51,7 +51,7 @@ lib/registry.js     the registered factories
 lib/snapshot.js     builds the snapshot and the "needs you" list
 lib/collect/        one read-only collector per source
 public/             the page: plain HTML, CSS and JavaScript, no build step
-test/               node --test console/test/console-test.js
+test/               node --test console/test/*-test.js
 ```
 
 ## Not here yet
