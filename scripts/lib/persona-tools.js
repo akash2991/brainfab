@@ -59,7 +59,8 @@ const LABELS = {
   shell: SHELL,
   'shell (read-only)': { ...SHELL, readOnly: true },
   linear: server('linear'),
-  // Search and page reading, verified 2026-12-24. Pi 1.10.0 has no built-in
+  // Search and page reading: Claude names verified 2026-12-24, Gemini names as
+  // recorded in docs/harness-layout.md. Pi 1.10.0 has no built-in
   // web tool, so a Pi copy gets none: the persona says so and stops.
   // `(read-only)` here, as on the shell, means the persona writes no files.
   'web (read-only)': {
@@ -94,6 +95,9 @@ function labelErrors(tools) {
   const errors = [];
   const known = l => Object.hasOwn(LABELS, l);
   const hasShell = labels.some(l => known(l) && (LABELS[l].claude || []).includes('Bash'));
+  if (labels.includes('shell') && labels.some(l => known(l) && LABELS[l].readOnly)) {
+    errors.push('a read-only label cannot be combined with "shell"; the persona would lose its file-write tools');
+  }
   for (const label of labels) {
     if (!known(label)) errors.push(`unknown tool label "${label}"; add it to scripts/lib/persona-tools.js`);
     else if (LABELS[label].viaShell && !hasShell) errors.push(`tool label "${label}" is reached through the shell, which the persona does not list`);
