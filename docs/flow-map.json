@@ -854,6 +854,18 @@
           ""
         ],
         [
+          "Check the shape of an owner's skip in models.json: by the owner, a real date, their words, on at most one independent entry and no other",
+          "det",
+          "scripts/validate-models.js",
+          ""
+        ],
+        [
+          "Leave a skipped independent pass unrun: the PR records it as skipped by the owner, quoting them, never as passed; the other pass and the synthesis still run",
+          "det",
+          null,
+          ""
+        ],
+        [
           "Synthesize both reviews",
           "judgment",
           null,
