@@ -5576,6 +5576,13 @@ test('handoffs: arguments are checked when queued; a status ask, a failure and a
     assert.strictEqual(lateEnd.state, 'failed');
     assert.match(lateEnd.outcome, /W1 already has 3 open or queued delegated children/);
     assert.strictEqual(json(t.run(['history', '--json'])).assignments.length, children, 'no child was created');
+    // A child's successor stays one level down and still counts against the bound.
+    const next = json(t.run(['new', '--json', '--from', `S${child.session_id}`, '--title', 'Child again', '--request', 'carry on', '--reason', 'r']));
+    const successor = Number(next.session.slice(1));
+    assert.strictEqual(t.row(child.session_id).status, 'superseded');
+    assert.strictEqual(t.row(successor).worker_id, t.row(child.session_id).worker_id);
+    assert.match(t.run(['handoff', 'new', ...args], t.worker(successor)).stderr, /is a delegated worker/);
+    assert.match(t.run(['handoff', 'new', ...args], me).stderr, /W1 already has 3 open or queued delegated children/);
 
     // A reused pid: --force, once the owner has checked it is not the runner.
     const d = t.open();

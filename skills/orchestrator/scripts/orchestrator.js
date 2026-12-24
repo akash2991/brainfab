@@ -1265,8 +1265,10 @@ function checkDelegation(db, parentId, opts, { exceptHandoff = null } = {}) {
   const harness = (opts.harness || DEFAULT_HARNESS).toLowerCase();
   if (!TRACKED.has(harness)) throw usageError(`a delegated child runs on ${[...TRACKED].join(' or ')}, whose workers report back`);
   const worker = getRow(db, parentId).worker_id;
+  // A child counts while any session of its worker is open, successors included.
   const open = db.prepare(`SELECT
-      (SELECT COUNT(*) FROM sessions c JOIN sessions p ON p.id = c.delegated_by WHERE p.worker_id = ? AND c.status = 'open') +
+      (SELECT COUNT(DISTINCT c.worker_id) FROM sessions c WHERE c.status = 'open' AND c.worker_id IN
+        (SELECT d.worker_id FROM sessions d JOIN sessions p ON p.id = d.delegated_by WHERE p.worker_id = ?)) +
       (SELECT COUNT(*) FROM handoffs h JOIN sessions p ON p.id = h.delegated_by
         WHERE p.worker_id = ? AND h.action = 'new' AND h.state IN ('queued', 'running') AND h.session_id IS NULL AND h.id IS NOT ?) AS n`)
     .get(worker, worker, exceptHandoff).n;
@@ -1540,7 +1542,8 @@ const commands = {
       const from = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
       const worktree = opts.worktree !== undefined ? assignedWorktree(db, opts.worktree, from) : null;
       // A delegated child starts in the project the orchestrator recorded, not the worker's shell directory.
-      const cwd = worktree || path.resolve(opts.cwd || (dispatch?.parent && store.getProjectRoot(db)) || projectRoot());
+      const recorded = dispatch?.parent && store.getProjectRoot(db);
+      const cwd = worktree || path.resolve(opts.cwd || (recorded ? projectRoot(recorded) : projectRoot()));
       const { row, prompts } = store.transaction(db, () => {
         if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
         const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
