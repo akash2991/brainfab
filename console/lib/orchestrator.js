@@ -39,24 +39,32 @@ function ownedFile(file){try{const st=fs.lstatSync(file);return st.isFile()&&st.
 // Which transcripts claimed orchestration. Each file is scanned once, then only
 // its appended bytes; a claimed file stays claimed.
 const INTERRUPTED = /^\s*\[Request interrupted by user[^\]]*\]\s*$/;
-const START = /(?:^|[\s;&|(])node\s+(?:"[^"]*orchestrator\.js"|'[^']*orchestrator\.js'|\S*orchestrator\.js|"\$ORCHESTRATOR_CLI"|\$ORCHESTRATOR_CLI)\s+start(?:\s|$)/;
+// A claim is a tool call that is exactly `node <orchestrator.js> start [flags]`
+// on this project's own database, and that succeeded. A start aimed at another
+// database (--db, ORCHESTRATOR_DB), another directory, or quoted inside another
+// command claims nothing.
+const START = /^\s*node\s+(?:"[^"]*orchestrator\.js"|'[^']*orchestrator\.js'|[^\s;&|]*orchestrator\.js|"\$ORCHESTRATOR_CLI"|\$ORCHESTRATOR_CLI)\s+start(?:\s[^;&|\n`$()<>]*)?$/;
+const startCommand = c => typeof c === 'string' && START.test(c) && !/--db\b|ORCHESTRATOR_DB/.test(c);
 const scans = new Map();
 function claims(file, kind) {
   if (!ownedFile(file)) { scans.delete(file); return false; }
   let st; try { st = fs.statSync(file); } catch { scans.delete(file); return false; }
   let s = scans.get(file);
-  if (!s || st.size < s.offset || st.ino !== s.ino) s = { ino: st.ino, offset: 0, claimed: false };
+  if (!s || st.size < s.offset || st.ino !== s.ino) s = { ino: st.ino, offset: 0, claimed: false, pending: new Set() };
   if (!s.claimed && st.size > s.offset) {
     const fd = fs.openSync(file, 'r');
     try {
       const buf = Buffer.alloc(st.size - s.offset); fs.readSync(fd, buf, 0, buf.length, s.offset);
       const text = buf.toString('utf8'), end = text.lastIndexOf('\n') + 1;
       for (const line of text.slice(0, end).split('\n')) {
-        if (!line.includes('orchestrator.js') && !line.includes('ORCHESTRATOR_CLI')) continue;
+        const call = line.includes('orchestrator.js') || line.includes('ORCHESTRATOR_CLI');
+        if (!call && ![...s.pending].some(id => line.includes(id))) continue;
         let e; try { e = JSON.parse(line); } catch { continue; }
-        const content = kind === 'claude' ? (e.type === 'assistant' && !e.isSidechain ? e.message?.content : null) : (e.type === 'message' && e.message?.role === 'assistant' ? e.message.content : null);
-        const cmds = (Array.isArray(content) ? content : []).filter(p => p && (p.type === 'tool_use' || p.type === 'toolCall')).map(p => (p.input || p.arguments || {}).command);
-        if (cmds.some(c => typeof c === 'string' && START.test(c))) { s.claimed = true; break; }
+        const m = e.message || {}, parts = Array.isArray(m.content) ? m.content : [];
+        if (kind === 'claude' ? e.type === 'assistant' && !e.isSidechain : e.type === 'message' && m.role === 'assistant')
+          for (const p of parts) if (p && (p.type === 'tool_use' || p.type === 'toolCall') && typeof p.id === 'string' && startCommand((p.input || p.arguments || {}).command)) s.pending.add(p.id);
+        if (kind === 'claude' && e.type === 'user' && !e.isSidechain) { if (parts.some(p => p?.type === 'tool_result' && s.pending.has(p.tool_use_id) && !p.is_error)) { s.claimed = true; break; } }
+        if (kind === 'pi' && e.type === 'message' && m.role === 'toolResult' && s.pending.has(m.toolCallId) && !m.isError) { s.claimed = true; break; }
       }
       s.offset += Buffer.byteLength(text.slice(0, end));
     } finally { fs.closeSync(fd); }
@@ -119,6 +127,14 @@ function claudeEntry(e, session, root) {
   if (!e || typeof e.uuid !== 'string') return null;
   // A compact boundary links back through logicalParentUuid.
   const base = { id: e.uuid, parentId: e.parentUuid || e.logicalParentUuid || null };
+  // A message typed while the orchestrator is busy is stored as a queued_command attachment.
+  if (e.type === 'attachment' && e.attachment?.type === 'queued_command') {
+    if (e.sessionId !== session || typeof e.cwd !== 'string' || (e.cwd !== root && !e.cwd.startsWith(root + '/'))) throw Error('Transcript identity mismatch');
+    const q = e.attachment, raw = typeof q.prompt === 'string' ? q.prompt : Array.isArray(q.prompt) ? q.prompt.filter(p => p?.type === 'text').map(p => String(p.text ?? '')).join('\n') : '';
+    const owner = (q.commandMode === undefined || q.commandMode === 'prompt') && q.origin?.kind === 'human' && !NOTIFICATION.test(raw);
+    const shown = owner ? ownerText(raw) : notificationText(raw);
+    return shown ? { ...base, type: 'message', at: e.timestamp || q.timestamp, role: 'user', kind: owner ? 'owner' : 'notification', text: shown } : { ...base, type: 'record' };
+  }
   if (e.type !== 'user' && e.type !== 'assistant') return { ...base, type: 'record' };
   // cwd follows `cd`, so any directory inside the project is the same session.
   if (e.sessionId !== session || typeof e.cwd !== 'string' || (e.cwd !== root && !e.cwd.startsWith(root + '/'))) throw Error('Transcript identity mismatch');

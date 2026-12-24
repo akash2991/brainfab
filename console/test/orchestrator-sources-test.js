@@ -16,6 +16,7 @@ function fixture(t){
   const setOwner=v=>{const d=new DatabaseSync(path.join(root,'.agent-brain/orchestrator.db'));d.prepare('update owner set agent_session=?').run(v);d.close();};
   return {root,config,pi,piAdd,claude,setOwner};
 }
+const start=(c,command='node skills/orchestrator/scripts/orchestrator.js start',ok=true,extra={})=>{const id='toolu_'+crypto.randomBytes(6).toString('hex');c.add('assistant',[{type:'tool_use',id,name:'Bash',input:{command}}],extra);c.add('user',[{type:'tool_result',tool_use_id:id,content:ok?'owner':'refused',is_error:!ok}],extra);};
 const FAKE_KEY='sk-ant-'+'x1'.repeat(14);
 const users=d=>d.turns.filter(t=>t.role==='user');
 const repliesOf=(d,t)=>d.turns.filter(r=>r.role==='assistant'&&r.replyTo===t.promptId).map(r=>r.text);
@@ -25,7 +26,7 @@ test('every prompt and reply shows its real text across the Pi history and later
   const p1=f.piAdd('user',[{type:'text',text:'ship the console'}],'2026-12-14T00:00:00Z');f.piAdd('assistant',[{type:'toolCall',name:'bash',arguments:{command:'ls'}}],'2026-12-14T00:00:01Z');f.piAdd('toolResult',[{type:'text',text:'out'}],'2026-12-14T00:00:02Z');f.piAdd('assistant',[{type:'text',text:'Shipping it.'}],'2026-12-14T00:00:03Z');
   // A Claude Code session that claimed orchestration is found without any config naming it.
   const old=f.claude('00000000-0000-4000-9000-0000000000a1');old.add('user','<command-message>orchestrator</command-message>\n<command-name>/orchestrator</command-name>',{at:'2026-12-23T20:35:00Z',origin:{kind:'human'}});
-  old.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}],{at:'2026-12-23T20:35:01Z'});old.add('assistant',[{type:'text',text:'I own orchestration now.'}],{at:'2026-12-23T20:35:02Z'});
+  start(old,undefined,true,{at:'2026-12-23T20:35:01Z'});old.add('assistant',[{type:'text',text:'I own orchestration now.'}],{at:'2026-12-23T20:35:02Z'});
   // An unrelated session in the same project is not an orchestrator.
   const other=f.claude('00000000-0000-4000-9000-0000000000b2');other.add('user','unrelated work',{at:'2026-12-23T21:00:00Z'});other.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js report --summary x'}}]);
   // The current owner, named only by orchestrator.db.
@@ -56,13 +57,13 @@ test('a record from another session or directory refuses that transcript, not th
 
 test('a prompt arriving in the live session, or a new orchestrator session taking over, refreshes an open page',async t=>{
   const f=fixture(t);f.piAdd('user',[{type:'text',text:'history'}],'2026-12-14T00:00:00Z');
-  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');cur.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}]);cur.add('user','first',{origin:{kind:'human'}});
+  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');start(cur);cur.add('user','first',{origin:{kind:'human'}});
   const res=new EventEmitter();let events=0,ended=false,notified;res.writeHead=()=>res;res.write=x=>{if(x.startsWith('data:')){events++;notified?.();}};res.end=()=>{ended=true;};subscribe(f.config,f.root,res,capture);t.after(()=>res.emit('close'));
   await new Promise(r=>setTimeout(r,120));
   const next=()=>new Promise((resolve,reject)=>{const tm=setTimeout(()=>reject(Error('no refresh event')),2000);notified=()=>{clearTimeout(tm);notified=null;resolve();};});
   let arrived=next(),started=performance.now();cur.add('user','Orchestrator check (scheduled).',{isMeta:true,turnOrigin:'scheduled'});await arrived;assert.ok(performance.now()-started<1000);
   assert.equal(users(capture(f.config,f.root)).at(-1).kind,'scheduled');
-  arrived=next();const later=f.claude('00000000-0000-4000-9000-0000000000d4');later.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node "$ORCHESTRATOR_CLI" start'}}]);f.setOwner('00000000-0000-4000-9000-0000000000d4');await arrived;assert.ok(ended,'the stream ends so the page reconnects to the new set of transcripts');
+  arrived=next();const later=f.claude('00000000-0000-4000-9000-0000000000d4');start(later,'node "$ORCHESTRATOR_CLI" start');f.setOwner('00000000-0000-4000-9000-0000000000d4');await arrived;assert.ok(ended,'the stream ends so the page reconnects to the new set of transcripts');
   assert.deepEqual(capture(f.config,f.root).sources.map(s=>s.id.slice(-2)),['01','c3','d4']);
 });
 
@@ -83,7 +84,7 @@ test('a cd inside the project, an auto-compaction and an interrupt keep the conv
   cur.raw({type:'user',uuid:'00000000-0000-4000-9000-00000000cb04',parentUuid:'00000000-0000-4000-9000-00000000cb03',sessionId:'00000000-0000-4000-9000-0000000000c3',cwd:f.root,timestamp:'2026-12-24T10:07:00Z',message:{role:'user',content:[{type:'text',text:'[Request interrupted by user]'}]}});
   const d=capture(f.config,f.root);assert.deepEqual(d.gaps,[]);assert.deepEqual(users(d).map(u=>u.text),['history','long task']);
   assert.deepEqual(repliesOf(d,users(d).find(u=>u.id===ask)),['Done after compaction.']);
-  const away=f.claude('00000000-0000-4000-9000-0000000000e5');away.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}]);away.raw({type:'user',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000e5',cwd:f.root+'-other',message:{role:'user',content:'outside'}});
+  const away=f.claude('00000000-0000-4000-9000-0000000000e5');start(away);away.raw({type:'user',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000e5',cwd:f.root+'-other',message:{role:'user',content:'outside'}});
   assert.ok(capture(f.config,f.root).gaps.some(g=>g.includes('identity mismatch')),'a directory outside the project still refuses the transcript');
 });
 
@@ -118,3 +119,28 @@ test('a Pi skill command shows as typed, and masking stays bounded and local',()
   const blob='a_'.repeat(200000),started=performance.now();maskCredentials(blob);assert.ok(performance.now()-started<500,'no quadratic backtracking');
 });
 
+
+test('only a successful start on this project claims a session; tests and quotes of it do not',t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'history'}],'2026-12-14T00:00:00Z');
+  const tries=[['f1','cd ~/Desktop/other-worktree && node skills/orchestrator/scripts/orchestrator.js start --db /tmp/x/orch.db'],['f2','ORCHESTRATOR_DB=/tmp/o.db node skills/orchestrator/scripts/orchestrator.js start'],['f3','node skills/orchestrator/scripts/orchestrator.js start --db /tmp/o.db'],['f4','herdr agent prompt w:1 "run node skills/orchestrator/scripts/orchestrator.js start"'],['f5','node skills/orchestrator/scripts/orchestrator.js start && rm -f x'],['f8','cd ~/Desktop/other-worktree && node skills/orchestrator/scripts/orchestrator.js start']];
+  for(const [n,cmd] of tries){const c=f.claude('00000000-0000-4000-9000-0000000000'+n);c.add('user','a test session',{origin:{kind:'human'}});start(c,cmd);}
+  const failed=f.claude('00000000-0000-4000-9000-0000000000f6');failed.add('user','tried',{origin:{kind:'human'}});start(failed,undefined,false);
+  const pending=f.claude('00000000-0000-4000-9000-0000000000f7');pending.add('user','still starting',{origin:{kind:'human'}});pending.add('assistant',[{type:'tool_use',id:'toolu_x',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}]);
+  assert.deepEqual(capture(f.config,f.root).sources.map(s=>s.id.slice(-2)),['01'],'none of these claims orchestration');
+  pending.add('user',[{type:'tool_result',tool_use_id:'toolu_x',content:'owner',is_error:false}]);
+  assert.deepEqual(capture(f.config,f.root).sources.map(s=>s.id.slice(-2)),['01','f7'],'its result arriving later completes the claim');
+});
+
+test('a prompt typed while the orchestrator is busy appears with its reply; queued notifications stay automatic',t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'history'}],'2026-12-14T00:00:00Z');
+  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');
+  cur.add('user','long task',{at:'2026-12-24T10:00:00Z',origin:{kind:'human'}});cur.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'sleep 60'}}],{at:'2026-12-24T10:00:01Z'});
+  const mid=cur.add('attachment',undefined,{at:'2026-12-24T10:00:30Z',attachment:{type:'queued_command',prompt:'also fix the footer',commandMode:'prompt',origin:{kind:'human'}}});
+  cur.add('assistant',[{type:'text',text:'Footer fixed too.'}],{at:'2026-12-24T10:01:00Z'});
+  cur.add('attachment',undefined,{at:'2026-12-24T10:02:00Z',attachment:{type:'queued_command',prompt:'<task-notification><task-id>b2</task-id><status>completed</status><summary>Build finished</summary></task-notification>',commandMode:'task-notification',origin:{kind:'task-notification'}}});
+  cur.add('attachment',undefined,{at:'2026-12-24T10:03:00Z',attachment:{type:'queued_command',prompt:'[Subagent hand-back] report text',commandMode:'prompt',origin:{kind:'peer'}}});
+  const d=capture(f.config,f.root);assert.deepEqual(users(d).map(u=>[u.kind,u.text]),[['owner','history'],['owner','long task'],['owner','also fix the footer'],['notification','Build finished'],['notification','[Subagent hand-back] report text']]);
+  assert.deepEqual(repliesOf(d,users(d).find(u=>u.id===mid)),['Footer fixed too.']);
+  const foreign=f.claude('00000000-0000-4000-9000-0000000000c4');start(foreign);foreign.raw({type:'attachment',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000ff',cwd:f.root,attachment:{type:'queued_command',prompt:'x',origin:{kind:'human'}}});
+  assert.ok(capture(f.config,f.root).gaps.some(g=>g.includes('00000000-0000-4000-9000-0000000000c4')&&g.includes('identity mismatch')));
+});
