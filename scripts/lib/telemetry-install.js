@@ -15,12 +15,11 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite, assertInitialSettings, atomicJSON, projectSettingsScope,
   checkSettingsDirectorySpelling, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
-const { validateManagedRelPath } = require('./install-paths');
+const { validateManagedRelPath, TELEMETRY_PATH, TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery } = require('./install-paths');
 const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, sessionLocation, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
 const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
 const { hasContinuationStop, promptSignal } = require('../../runtime/telemetry/read.cjs');
 
-const TELEMETRY_PATH = '.agent-brain/telemetry';
 const SOURCE_PATH = 'runtime/telemetry';
 const ANTIGRAVITY_NAME = 'agent-brain-telemetry';
 const HARNESS_NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -621,21 +620,19 @@ function assertSettingsParents(root, file) {
 // does not retire an old declaration if its runtime pins still match. For a placement the
 // incoming plan no longer owns, refuse rather than removing a handler or shifting its neighbors.
 function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
-  const rel = `${TELEMETRY_PATH}/harnesses.json`;
-  const file = path.join(target, rel);
-  const recorded = installedFiles.get(rel);
-  const previouslyInstalled = recorded || [...installedFiles.keys()].some(key => key.startsWith(`${TELEMETRY_PATH}/`));
-  const recovery = cause => new Error(`Cannot verify the installed telemetry registry at ${file}. Restore the matching ${rel}${recorded ? '' : ' and its original install state'} from the project's last good install, then retry. Do not delete install state or substitute the incoming registry. No files were changed.`, { cause });
+  const file = path.join(target, TELEMETRY_REGISTRY_PATH);
+  const advice = telemetryRegistryRecovery(installedFiles);
+  const recovery = cause => new Error(`Cannot verify the installed telemetry registry at ${file}. ${advice} No files were changed.`, { cause });
   let prior;
   try {
     assertSettingsParents(target, file);
-    prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: !previouslyInstalled });
+    prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: !advice });
   } catch (error) {
-    if (previouslyInstalled) throw recovery(error);
+    if (advice) throw recovery(error);
     throw error;
   }
   if (!prior) return; // A genuine first install or 2.x upgrade need not have a telemetry registry.
-  if (previouslyInstalled && prior.fingerprint !== recorded?.sha256) throw recovery();
+  if (telemetryRegistryRecovery(installedFiles, prior.fingerprint)) throw recovery();
   // Only pinned placement evidence matters here; unrelated legacy fields are validated in the incoming registry.
   for (const [name, entry] of Object.entries(prior.registry.harnesses)) {
     if (!usesPinnedLauncher(name, entry)) continue;
@@ -645,7 +642,7 @@ function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
       }
       validateConfigPath(entry.config, `Prior pinned harness ${name} config`, name, entry);
     } catch (error) {
-      if (previouslyInstalled) throw recovery(error);
+      if (advice) throw recovery(error);
       throw error;
     }
     const next = Object.hasOwn(incoming.harnesses, name) ? incoming.harnesses[name] : undefined;

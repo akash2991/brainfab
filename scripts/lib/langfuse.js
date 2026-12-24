@@ -134,6 +134,31 @@ function assertPiProfileScope(target, agentDir) {
   }
 }
 
+// Bind the resolved directory and its ancestor identities separately from settings
+// bytes. A missing suffix is evidence too: only authorized creation can advance it.
+function observePiProfilePlacement(agentDir) {
+  const resolved = canonicalPath(agentDir);
+  const chain = [];
+  for (let dir = resolved; ; dir = path.dirname(dir)) {
+    const stat = fs.lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (stat && (!stat.isDirectory() || stat.ino === 0n)) throw new Error('Could not verify Pi profile directory identity');
+    chain.push(stat ? `${stat.dev}:${stat.ino}` : null);
+    if (path.dirname(dir) === dir) break;
+  }
+  return { resolved, chain };
+}
+
+function verifyPiProfilePlacement(agentDir, expected, allowCreation = false) {
+  let observed, cause;
+  try { observed = observePiProfilePlacement(agentDir); }
+  catch (error) { cause = error; }
+  if (!observed || !expected || observed.resolved !== expected.resolved || observed.chain.length !== expected.chain.length ||
+      observed.chain.some((identity, i) => identity !== expected.chain[i] && !(allowCreation && expected.chain[i] === null))) {
+    throw Object.assign(new Error('Pi profile placement changed or could not be verified. Check PI_CODING_AGENT_DIR and retry setup.', { cause }), { code: 'NATIVE_SETTINGS_CONFLICT' });
+  }
+  return observed;
+}
+
 function checkNativeSettings(target, options = {}, projected, scope = projectSettingsScope(target)) {
   const home = options.home || os.homedir();
   const agentDir = resolvePiProfile(target, home, options.agentDir || process.env.PI_CODING_AGENT_DIR);
@@ -157,7 +182,9 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
     ...(options.settingsRolePaths ?? []), ...(projected?.keys() ?? []), ...(options.worktreeBootstrap ? [userClaudeFile] : []),
   ], options.worktreeBootstrap);
   assertPiProfileScope(target, agentDir);
+  const profilePlacement = options.worktreeBootstrap ? observePiProfilePlacement(agentDir) : null;
   const snapshots = Object.fromEntries(Object.entries({ ...projectRoles, globalClaude: userClaudeFile, globalPi: profile }).map(([key, file]) => [key, snapshot(file)]));
+  if (profilePlacement) verifyPiProfilePlacement(agentDir, profilePlacement);
   const { pi, claude, local, globalPi, globalClaude } = Object.fromEntries(
     Object.entries(snapshots).map(([key, { value }]) => [key, value]));
   if (pi.packages !== undefined && !Array.isArray(pi.packages)) throw new Error('Pi packages must be an array');
@@ -184,7 +211,7 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
       }
     }
   }
-  return { pi, claude, local, globalPi, globalClaude, home, agentDir, snapshots };
+  return { pi, claude, local, globalPi, globalClaude, home, agentDir, profilePlacement, snapshots };
 }
 
 // Validate before asset pulls, dependency preparation or native registration.
@@ -326,7 +353,18 @@ function planLangfuseSettings(target, options = {}, projected, scope = projectSe
 function installLangfuse(target, run = spawnSync, options = {}, plan = planLangfuseSettings(target, options)) {
   const { settings, markerPolicy, inputs, writes } = plan;
   const expected = new Map(inputs.map(input => [input.file, input]));
-  const revalidate = () => assertInitialSettings(expected.values());
+  let placement = settings.profilePlacement;
+  if (options.worktreeBootstrap) {
+    const { binding } = settings.snapshots.globalPi;
+    // Earlier installer stages can create a shared project parent. The existing
+    // project ledger must first prove any such creation; external paths cannot advance here.
+    binding?.check();
+    placement = verifyPiProfilePlacement(settings.agentDir, placement, !!binding);
+  }
+  const revalidate = () => {
+    assertInitialSettings(expected.values());
+    if (placement) verifyPiProfilePlacement(settings.agentDir, placement);
+  };
   revalidate(); // Earlier installer stages have now applied their projected settings.
   const { bootstrap } = prepareCache(target, settings, run, options);
   revalidate(); // Cache preparation may overlap a new override, settings edit or refusal.
@@ -346,7 +384,11 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
       // consent or settings edit, and never restore stale bytes after a native command.
       assertInitialSettings(unaffected);
       if (result.error || result.status !== 0) throw new Error(failure);
+      // Pi may create the previously absent suffix but must not replace or redirect
+      // any existing ancestor. Check again after reading, before adopting the new bytes.
+      const refreshedPlacement = verifyPiProfilePlacement(settings.agentDir, placement, true);
       const snapshot = readResult();
+      placement = verifyPiProfilePlacement(settings.agentDir, refreshedPlacement);
       expected.set(file, { file, expected: snapshot.fingerprint, binding: snapshot.binding });
       revalidate();
       return snapshot.value;

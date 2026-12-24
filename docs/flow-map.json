@@ -1206,6 +1206,12 @@
           ""
         ],
         [
+          "Retain the selected Pi profile's resolved directory, ancestor identities, and absent suffix; verify placement before each package mutation and before accepting the refreshed snapshot",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
           "Recheck the tracing marker and unaffected settings around each Pi removal or install; accept a fresh personal-profile snapshot without restoring stale bytes",
           "det",
           "scripts/lib/langfuse.js",
@@ -1480,7 +1486,7 @@
           ""
         ],
         [
-          "Group summaries by harness and native session ID; count shared-child activity without using it as owner occupancy or launch evidence, retain separate Codex child occupancy, and discard ambiguous or cyclic links",
+          "Group summaries by harness and native session ID; exclude shared-child activity from owner occupancy and launch evidence, and exclude child turn failures from the owner's failure count and idle boundary. Retain separate Codex child occupancy and discard ambiguous or cyclic links",
           "det",
           "runtime/telemetry/read.cjs",
           ""
@@ -1525,6 +1531,12 @@
           "Use the recorded install manifest to require the exact bounded prior telemetry registry; refuse a missing or damaged registry, or a retired pinned declaration, before replacement. First installs and 2.x upgrades need no prior telemetry registry",
           "det",
           "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "When a registry no longer matches recorded install state, status and a pre-state-publication conflict direct the operator to restore the last good registry, not retry the pull blindly",
+          "det",
+          "scripts/lib/pull-install.js",
           ""
         ],
         [

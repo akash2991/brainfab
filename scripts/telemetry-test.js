@@ -660,6 +660,24 @@ test('custom compaction completions count by canonical kind, not by native event
   assert.equal(summarizeStored(records)[0].compactions, 1);
 });
 
+test('a shared Claude child failure does not change owner turn failures or the owner prompt gap', () => {
+  const at = (seconds, hook_event_name, extra) => ({
+    ...core.normalize('claude', { hook_event_name, session_id: 'fixture-owner', ...extra }),
+    t: new Date(seconds * 1000).toISOString(),
+  });
+  const start = at(0, 'SessionStart'), stop = at(10, 'Stop', { stop_hook_active: false });
+  const prompt = at(30, 'UserPromptSubmit');
+  const child = at(20, 'StopFailure', { agent_id: 'fixture-child' }), owner = at(20, 'StopFailure');
+  assert.deepEqual([child.event, child.agentId, owner.event, owner.agentId], ['turn.fail', 'fixture-child', 'turn.fail', undefined]);
+  const metrics = (...events) => {
+    const [row] = summarizeStored([start, stop, ...events, prompt]);
+    return [row.turns, row.failedTurns, row.promptGapMs];
+  };
+  assert.deepEqual(metrics(), [1, 0, 20_000]);
+  assert.deepEqual(metrics(child), metrics());
+  assert.deepEqual(metrics(owner), [1, 1, 10_000]);
+});
+
 test('Claude native subagent hooks retain shared-session accounting and the owning persona', () => {
   const cwd = checkoutFixture('main');
   fs.mkdirSync(path.join(cwd, '.agents/agents'), { recursive: true });
@@ -4123,6 +4141,11 @@ test('pull requires the recorded telemetry registry before replacing it, and acc
     if (bad === 'directory') fs.mkdirSync(file);
     else if (bad !== null) fs.writeFileSync(file, bad);
     const before = treeSnapshot(target);
+    const status = cli(ROOT, ['status', '--check', '--target', target]);
+    assert.equal(status.status, 1, label);
+    assert.match(status.stdout, /The telemetry registry does not match recorded install state/);
+    assert.match(status.stdout, /Restore the matching \.agent-brain\/telemetry\/harnesses\.json from the project's last good install/);
+    assert.doesNotMatch(status.stdout, /a pull (replaces|restores) these|^up to date$/m);
     for (const flags of [['--dry-run'], []]) {
       const out = pull(...flags);
       assert.equal(out.status, 2, `${label}: ${out.stderr}`);
@@ -4140,6 +4163,61 @@ test('pull requires the recorded telemetry registry before replacing it, and acc
     assert.deepEqual(fs.readFileSync(file), good);
     assert.deepEqual(fs.readFileSync(codex), settings, 'restoration and retry preserve the project hook slot');
   }
+});
+
+test('an interrupted upgrade tells the operator to restore the registry before retrying pull', t => {
+  const { pullInstall } = require('./lib/pull-install');
+  const brain = brainFixture({ pull: true }), target = checkoutFixture('fixture-interrupted-upgrade');
+  const registry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
+  const state = path.join(target, '.agent-brain/install-state.json');
+  const initial = cli(brain, ['pull', '--target', target]);
+  assert.equal(initial.status, 0, initial.stderr);
+  const lastGoodRegistry = fs.readFileSync(registry), lastGoodState = fs.readFileSync(state);
+  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const next = readJson(sourceRegistry);
+  next.harnesses.pi.notes = ['Fixture differs from the previously installed registry.'];
+  writeJson(sourceRegistry, next);
+  const packageFile = path.join(brain, 'package.json');
+  writeJson(packageFile, { ...readJson(packageFile), version: '3.0.1' });
+  const changelog = path.join(brain, 'CHANGELOG.md');
+  const oldChangelog = fs.readFileSync(changelog, 'utf8');
+  fs.writeFileSync(changelog, oldChangelog.replace(/^## 3\.0\.0 - (.+)$/m, '## 3.0.1 - $1\n\n### Fixed\n- FAC-57 — Fixture registry notes changed.\n\n$&'));
+  const incoming = fs.readFileSync(sourceRegistry), read = fs.readFileSync;
+  let inject = true;
+  let simulated = false;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    // Inert pre-state-write verification result for a different managed file. Do not modify it.
+    if (inject && file === path.join(target, 'SOUL.md') && read(registry).equals(incoming)) {
+      simulated = true;
+      return Buffer.from('fixture: managed bytes could not be attested');
+    }
+    return read(file, ...args);
+  });
+  const recovery = /Restore the matching \.agent-brain\/telemetry\/harnesses\.json from the project's last good install/;
+  assert.throws(() => pullInstall({ sourceRoot: brain, target }), error =>
+    error.code === 'PULL_CONFLICT' && /SOUL\.md: .*before writing install state/.test(error.message) &&
+    /Install state was not updated; earlier managed writes may remain/.test(error.message) && recovery.test(error.message));
+  inject = false;
+  assert.equal(simulated, true);
+  assert.deepEqual(fs.readFileSync(state), lastGoodState);
+  assert.deepEqual(fs.readFileSync(registry), incoming, 'new registry is on disk, but the recorded state is still old');
+  const beforeRetry = treeSnapshot(target);
+  const status = cli(brain, ['status', '--check', '--target', target]);
+  assert.equal(status.status, 1, status.stderr);
+  assert.match(status.stdout, /behind: a patch update/);
+  assert.match(status.stdout, recovery);
+  assert.doesNotMatch(status.stdout, /run agent-brain pull to update|a pull (replaces|restores) these/);
+  for (const flags of [['--dry-run'], []]) {
+    const retry = cli(brain, ['pull', '--target', target, ...flags]);
+    assert.equal(retry.status, 2, retry.stderr);
+    assert.match(retry.stderr, recovery);
+    assert.deepEqual(treeSnapshot(target), beforeRetry);
+  }
+  fs.writeFileSync(registry, lastGoodRegistry);
+  const retry = cli(brain, ['pull', '--target', target]);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.deepEqual(fs.readFileSync(registry), incoming);
+  assert.equal(cli(brain, ['status', '--check', '--target', target]).status, 0);
 });
 
 test('pull refuses a registry-only retirement while a pinned adapter still has a declaration', () => {

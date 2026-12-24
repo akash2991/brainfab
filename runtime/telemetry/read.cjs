@@ -364,7 +364,8 @@ function summarize(events, { allowUnversioned = false } = {}) {
       s.idleSince = separateSubagentSessions ? Math.max(s.idleSince ?? at, at) : at;
       s.awaitingPrompt = true;
     }
-    if (event.event === 'turn.fail' && s.failedTurns !== undefined) { s.failedTurns += 1; s.idleSince = at; s.awaitingPrompt = true; }
+    // A failed shared-child turn belongs to the child, not the owner's idle boundary or failure count.
+    if (!sharedChild && event.event === 'turn.fail' && s.failedTurns !== undefined) { s.failedTurns += 1; s.idleSince = at; s.awaitingPrompt = true; }
     if (event.event === 'permission' && s.permissions !== undefined) { s.permissions += 1; if (s.blockedSince === null) s.blockedSince = at; }
     if (event.event === s.compactionKind) s.compactions += 1;
     if (event.event === 'subagent.start' && s.subagents !== undefined) s.subagents += 1;

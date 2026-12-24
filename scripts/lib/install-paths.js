@@ -10,6 +10,15 @@ const GUARD_FILES = new Set(['agy-hook.cjs', 'claude-hook.cjs', 'exec-guard.cjs'
 const GUARD_BIN_FILES = new Set(['git', 'gh']);
 // Factory telemetry (FAC-57): runtime/telemetry in the source, .agent-brain/telemetry in a project.
 const TELEMETRY_FILES = new Set(['collect.cjs', 'core.cjs', 'harnesses.json', 'pi.cjs', 'pi-writer.cjs', 'read.cjs', 'README.md']);
+const TELEMETRY_PATH = '.agent-brain/telemetry';
+const TELEMETRY_REGISTRY_PATH = `${TELEMETRY_PATH}/harnesses.json`;
+
+// Keep the recovery instructions in pull preflight, status, and state publication consistent.
+function telemetryRegistryRecovery(files, observedHash) {
+  const recorded = files.get(TELEMETRY_REGISTRY_PATH);
+  if (recorded ? recorded.sha256 === observedHash : ![...files.keys()].some(rel => rel.startsWith(`${TELEMETRY_PATH}/`))) return null;
+  return `Restore the matching ${TELEMETRY_REGISTRY_PATH}${recorded ? '' : ' and its original install state'} from the project's last good install, then retry. Do not delete install state or substitute the incoming registry.`;
+}
 
 // Unlike existsSync, this sees dangling symlinks and does not hide access errors.
 function lstatIfPresent(file) {
@@ -69,4 +78,4 @@ function validateManagedRelPath(rel, label = 'path') {
   return rel;
 }
 
-module.exports = { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath };
+module.exports = { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath, TELEMETRY_PATH, TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery };

@@ -206,7 +206,7 @@ if (parsed.command === 'status') {
     const status = installStatus({ target: parsed.target });
     console.log(status.message);
     console.log(`target: ${status.targetRoot}`);
-    process.exit(parsed.check && (!status.installed || status.behind || status.modified.length || status.missing.length) ? 1 : 0);
+    process.exit(parsed.check && (!status.installed || status.behind || status.registryRecovery || status.modified.length || status.missing.length) ? 1 : 0);
   } catch (err) {
     console.error(err.message);
     process.exit(2);

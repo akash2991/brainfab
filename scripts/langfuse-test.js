@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { RUNTIME_PATH, LEGACY_PI_PACKAGE, LEGACY_CLAUDE_PLUGIN, CLAUDE_HOOK_COMMAND, HOOK_EVENTS, planLangfuseMarker, preflightLangfuse, installLangfuse } = require('./lib/langfuse');
+const { RUNTIME_PATH, LEGACY_PI_PACKAGE, LEGACY_CLAUDE_PLUGIN, CLAUDE_HOOK_COMMAND, HOOK_EVENTS, planLangfuseMarker, planLangfuseSettings, preflightLangfuse, installLangfuse } = require('./lib/langfuse');
 const { dependencyCacheDir, LOCK_FINGERPRINT } = require('../runtime/langfuse/dependencies.cjs');
 const releaseRuntime = path.resolve(__dirname, '../runtime/langfuse');
 const releaseBytes = file => fs.readFileSync(path.join(releaseRuntime, file));
@@ -263,6 +263,54 @@ test('Pi bootstrap stops before the next mutation when removal overlaps a consen
       for (const rel of ['.pi/settings.json', '.claude/settings.json']) assert.equal(fs.existsSync(path.join(f.target, rel)), false);
     });
   }
+});
+
+test('Pi bootstrap refuses changed profile placement even if settings bytes or absence are unchanged', async t => {
+  for (const [label, absent, phase] of [
+    ['existing directory before mutation', false, 'cache'],
+    ['absent profile with an altered ancestor before mutation', true, 'before'],
+    ['existing directory immediately after mutation', false, 'command'],
+    ['absent profile with an altered ancestor after mutation', true, 'command'],
+    ['existing directory while reading refreshed settings', false, 'read'],
+  ]) await t.test(label, sub => {
+    const f = fixture(sub); runtime(f.target);
+    const profile = path.join(f.options.agentDir, 'settings.json');
+    const before = absent ? null : JSON.stringify({ packages: [LEGACY_PI_PACKAGE], fixture: true });
+    if (!absent) write(profile, before);
+    const watched = fs.realpathSync.native(absent ? f.home : f.options.agentDir);
+    const options = { ...f.options, worktreeBootstrap: true };
+    const plan = planLangfuseSettings(f.target, options);
+    const lstat = fs.lstatSync, open = fs.openSync;
+    let changed = phase === 'before', returned = false;
+    sub.mock.method(fs, 'lstatSync', (candidate, opts) => {
+      const stat = lstat(candidate, opts);
+      if (!changed || candidate !== watched || !opts?.bigint) return stat;
+      return { dev: stat.dev, ino: stat.ino + 1n, isDirectory: () => true };
+    });
+    sub.mock.method(fs, 'openSync', (candidate, ...args) => {
+      if (returned && phase === 'read' && candidate === profile) changed = true;
+      return open(candidate, ...args);
+    });
+    const native = runner(), mutations = [];
+    const run = (command, args, opts) => {
+      if (command !== 'pi') {
+        if (phase === 'cache') changed = true;
+        return native(command, args, opts);
+      }
+      mutations.push(args[0]);
+      returned = true;
+      if (phase === 'command') changed = true;
+      return { status: 0 }; // No real mutation or changes to profile settings bytes.
+    };
+    assert.throws(() => installLangfuse(f.target, run, options, plan),
+      error => error.code === 'NATIVE_SETTINGS_CONFLICT' && /Pi profile placement changed/.test(error.message));
+    assert.deepEqual(mutations, ['command', 'read'].includes(phase) ? [absent ? 'install' : 'remove'] : []);
+    if (absent) assert.equal(fs.existsSync(profile), false);
+    else assert.equal(fs.readFileSync(profile, 'utf8'), before);
+    for (const rel of ['.pi/settings.json', '.claude/settings.json', '.agent-brain/tracing.json']) {
+      assert.equal(fs.existsSync(path.join(f.target, rel)), false, 'do not newly activate project tracing');
+    }
+  });
 });
 
 test('Pi bootstrap success verifies the personal declaration, not a project filter overriding selection', t => {

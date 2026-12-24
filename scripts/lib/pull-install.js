@@ -5,7 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { buildBrain } = require('./build-brain');
-const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath } = require('./install-paths');
+const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath,
+  TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery } = require('./install-paths');
 const { nativePersona } = require('./persona-tools');
 const { planArtifactSyncSettings, applyArtifactSyncSettings } = require('./artifact-sync-settings');
 const { assertInitialSettings, projectSettingsScope } = require('./native-settings');
@@ -419,7 +420,17 @@ function writeFileAtomic(destAbs, info) {
   chmodFromMode(destAbs, info.mode);
 }
 
-function applyPlan(targetRoot, plan, settingsScope) {
+function registryRecoveryBeforeStateWrite(targetRoot, installedFiles) {
+  if (!telemetryRegistryRecovery(installedFiles)) return null;
+  let observedHash;
+  try {
+    checkPathComponents(targetRoot, TELEMETRY_REGISTRY_PATH);
+    observedHash = fileInfo(path.join(targetRoot, TELEMETRY_REGISTRY_PATH)).sha256;
+  } catch { /* The recorded file could not be verified. */ }
+  return telemetryRegistryRecovery(installedFiles, observedHash);
+}
+
+function applyPlan(targetRoot, plan, settingsScope, installedFiles) {
   for (const rel of plan.prunes) {
     checkPathComponents(targetRoot, rel);
     fs.unlinkSync(path.join(targetRoot, rel));
@@ -450,7 +461,12 @@ function applyPlan(targetRoot, plan, settingsScope) {
       const actual = fileInfo(path.join(targetRoot, rel));
       if (actual.sha256 === expected.sha256 && (process.platform === 'win32' || actual.mode === expected.mode)) continue;
     } catch { /* Missing, unsafe, or unreadable files cannot be attested. */ }
-    throw Object.assign(new Error(`${rel}: managed file changed or could not be verified before writing install state; retry pull`), { code: 'PULL_CONFLICT' });
+    // Any failed attestation could leave an already-written registry ahead of the old manifest.
+    const recovery = registryRecoveryBeforeStateWrite(targetRoot, installedFiles);
+    const action = recovery
+      ? `Install state was not updated; earlier managed writes may remain. ${recovery}`
+      : rel === TELEMETRY_REGISTRY_PATH ? 'Review the registry against the intended release before retrying pull.' : 'Retry pull.';
+    throw Object.assign(new Error(`${rel}: managed file changed or could not be verified before writing install state. ${action}`), { code: 'PULL_CONFLICT' });
   }
   writeStateAtomic(targetRoot, plan.nextState, plan.version);
 }
@@ -522,7 +538,7 @@ function pullInstall(options = {}) {
     if (!dryRun) {
       preflightManagedModes(targetRoot, plan);
       assertInitialSettings(initialSettings);
-      applyPlan(targetRoot, plan, settingsScope);
+      applyPlan(targetRoot, plan, settingsScope, installed.files);
       assertInitialSettings(initialSettings);
       applyArtifactSyncSettings(plan.settings);
       const applied = new Map(plan.settings.map(write => [write.file, write]));
@@ -547,6 +563,7 @@ function installStatus(options = {}) {
   const modified = [];
   const merged = [];
   const missing = [];
+  let observedRegistryHash;
   for (const [rel, recorded] of state.files) {
     const abs = path.join(targetRoot, rel);
     let current = null;
@@ -557,6 +574,7 @@ function installStatus(options = {}) {
       modified.push(rel);
       continue;
     }
+    if (rel === TELEMETRY_REGISTRY_PATH) observedRegistryHash = current?.sha256;
     if (!current) missing.push(rel);
     else if (!sameInfo(current, recorded)) {
       // A merged file passes only when the brain's part and the mode are exactly as installed.
@@ -570,21 +588,26 @@ function installStatus(options = {}) {
   const drift = describeDrift(state.version, available);
   const behind = ['unversioned', 'major', 'minor', 'patch'].includes(drift.kind);
   const changes = behind && state.version ? sectionsBetween(fs.readFileSync(path.join(sourceRoot, 'CHANGELOG.md'), 'utf8'), state.version, available) : [];
+  const registryRecovery = telemetryRegistryRecovery(state.files, observedRegistryHash);
   const lines = [
     `installed: ${state.version || 'unversioned (installed before the brain had versions)'}`,
     `available: ${available}`
   ];
-  if (drift.kind === 'same') lines.push('up to date');
-  else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from; a pull would downgrade it`);
-  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}; run agent-brain pull to update`);
+  if (drift.kind === 'same') lines.push(registryRecovery ? 'installed version matches, but telemetry registry needs recovery' : 'up to date');
+  else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from${registryRecovery ? '' : '; a pull would downgrade it'}`);
+  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}${registryRecovery ? '' : '; run agent-brain pull to update'}`);
   const dropped = drift.kind === 'downgrade' ? downgradeRange(targetRoot, state, available) : { sections: [], note: null };
   if (dropped.sections.length) lines.push(`\nthe downgrade would remove:\n\n${formatSections(dropped.sections)}`);
   if (dropped.note) lines.push(dropped.note);
   if (changes.length) lines.push(`\nchanges since ${state.version}:\n\n${formatSections(changes)}`);
-  if (modified.length) lines.push(`\nedited since install (a pull replaces these):\n${modified.map(p => `  ${p}`).join('\n')}`);
+  const automatic = paths => registryRecovery ? paths.filter(rel => rel !== TELEMETRY_REGISTRY_PATH) : paths;
+  const replaceable = automatic(modified), restorable = automatic(missing);
+  const repairFirst = registryRecovery ? 'restore the telemetry registry before pulling' : null;
+  if (replaceable.length) lines.push(`\nedited since install (${repairFirst || 'a pull replaces these'}):\n${replaceable.map(p => `  ${p}`).join('\n')}`);
   if (merged.length) lines.push(`\nthe project's own part changed since install (a pull keeps it):\n${merged.map(p => `  ${p}: ${PROJECT_PARTS[p]}`).join('\n')}`);
-  if (missing.length) lines.push(`\nmissing since install (a pull restores these):\n${missing.map(p => `  ${p}`).join('\n')}`);
-  return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, message: lines.join('\n') };
+  if (restorable.length) lines.push(`\nmissing since install (${repairFirst || 'a pull restores these'}):\n${restorable.map(p => `  ${p}`).join('\n')}`);
+  if (registryRecovery) lines.push(`\nThe telemetry registry does not match recorded install state. ${registryRecovery}`);
+  return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, registryRecovery, message: lines.join('\n') };
 }
 
 module.exports = {
