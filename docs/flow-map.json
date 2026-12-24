@@ -854,9 +854,9 @@
           ""
         ],
         [
-          "Owner waived one independent slot on this head: check the waiver; the slot is recorded as skipped by the owner, never passed, and the other pass and the synthesis still run",
+          "An independent entry the owner skipped in models.json is not run: the PR records it as skipped by the owner, quoting them, never as passed; the other pass and the synthesis still run",
           "det",
-          "scripts/check-review-waiver.js",
+          "scripts/validate-models.js",
           ""
         ],
         [

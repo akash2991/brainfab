@@ -38,7 +38,6 @@ jobs:
           node --test scripts/validate-artifact-paths-test.js
           node --test scripts/validate-commands-test.js
           node --test scripts/validate-models-test.js
-          node --test scripts/check-review-waiver-test.js
           node --test scripts/artifact-sync-test.js
           node --test scripts/agent-brain-pull-test.js
           node --test scripts/brain-version-test.js
