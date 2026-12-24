@@ -1112,7 +1112,7 @@
         ["Print PR opened/merged/closed (artifact PRs left out), resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
         ["Turn each Pi event into one message that starts a turn", "det", "skills/orchestrator/scripts/pi-watch.ts", ""],
         ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""],
-        ["On a PR merged wake, run orch reconcile: it resolves a session bound to that PR (merge_verified) or lists it as merge_deferred", "det", "skills/orchestrator/scripts/orchestrator.js", ""]
+        ["On a PR merged wake, run orch reconcile: it resolves a session bound to that PR (merge_verified) or lists it as merge_deferred", "judgment", null, ""]
       ]
     },
     {

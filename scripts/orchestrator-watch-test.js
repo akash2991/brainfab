@@ -255,4 +255,9 @@ test("the record tells the orchestrator's resolve from a worker's", () => {
   const db = store.open(fx.file);
   try { store.addEvent(db, fx.id, 'merge-verified', 'https://github.com/o/r/pull/1'); } finally { db.close(); }
   assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, true);
+  // After a reopen, a resolve whose report event is not written yet is not the orchestrator's.
+  fx.orch(['reopen', `S${fx.id}`]);
+  const db2 = store.open(fx.file);
+  try { store.updateSession(db2, fx.id, { status: 'resolved', resolved_at: store.now() }); } finally { db2.close(); }
+  assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, false);
 });
