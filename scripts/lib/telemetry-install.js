@@ -16,6 +16,7 @@ const { createHash } = require('node:crypto');
 const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite, assertInitialSettings, atomicJSON, projectSettingsScope,
   checkSettingsDirectorySpelling, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
 const { validateManagedRelPath, TELEMETRY_PATH, TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery } = require('./install-paths');
+const { LEGACY, upgradeTelemetryCommand } = require('./legacy-names');
 const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, sessionLocation, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
 const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
 const { hasContinuationStop, promptSignal } = require('../../runtime/telemetry/read.cjs');
@@ -29,7 +30,8 @@ const PI_SETTINGS_PATH = '.pi/settings.json';
 const PINNED_RUNTIME_FILES = ['collect.cjs', 'core.cjs'];
 // Antigravity runs tool events under a matcher and the rest as a flat list.
 const ANTIGRAVITY_TOOL_EVENTS = ['PreToolUse', 'PostToolUse'];
-const OWNED_EXTENSIONS = new Set([`../${SOURCE_PATH}/pi.cjs`, `../${TELEMETRY_PATH}/pi.cjs`]);
+// FAC-102: and the extension a pre-@@RENAME@@ pull registered.
+const OWNED_EXTENSIONS = new Set([`../${SOURCE_PATH}/pi.cjs`, `../${TELEMETRY_PATH}/pi.cjs`, LEGACY.piTelemetryExtension]);
 const LAYOUTS = new Set(['claude-project', 'config-dir', 'installation']);
 const SOURCE_GIT_ROOT = '"$(git rev-parse --show-toplevel 2>/dev/null)"';
 // Include the case-folded names of managed root files whose canonical install paths use uppercase.
@@ -389,7 +391,9 @@ function hookCommand(name, entry, dir, target) {
 
 function ownsHook(hook, name, entry, target) {
   if (hook?.type !== 'command' || typeof hook.command !== 'string') return false;
-  const command = usesPinnedLauncher(name, entry) ? stripCodexPin(hook.command, name, entry) : hook.command;
+  // FAC-102: a launcher a pre-@@RENAME@@ pull wrote is owned too, and replaced where it stands.
+  const current = upgradeTelemetryCommand(hook.command);
+  const command = usesPinnedLauncher(name, entry) ? stripCodexPin(current, name, entry) : current;
   for (const dir of [SOURCE_PATH, TELEMETRY_PATH]) {
     if (command === unpinnedHookCommand(name, entry, dir, target)) return true;
     // Recognize only the exact old launchers for this harness, not other commands of a similar shape.
@@ -567,7 +571,25 @@ function antigravityDefinition(settings, entry) {
   return definition || {};
 }
 
-function mergeAntigravityHooks(settings, name, entry, dir, target) {
+// FAC-102: a pre-@@RENAME@@ pull registered Antigravity telemetry under another key. Its hooks join this key's, where
+// the installer finds its own and replaces them; an enabled setting carries over unless this key has one.
+function adoptLegacyAntigravity(settings, entry) {
+  const legacy = settings[LEGACY.agyTelemetryHook];
+  if (legacy === undefined) return settings;
+  const label = `${entry.config} ${LEGACY.agyTelemetryHook}`;
+  assertObject(legacy, label);
+  const { [LEGACY.agyTelemetryHook]: _old, ...rest } = settings;
+  const current = { ...antigravityDefinition(rest, entry) };
+  for (const [event, value] of Object.entries(legacy)) {
+    if (event === 'enabled') { if (!Object.hasOwn(current, 'enabled')) current.enabled = value; continue; }
+    if (!Array.isArray(value)) throw new Error(`${label}.${event} must be an array of hook objects`);
+    current[event] = [...(Array.isArray(current[event]) ? current[event] : []), ...value];
+  }
+  return { ...rest, [ANTIGRAVITY_NAME]: current };
+}
+
+function mergeAntigravityHooks(input, name, entry, dir, target) {
+  const settings = adoptLegacyAntigravity(input, entry);
   const label = `${entry.config} ${ANTIGRAVITY_NAME}`;
   const hooks = { ...antigravityDefinition(settings, entry) };
   const handler = { type: 'command', command: hookCommand(name, entry, dir), timeout: HOOK_TIMEOUT };
@@ -619,14 +641,16 @@ function assertSettingsParents(root, file) {
 // The pinned launcher supplies its own registry entry. Replacing the installed registry
 // does not retire an old declaration if its runtime pins still match. For a placement the
 // incoming plan no longer owns, refuse rather than removing a handler or shifting its neighbors.
-function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
-  const file = path.join(target, TELEMETRY_REGISTRY_PATH);
+// `stateDir` is the pre-@@RENAME@@ folder only for a dry run that has not moved it yet (FAC-102).
+function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles, stateDir) {
+  const registryDir = stateDir ? `${stateDir}/telemetry` : TELEMETRY_PATH;
+  const file = path.join(target, registryDir, 'harnesses.json');
   const advice = telemetryRegistryRecovery(installedFiles);
   const recovery = cause => new Error(`Cannot verify the installed telemetry registry at ${file}. ${advice} No files were changed.`, { cause });
   let prior;
   try {
     assertSettingsParents(target, file);
-    prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: !advice });
+    prior = readRegistryDocument(target, registryDir, { allowMissing: !advice });
   } catch (error) {
     if (advice) throw recovery(error);
     throw error;
@@ -656,7 +680,7 @@ function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
         for (const [groupIndex, group] of groups.entries()) {
           if (!isObject(group) || (!Array.isArray(group.hooks) && group.hooks !== undefined)) throw new Error('Expected a hook group');
           const index = (group.hooks || []).findIndex(hook => hook?.type === 'command' && typeof hook.command === 'string' &&
-            stripCodexPin(hook.command, name, entry) !== hook.command && ownsHook(hook, name, entry, target));
+            stripCodexPin(upgradeTelemetryCommand(hook.command), name, entry) !== upgradeTelemetryCommand(hook.command) && ownsHook(hook, name, entry, target));
           if (index >= 0) return `hooks[${JSON.stringify(event)}][${groupIndex}].hooks[${index}]`;
         }
       }

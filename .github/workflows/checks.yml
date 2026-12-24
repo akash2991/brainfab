@@ -22,6 +22,7 @@ jobs:
       - run: node scripts/validate-artifact-paths.js
       - run: node scripts/validate-commands.js
       - run: node scripts/validate-models.js
+      - run: node scripts/validate-names.js
       - name: Brainfab version and changelog
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -39,8 +40,9 @@ jobs:
           node --test scripts/validate-artifact-paths-test.js
           node --test scripts/validate-commands-test.js
           node --test scripts/validate-models-test.js
+          node --test scripts/validate-names-test.js scripts/legacy-names-test.js
           node --test scripts/artifact-sync-test.js
-          node --test scripts/brainfab-pull-test.js
+          node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js
           node --test scripts/brainfab-version-test.js
           node --test scripts/validate-agents-test.js
           node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js

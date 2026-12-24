@@ -237,7 +237,7 @@ function langfuseMarker(old, options) {
 
 function planLangfuseMarker(target, options = {}) {
   const current = readSettings(path.join(target, '.brainfab/tracing.json'), null);
-  // migration (FAC-102): a dry run sees the marker where a 4.x install left it; a real pull has already moved it.
+  // migration (FAC-102): a dry run sees the marker where an earlier install left it; a real pull has already moved it.
   const legacy = current === null ? readSettings(path.join(target, '.agent-brain/tracing.json'), null) : null;
   return langfuseMarker(current ?? (legacy && upgradeTracing(legacy)), options);
 }

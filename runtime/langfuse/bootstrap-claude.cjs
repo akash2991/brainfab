@@ -109,7 +109,7 @@ function watchdog(env = process.env) {
       workerData: { parent, deadline: Number(env.BRAINFAB_TRACE_HOOK_DEADLINE) } }).unref();
   } catch { /* no watchdog: the supervisor's own kill still applies */ }
 }
-const disabled = env => ['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-5.0.0 name */, 'LANGFUSE_TRACING_ENABLED']
+const disabled = env => ['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-@@RENAME@@ name */, 'LANGFUSE_TRACING_ENABLED']
   .some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()));
 // Settings written before the PreToolUse matcher fire for every tool. Skip
 // those before spawning anything (same list as PRE_TOOLS in claude.cjs).

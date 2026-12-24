@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { LEGACY_COMMAND_FILES } = require('./legacy-names');
+const { LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES } = require('./legacy-names');
 const RUNTIME_FILES = new Set(['bootstrap-claude.cjs', 'bootstrap.js', 'brainfab-trace.cjs', 'claude-hook.cjs',
   'claude.cjs', 'context-cli.cjs', 'context.cjs', 'dependencies.cjs', 'exec.cjs', 'export.cjs', 'flow.cjs', 'launch.cjs', 'locks.cjs',
   'package-lock.json', 'package.json', 'pi.js', 'privacy.cjs', 'README.md']);
@@ -58,9 +58,11 @@ function validateManagedRelPath(rel, label = 'path') {
   // Brainfab's changelog is installed beside the state; a root CHANGELOG.md is the project's own and is never an install path.
   const changelogFile = rel === '.brainfab/CHANGELOG.md';
   const sourceChangelog = rel === 'CHANGELOG.md' && ['source path', 'build path'].includes(label);
-  if (parts[0] === '.brainfab' && !runtimeFile && !changelogFile) throw new Error(`invalid ${label}: reserved state path: ${rel}`);
+  // FAC-102: a file the rename retired may be listed in the state, so that a pull can prune it.
+  const retiredRuntime = label === 'state path' && LEGACY_INSTALLED_FILES.includes(rel);
+  if (parts[0] === '.brainfab' && !runtimeFile && !changelogFile && !retiredRuntime) throw new Error(`invalid ${label}: reserved state path: ${rel}`);
   const hasControlOrColon = /[\x00-\x1f\x7f:]/.test(rel);
-  if (hasControlOrColon || parts.some((p, index) => /[. ]$/.test(p) || (/^(\.git|\.hg|\.svn|node_modules|\.brainfab)$/i.test(p) && !((runtimeFile || changelogFile) && index === 0)) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) {
+  if (hasControlOrColon || parts.some((p, index) => /[. ]$/.test(p) || (/^(\.git|\.hg|\.svn|node_modules|\.brainfab)$/i.test(p) && !((runtimeFile || changelogFile || retiredRuntime) && index === 0)) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) {
     throw new Error(`invalid ${label}: reserved or unsafe path: ${rel}`);
   }
   const name = '[a-z0-9]+(?:-[a-z0-9]+)*';
@@ -74,8 +76,8 @@ function validateManagedRelPath(rel, label = 'path') {
     || /^(\.claude\/commands|\.pi\/prompts|\.codex\/prompts)\/(brainfab|brainfab-status|orchestrator)\.md$/.test(rel)
     || /^(\.gemini\/commands|commands)\/(brainfab|brainfab-status|orchestrator)\.toml$/.test(rel);
   // review-models.json became models.json (FAC-39): an older install's state still lists it, so the pull can prune it.
-  // The /brain and /brain-status command files became /brainfab and /brainfab-status (FAC-102): a 4.x state lists them.
-  const retired = label === 'state path' && (rel === 'review-models.json' || LEGACY_COMMAND_FILES.includes(rel));
+  // The /brain and /brain-status command files became /brainfab and /brainfab-status (FAC-102): an earlier state lists them.
+  const retired = label === 'state path' && (rel === 'review-models.json' || LEGACY_COMMAND_FILES.includes(rel) || retiredRuntime);
   if (!allowed && !retired) throw new Error(`invalid ${label}: outside managed brainfab layout: ${rel}`);
   return rel;
 }

@@ -25,11 +25,11 @@ The skill's `scripts/orchestrator.js` does every exact step: the record, ownersh
 
 ## Core Process
 
-`orch` below stands for `node <this skill's directory>/scripts/orchestrator.js`, the script `/orchestrator` started: `skills/orchestrator/…` in brainfab repository, `.claude/skills/orchestrator/…` or `.agents/skills/orchestrator/…` in a project. Text arguments may contain anything; pass a long one as `-` on stdin. `new`, `resume`, `relaunch`, `deliver`, and `status --ask` can wait minutes, so run them with a ten-minute tool timeout; `orch --help` lists every command and the defaults.
+`orch` below stands for `node <this skill's directory>/scripts/orchestrator.js`, the script `/orchestrator` started: `skills/orchestrator/…` in the brainfab repository, `.claude/skills/orchestrator/…` or `.agents/skills/orchestrator/…` in a project. Text arguments may contain anything; pass a long one as `-` on stdin. `new`, `resume`, `relaunch`, `deliver`, and `status --ask` can wait minutes, so run them with a ten-minute tool timeout; `orch --help` lists every command and the defaults.
 
 ### 1. Take the project
 
-Run `orch start` inside Herdr. The CLI and its worker recorders need Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+, with `node:sqlite` enabled. Older versions cannot safely open an existing probe lock without creating a missing one and are refused before accessing the record or Herdr. `start` makes this pane the project's one orchestrator, matches the record to the live tabs, and lists the open sessions. `orch release` gives the project up when the user is done with orchestration; an orchestrator whose pane is gone is taken over by the next `start`.
+Run `orch start` inside Herdr. The CLI and its worker recorders need Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+, with `node:sqlite` enabled. Older versions cannot safely open an existing probe lock without creating a missing one and are refused before accessing the record or Herdr. `start` makes this pane the project's one orchestrator, matches the record to the live tabs, and lists the open sessions. `orch release` gives the project up when the user is done with orchestration; an orchestrator whose pane is gone is taken over by the next `start`. The record is `.brainfab/orchestrator.db`. An install made before @@RENAME@@ left it in `.agent-brain/` <!-- FAC-102 -->, where it is still read; when no orchestrator, worker tab or status probe is live, `orch migrate-db` moves it.
 
 If `start` is refused (exit 3), another orchestrator is running in this project. Tell the user which pane holds it and stop: launch, resume, send, stop, and resolve all refuse from any other pane.
 

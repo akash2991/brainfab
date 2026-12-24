@@ -551,7 +551,7 @@ async function boundedFlush(flow, timeoutMs = 2500) {
   } finally { clearTimeout(timer); }
 }
 
-const killed = env => ['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-5.0.0 name */, 'LANGFUSE_TRACING_ENABLED']
+const killed = env => ['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-@@RENAME@@ name */, 'LANGFUSE_TRACING_ENABLED']
   .some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()));
 
 /** Process one native hook in this process. Returns supported actor
@@ -827,7 +827,7 @@ const DETACHED = '--brainfab-detached';
 // Overrides for slow machines and tests, clamped so the hook still fits under
 // Claude's 8-second native timeout and the uploader stays short-lived.
 function limit(name, fallback, min, max, env = process.env) {
-  // migration (FAC-102): BRAIN_* was the pre-5.0.0 prefix of these BRAINFAB_* variables.
+  // migration (FAC-102): BRAIN_* was the pre-@@RENAME@@ prefix of these BRAINFAB_* variables.
   const value = Number(env[name] ?? env[name.replace(/^BRAINFAB_/, 'BRAIN_')]);
   return Number.isFinite(value) && value > 0 ? Math.min(max, Math.max(min, value)) : fallback;
 }

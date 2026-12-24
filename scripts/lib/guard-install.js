@@ -24,7 +24,7 @@ const AGY_GUARD_FALLBACK = `printf '{"decision":"deny","reason":"Blocked by the 
 const AGY_GUARD_COMMAND = `node ../.brainfab/guard/agy-hook.cjs || ${AGY_GUARD_FALLBACK}`;
 // An earlier registration is only what this installer writes: exactly its command, and exactly its extension path.
 // Anything else, even a command that also runs the guard or a file with the same name elsewhere, is the project's.
-// A pre-5.0.0 registration (paths under .agent-brain/, FAC-102) is the installer's own too and is replaced.
+// A pre-@@RENAME@@ registration (paths under .agent-brain/, FAC-102) is the installer's own too and is replaced.
 const LEGACY_AGY_GUARD_COMMAND = `node ../.agent-brain/guard/agy-hook.cjs || ${AGY_GUARD_FALLBACK}`; // migration
 const isGuardHook = hook => hook && (hook.command === CLAUDE_GUARD_COMMAND || hook.command === LEGACY.claudeGuardCommand);
 const isGuardExtension = value => value === PI_GUARD_EXTENSION || value === LEGACY.piGuardExtension;
@@ -74,7 +74,7 @@ function withGuard({ claude, pi, agy = {} }, { claudeCommand = CLAUDE_GUARD_COMM
   if (!placed) extensions.push(piExtension);
   const agyEntry = { matcher: AGY_GUARD_MATCHER, hooks: [{ type: 'command', command: agyCommand, timeout: 10 }] };
   const agyOwn = agy[AGY_HOOK_NAME] || {};
-  // migration: the pre-5.0.0 hook name; its entries are read once and the old key is dropped.
+  // migration: the pre-@@RENAME@@ hook name; its entries are read once and the old key is dropped.
   const { [LEGACY.agyGuardHook]: legacyAgy, ...agyRest } = agy;
   const agyPre = [];
   placed = false;

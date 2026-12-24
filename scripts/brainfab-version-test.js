@@ -246,7 +246,7 @@ test('a pull records the version, installs the changelog beside the state, and l
   fs.writeFileSync(path.join(target, 'CHANGELOG.md'), 'the project\'s own\n');
   const first = pullInstall({ sourceRoot: ROOT, target });
   assert.equal(readJson(path.join(target, STATE_PATH)).brainfab.version, CURRENT);
-  assert.equal(readJson(path.join(target, STATE_PATH)).schema, 1);
+  assert.equal(readJson(path.join(target, STATE_PATH)).schema, 2);
   assert.deepEqual(fs.readFileSync(path.join(target, CHANGELOG_PATH)), fs.readFileSync(path.join(ROOT, 'CHANGELOG.md')));
   assert.equal(fs.readFileSync(path.join(target, 'CHANGELOG.md'), 'utf8'), 'the project\'s own\n');
   assert.match(first.message, new RegExp(`^brainfab: unversioned install → ${CURRENT.replaceAll('.', '\\.')}\nchangelog: \\.brainfab/CHANGELOG\\.md\n`));

@@ -44,7 +44,7 @@ function isGuardShim(file) {
       const buf = Buffer.alloc(256);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
       const head = buf.subarray(0, n).toString('utf8');
-      // migration (FAC-102): a 4.x shim still on PATH carries the pre-5.0.0 marker; removed in 7.0.0.
+      // migration (FAC-102): an earlier shim still on PATH carries the pre-@@RENAME@@ marker; removed in @@REMOVE@@.
       return head.includes(SHIM_MARKER) || head.includes('# agent-brain-guard-shim');
     } finally { fs.closeSync(fd); }
   } catch { return false; }
@@ -80,7 +80,7 @@ const GITHUB_ORIGIN = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@
 const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CONFIG'];
 
 function createScope(args) {
-  if (args[0] !== 'pr' || args[1] !== 'create' || process.env.BRAINFAB_ARTIFACT_SYNC || process.env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102): a 4.x sync agent */) return null;
+  if (args[0] !== 'pr' || args[1] !== 'create' || process.env.BRAINFAB_ARTIFACT_SYNC || process.env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102): an earlier sync agent */) return null;
   if (!process.env.GH_PROMPT_DISABLED && (process.env.GH_FORCE_TTY || (process.stdin.isTTY && process.stdout.isTTY))) return null;
   if (REPO_ENV.some(key => key in process.env)) return null;
   const values = new Map();

@@ -181,6 +181,7 @@ function capture(config, scopedRoot, intake) {
     const owner = db.prepare('select agent_session from owner').get()?.agent_session;
     const sources = orchestratorSources(c, owner);
     if (!sources.length) throw Error('No orchestrator transcript found');
+    // FAC-102: a factory or console set up before @@RENAME@@ keeps the old location until it moves.
     if (intake?.watchTarget) intake.watchTarget(sources.map(s => s.file), path.dirname(userPath(path.join(c.root, '.brainfab', 'orchestrator.db'), path.join(c.root, '.agent-brain', 'orchestrator.db'))));
     for (const src of sources) {
       const owners = new Map(), seen = new Set();

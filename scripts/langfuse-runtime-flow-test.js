@@ -27,7 +27,7 @@ test('late native binding reparents both child and nested cross-harness descenda
   const nativeFlow = f.flow('claude');
   const child = nativeFlow.begin({ nativeSessionId: crypto.randomUUID(), cwd: f.cwd, parent, pendingIdentity: pending });
   assert.equal(nativeFlow.submit(child, [observation(nativeFlow, child)]).pending, 1);
-  const binding = nativeFlow.store.createLaunch(child, { launchId: `brainfab:pi:${crypto.randomUUID()}`, multiUse: true });
+  const binding = nativeFlow.store.createLaunch(child, { launchId: `brain:pi:${crypto.randomUUID()}`, multiUse: true });
   const piFlow = f.flow('pi', { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce });
   const grandchild = piFlow.begin({ nativeSessionId: crypto.randomUUID(), cwd: f.cwd });
   assert.equal(piFlow.submit(grandchild, [observation(piFlow, grandchild)]).pending, 1);
@@ -72,7 +72,7 @@ test('ownership checkpoints persist projected handles, not native transcript pat
 test('pane handoff is scoped to exact native session and pane; acknowledgement is startup only', t => {
   const f = fixture(t); const parentFlow = f.flow('pi');
   const parent = parentFlow.begin({ nativeSessionId: crypto.randomUUID(), cwd: f.cwd });
-  const session = crypto.randomUUID(); const binding = parentFlow.store.createLaunch(parent, { launchId: `brainfab:claude:${session}` });
+  const session = crypto.randomUUID(); const binding = parentFlow.store.createLaunch(parent, { launchId: `brain:claude:${session}` });
   parentFlow.writeState(`pane:${binding.nonce}`, { paneId: 'w1:p2', expiresAt: Date.now() + 60000 });
   const wrongPane = f.flow('claude', { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce, HERDR_PANE_ID: 'w1:p3' });
   const impostor = crypto.randomUUID();

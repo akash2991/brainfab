@@ -5217,3 +5217,43 @@ test('the project root is the main working tree for linked worktrees, submodules
     assert.strictEqual(projectRoot(work), work);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// FAC-102: a pull leaves a pre-rename record in .agent-brain/; it is read there until migrate-db moves it.
+test('a record left in .agent-brain/ is used where it is, and migrate-db moves it only when nothing is live', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-migrate-')));
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+    const legacy = path.join(dir, '.agent-brain', 'orchestrator.db');
+    fs.mkdirSync(path.dirname(legacy));
+    const db = store.open(legacy);
+    const id = store.createSession(db, { title: 'old work', intent: 'kept across the move', harness: 'claude', cwd: dir });
+    store.updateSession(db, id, { pane_id: 'w1:p9' });
+    db.close();
+    fs.writeFileSync(`${legacy}.claude-settings.json`, '{}');
+    const env = { ...process.env, HERDR_ENV: '0' };
+    for (const key of ['ORCHESTRATOR_DB', 'ORCHESTRATOR_SESSION', 'ORCHESTRATOR_LAUNCH', 'HERDR_PANE_ID']) delete env[key];
+    const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env, encoding: 'utf8' });
+
+    const found = run('find', '--all', '--json');
+    assert.equal(found.status, 0, found.stderr);
+    assert.deepEqual(JSON.parse(found.stdout).map(r => r.title), ['old work']);
+    assert.equal(fs.existsSync(path.join(dir, '.brainfab')), false, 'reading the old record creates no new one');
+
+    const busy = run('migrate-db');
+    assert.notEqual(busy.status, 0);
+    assert.match(busy.stderr, /S1/);
+    assert.ok(fs.existsSync(legacy));
+
+    const d = store.open(legacy);
+    store.updateSession(d, id, { pane_id: null });
+    d.close();
+    const moved = run('migrate-db');
+    assert.equal(moved.status, 0, moved.stderr);
+    assert.equal(fs.existsSync(path.join(dir, '.agent-brain')), false); // FAC-102: the old folder is gone
+    const current = path.join(dir, '.brainfab', 'orchestrator.db');
+    assert.ok(fs.existsSync(current) && fs.existsSync(`${current}.claude-settings.json`));
+    assert.deepEqual(JSON.parse(run('find', '--all', '--json').stdout).map(r => r.title), ['old work']);
+    assert.match(run('migrate-db').stdout, /nothing to move/);
+    assert.notEqual(spawnSync(process.execPath, [CLI, 'migrate-db'], { cwd: dir, env: { ...env, ORCHESTRATOR_DB: current }, encoding: 'utf8' }).status, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -10,12 +10,12 @@ const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath,
 const { nativePersona } = require('./persona-tools');
 const { planArtifactSyncSettings, applyArtifactSyncSettings } = require('./artifact-sync-settings');
 const { assertInitialSettings, projectSettingsScope } = require('./native-settings');
-const { migrateProjectState, upgradeState, LEGACY_STATE_DIR } = require('./legacy-names');
+const { migrateProjectState, upgradeState, LEGACY_STATE_DIR, upgradeProjectSection } = require('./legacy-names');
 const { parseVersion, readBrainfabVersion, sectionsBetween, formatSections, describeDrift } = require('./brainfab-version');
 
 const STATE_DIR = '.brainfab';
 const STATE_PATH = '.brainfab/install-state.json';
-const STATE_SCHEMA = 2; // 1 was the pre-5.0.0 agent-brain layout; legacy-names upgrades it on read.
+const STATE_SCHEMA = 2; // 1 was the pre-@@RENAME@@ agent-brain layout; legacy-names upgrades it on read (FAC-102).
 const CHANGELOG_PATH = '.brainfab/CHANGELOG.md';
 const HASH_RE = /^[a-f0-9]{64}$/;
 const VALID_MODES = new Set(['0644', '0755']);
@@ -76,7 +76,7 @@ function readState(targetRoot, stateDir = STATE_DIR) {
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(stateAbs, 'utf8'));
-    if (parsed && parsed.schema === 1) parsed = upgradeState(parsed); // migration: pre-5.0.0 state
+    if (parsed && parsed.schema === 1) parsed = upgradeState(parsed); // migration: pre-@@RENAME@@ state
   } catch (err) {
     throw new Error(`invalid ${statePath}: ${err.message}`);
   }
@@ -279,7 +279,8 @@ function mergeProjectAgents(incoming, existing) {
   const section = projectSection;
   const source = section(incoming);
   const project = section(existing);
-  return incoming.slice(0, source.start) + existing.slice(project.start, project.end) + incoming.slice(source.end);
+  // FAC-102: the template's own lines naming the pre-@@RENAME@@ commands become the new ones; nothing else changes.
+  return incoming.slice(0, source.start) + upgradeProjectSection(existing.slice(project.start, project.end)) + incoming.slice(source.end);
 }
 
 // models.json comes from brainfab, except its artifacts: those are the project's own map (documentation W12).
@@ -516,7 +517,7 @@ function pullInstall(options = {}) {
   const dryRun = !!options.dryRun;
   assertExistingTarget(targetRoot);
   assertSafeSourceTarget(sourceRoot, targetRoot, options.sourceRoot === undefined);
-  // The move out of the pre-5.0.0 folder (FAC-102) comes first, so every step below sees the new layout. A pull that
+  // The move out of the pre-@@RENAME@@ folder (FAC-102) comes first, so every step below sees the new layout. A pull that
   // refuses before it writes a file puts the old folder back as it was; a dry run only reads it.
   const migration = migrateProjectState(targetRoot, { dryRun: true });
   if (migration.action === 'conflict') {
@@ -541,8 +542,10 @@ function pullInstall(options = {}) {
     // Finish settings preflight (including native version subprocesses) before observing the
     // managed files. Version checks can overlap edits to previously unchanged files.
     const additionalSettings = settingsConflict ? undefined : options.planAdditionalSettings?.(targetRoot, settings, settingsScope);
-    const installed = readState(targetRoot, dryRun && migration.action === 'moved' ? LEGACY_STATE_DIR : STATE_DIR);
-    if (!settingsConflict) options.checkPriorInstall?.(targetRoot, installed, settingsScope);
+    // FAC-102: a dry run reads the install where it still is, in the pre-@@RENAME@@ folder.
+    const stateDir = dryRun && migration.action === 'moved' ? LEGACY_STATE_DIR : STATE_DIR;
+    const installed = readState(targetRoot, stateDir);
+    if (!settingsConflict) options.checkPriorInstall?.(targetRoot, installed, settingsScope, { stateDir });
     const plan = planInstall(sourceRoot, targetRoot, buildDir, installed, options.sourceRoot === undefined);
     plan.settings = settings;
     if (settingsConflict) plan.conflicts.push(settingsConflict);
@@ -576,6 +579,7 @@ function pullInstall(options = {}) {
   }
 }
 
+// FAC-102: what the move out of the pre-@@RENAME@@ folder did, or would do.
 function formatMigration(migration, dryRun) {
   if (migration.action === 'none') return '';
   const lines = [];

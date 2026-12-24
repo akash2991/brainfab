@@ -246,7 +246,7 @@ test('explicit Herdr helper binds exact child session and passes native resource
   assert.equal(args[args.indexOf('--session-id') + 1], result.nativeSessionId);
   assert.ok(args.includes('-e') && args.some(value => value.endsWith('/runtime/langfuse/pi.js')));
   assert.ok(args.includes('--brainfab-tracing'), 'pane workflow explicitly authorizes marker-absent targets');
-  assert.equal(launches[0].launchId, `brainfab:pi:${result.nativeSessionId}`);
+  assert.equal(launches[0].launchId, `brain:pi:${result.nativeSessionId}`);
   assert.equal(launches[0].parent.rootSpanId, parent.rootSpanId);
   assert.equal(states.get(`pane:${'c'.repeat(32)}`).paneId, 'w1:p7');
 });

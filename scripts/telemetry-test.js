@@ -3100,7 +3100,9 @@ function brainfabFixture({ pull = false } = {}) {
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', root]).status, 0);
   return root;
 }
-const cli = (brainfab, args, env = {}) => spawnSync(process.execPath, [path.join(brainfab, 'scripts/brainfab.js'), ...args], { encoding: 'utf8', env: { ...process.env, HERDR_ENV: '0', ...env } });
+// FAC-102: a pinned release before the rename ships the command as scripts/agent-brain.js.
+const cliScript = brainfab => [path.join(brainfab, 'scripts/brainfab.js'), path.join(brainfab, 'scripts/agent-brain.js')].find(file => fs.existsSync(file));
+const cli = (brainfab, args, env = {}) => spawnSync(process.execPath, [cliScript(brainfab), ...args], { encoding: 'utf8', env: { ...process.env, HERDR_ENV: '0', ...env } });
 const treeSnapshot = target => fs.readdirSync(target, { recursive: true }).sort().map(rel => {
   const entry = path.join(target, rel), stat = fs.statSync(entry);
   return [rel, stat.mtimeMs, stat.isFile() ? fs.readFileSync(entry) : null];
@@ -3945,7 +3947,9 @@ for (const [pin, base] of [
     '.pi/settings.json': { extensions: ['../project/own-extension.cjs'] },
   };
   for (const [rel, value] of Object.entries(settings)) writeJson(path.join(target, rel), value);
-  const state = '.brainfab/install-state.json';
+  // FAC-102: the pinned releases keep their state in .agent-brain/; the upgrade moves it to .brainfab/ and a revert
+  // brings it back.
+  const state = '.agent-brain/install-state.json', newState = '.brainfab/install-state.json';
   const home = tmpDir('rollback-home');
   const cliIn = (brainfab, ...args) => cli(brainfab, [...args, '--target', target], { HOME: home, BRAINFAB_TELEMETRY: 'off' });
   const ok = (brainfab, ...args) => {
@@ -3964,7 +3968,7 @@ for (const [pin, base] of [
   const before = commit(`Pin consumer at ${pin} with its own hooks`);
   assert.ok(ok(source, 'status', '--check').includes(`installed: ${pin}\n`));
   const stateBefore = readJson(path.join(target, state));
-  assert.equal(stateBefore.brainfab.version, pin);
+  assert.equal(stateBefore.brain.version, pin); // FAC-102: schema 1 named the product brain
   assert.ok(!stateBefore.files.some(file => file.path.startsWith(`${install.TELEMETRY_PATH}/`)), '2.x release did not record telemetry');
   const tracked = new Set(gitAt(target, 'ls-files').trim().split('\n'));
   for (const file of [...stateBefore.files.map(file => file.path), state, ...Object.keys(settings)]) assert.ok(tracked.has(file), file);
@@ -3974,18 +3978,22 @@ for (const [pin, base] of [
   const upgradeVersion = readJson(path.join(ROOT, 'package.json')).version;
   const upgradeOutput = ok(ROOT, 'pull');
   assert.ok(upgradeOutput.includes(`brainfab: ${pin} → ${upgradeVersion} (major)`), upgradeOutput);
-  assert.equal(readJson(path.join(target, state)).brainfab.version, upgradeVersion);
+  // FAC-102: the upgrade moved the pinned release's folder.
+  assert.match(upgradeOutput, /moved \.agent-brain\/ to \.brainfab\//);
+  assert.equal(fs.existsSync(path.join(target, '.agent-brain')), false);
+  assert.equal(readJson(path.join(target, newState)).brainfab.version, upgradeVersion);
   assert.ok(fs.existsSync(path.join(target, install.TELEMETRY_PATH, 'collect.cjs')));
-  for (const [i, bytes] of snapshot().entries()) assert.notDeepEqual(bytes, bytesBefore[i], 'upgrade should change state and each settings file');
+  const settingsAfter = Object.keys(settings).map(rel => fs.readFileSync(path.join(target, rel)));
+  for (const [i, bytes] of settingsAfter.entries()) assert.notDeepEqual(bytes, bytesBefore[i + 1], 'upgrade should change each settings file');
   const upgrade = commit(`Upgrade brainfab to ${upgradeVersion}`);
   assert.ok(ok(ROOT, 'status', '--check').includes(`installed: ${upgradeVersion}\n`));
   clean();
-  for (const args of [['status', '--check'], ['pull', '--dry-run'], ['pull']]) {
-    const result = cliIn(source, ...args);
-    assert.equal(result.status, 2, args.join(' '));
-    assert.match(result.stderr, /invalid state path: reserved state path: \.brainfab\/telemetry\/collect\.cjs/);
-    clean();
-  }
+  // FAC-102: the pinned CLI looks for its state in .agent-brain/, which the upgrade moved, so it reports no install
+  // (a pull from it would install its own layout afresh); going back is a Git revert.
+  const pinnedStatus = cliIn(source, 'status', '--check');
+  assert.equal(pinnedStatus.status, 1, pinnedStatus.stderr || pinnedStatus.stdout);
+  assert.match(pinnedStatus.stdout + pinnedStatus.stderr, /not installed/);
+  clean();
 
   gitAt(target, 'revert', '--no-edit', upgrade);
   const restored = () => {
@@ -5252,7 +5260,7 @@ test('Claude-derived installation launchers pin their runtime in source and cons
   }
 });
 
-test('onboard --like only authors in brainfab source; normal pulls distribute the new definition and hook together', () => {
+test('onboard --like only authors in the brainfab source; normal pulls distribute the new definition and hook together', () => {
   const brainfab = brainfabFixture({ pull: true });
   const target = projectFixture();
   const sourceRegistry = path.join(brainfab, 'runtime/telemetry/harnesses.json');
@@ -5261,7 +5269,7 @@ test('onboard --like only authors in brainfab source; normal pulls distribute th
   const args = ['onboard', 'newcli', '--like', 'codex', '--config', '.newcli/hooks.json', '--label', 'New CLI'];
   const refused = cli(brainfab, [...args, '--target', target]);
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /--like is only supported in brainfab source checkout/);
+  assert.match(refused.stderr, /--like is only supported in the brainfab source checkout/);
   assert.equal(fs.readFileSync(sourceRegistry, 'utf8'), initial);
   assert.equal(fs.readFileSync(installedRegistry, 'utf8'), initial);
   const pull = () => cli(brainfab, ['pull', '--target', target]);

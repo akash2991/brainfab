@@ -50,7 +50,7 @@ const path = require('path');
 
 const NAME = /^[A-Z][A-Z0-9]*-\d+-[a-z0-9]+(-[a-z0-9]+)*$/;
 const PERSONA = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const FORBIDDEN_PARENTS = /(^|\/)(\.?herdr|\.claude|\.agents|\.gemini|\.pi|\.hermes|\.brainfab|\.agent-brain)(\/|$)/; // .agent-brain: the pre-5.0.0 name (FAC-102)
+const FORBIDDEN_PARENTS = /(^|\/)(\.?herdr|\.claude|\.agents|\.gemini|\.pi|\.hermes|\.brainfab|\.agent-brain)(\/|$)/; // .agent-brain: the pre-@@RENAME@@ name (FAC-102)
 
 function plan(name, mainCheckout) {
   if (!NAME.test(name)) throw new Error(`"${name}" is not <TICKET>-<slug>, for example ENG-123-login-form (DS2)`);
@@ -94,7 +94,7 @@ function shellQuote(value) {
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
 const SHIM_MARKER = '# brainfab-guard-shim';
-const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): a 4.x shim, removed in 7.0.0
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in @@REMOVE@@
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -153,8 +153,8 @@ function repoKey(root) {
   return fs.realpathSync(path.resolve(root, git(['rev-parse', '--git-common-dir'], root)));
 }
 
-// migration (FAC-102): before 5.0.0 these files were brain-env-*. A repository whose ledger still has the old name keeps
-// both old names, so a 4.x checkout and a 5.x one read the same ledger and take the same lock. Removed in 7.0.0.
+// migration (FAC-102): before @@RENAME@@ these files were brain-env-*. A repository whose ledger still has the old name keeps
+// both old names, so an earlier checkout and a current one read the same ledger and take the same lock. Removed in @@REMOVE@@.
 function envFilePrefix(common) {
   const current = path.join(common, 'brainfab-env-ledger.json');
   return fs.existsSync(current) || !fs.existsSync(path.join(common, 'brain-env-ledger.json')) ? 'brainfab-env' : 'brain-env';
@@ -188,7 +188,7 @@ function writeJson(file, value) {
 
 // Port claims are machine-wide (DS3): two repositories on this machine must not get the same host ports before their
 // containers start. The file lives in the user's home. Its shape is { "<repoKey>": { "<ENV-NAME>": [ports] } }.
-// migration (FAC-102): claims are shared with projects still on 4.x, so the pre-5.0.0 file is used while only it exists.
+// migration (FAC-102): claims are shared with projects still on an earlier version, so the pre-@@RENAME@@ file is used while only it exists.
 function sharedClaims(name) {
   const home = require('os').homedir();
   const current = path.join(home, '.brainfab', name);
@@ -362,7 +362,7 @@ function adminDir(root, worktree) {
 // the directory exists, the checkout there points back to that same registration.
 const MARK = 'brainfab-env-mark';
 const LOCK_PREFIX = 'brainfab-env:';
-// migration (FAC-102): a registration a 4.x spawn made carries these names. Removed in 7.0.0.
+// migration (FAC-102): a registration an earlier spawn made carries these names. Removed in @@REMOVE@@.
 const LEGACY_MARK = 'brain-env-mark';
 const LEGACY_LOCK_PREFIX = 'brain-env:';
 

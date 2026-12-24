@@ -1,6 +1,6 @@
 'use strict';
 
-// Tests for the FAC-102 migration from the pre-5.0.0 agent-brain names to brainfab.
+// Tests for the FAC-102 migration from the pre-@@RENAME@@ agent-brain names to brainfab.
 
 const assert = require('assert/strict');
 const fs = require('fs');
@@ -123,15 +123,15 @@ test('userPath prefers the new location, then an existing old one', () => {
   const legacy = path.join(home, '.agent-brain', 'port-claims.json');
   assert.equal(userPath(current, legacy), current, 'neither exists: the new one');
   write(home, '.agent-brain/port-claims.json', '{}');
-  assert.equal(userPath(current, legacy), legacy, 'only the old one exists: keep sharing it with 4.x');
+  assert.equal(userPath(current, legacy), legacy, 'only the old one exists: keep sharing it with earlier versions');
   write(home, '.brainfab/port-claims.json', '{}');
   assert.equal(userPath(current, legacy), current, 'both exist: the new one');
 });
 
 test('legacyEnvWarnings names each old variable that is set', () => {
   assert.deepEqual(legacyEnvWarnings({ BRAIN_TRACING_ENABLED: 'false', AGENT_BRAIN_TELEMETRY: 'off', BRAINFAB_PR_MAX_LINES: '1' }), [
-    'BRAIN_TRACING_ENABLED is now BRAINFAB_TRACING_ENABLED; the old name stops working in brainfab 6.0.0',
-    'AGENT_BRAIN_TELEMETRY is now BRAINFAB_TELEMETRY; the old name stops working in brainfab 6.0.0',
+    'BRAIN_TRACING_ENABLED is now BRAINFAB_TRACING_ENABLED; the old name stops working in brainfab @@REMOVE@@',
+    'AGENT_BRAIN_TELEMETRY is now BRAINFAB_TELEMETRY; the old name stops working in brainfab @@REMOVE@@',
   ]);
 });
 
@@ -142,7 +142,7 @@ test('envValue prefers the new name and warns once for the old one', () => {
   assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
   assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
   assert.equal(envValue('WIP_ROOTS', {}, warn), undefined);
-  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in brainfab 6.0.0']);
+  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in brainfab @@REMOVE@@']);
 });
 
 test('every legacy command file is a /brain or /brain-status command in a harness folder', () => {

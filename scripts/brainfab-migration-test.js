@@ -1,0 +1,132 @@
+'use strict';
+
+// FAC-102: a project installed by a release named agent-brain (4.0.0 and 5.0.0, whose state is in .agent-brain/) is
+// moved by the next pull and ends up as a fresh install would be. Needs the pinned commits: run in a full checkout.
+
+const assert = require('assert/strict');
+const { execFileSync, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const test = require('node:test');
+
+const ROOT = path.resolve(__dirname, '..');
+const PINS = [['4.0.0', 'a1fa68104851ecf43f82adaa44ce1da5e1e562d5'], ['5.0.0', 'daa72bbeed3fdc14afa7b7110ba4a42723d6d624']];
+const SETTINGS = ['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json'];
+const temps = [];
+test.after(() => { for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true }); });
+
+function tmpDir(name) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `brainfab-migration-${name}-`)));
+  temps.push(dir);
+  return dir;
+}
+
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+
+function project() {
+  const dir = tmpDir('project');
+  git(dir, 'init', '-q', '-b', 'main');
+  return dir;
+}
+
+function run(script, target, home, ...args) {
+  const env = { ...process.env, HOME: home, HERDR_ENV: '0', BRAINFAB_TELEMETRY_DIR: path.join(home, 'telemetry') };
+  for (const key of ['AGENT_BRAIN_TELEMETRY_DIR', 'AGENT_BRAIN_TELEMETRY', 'BRAINFAB_TELEMETRY', 'ORCHESTRATOR_DB']) delete env[key];
+  return spawnSync(process.execPath, [script, ...args, '--target', target], { encoding: 'utf8', env });
+}
+
+function pinnedSource(t, pin, commit) {
+  if (spawnSync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: ROOT }).status !== 0) {
+    t.skip(`requires the ${pin} commit; run in a full checkout`);
+    return null;
+  }
+  const dir = tmpDir(`source-${pin}`);
+  const archive = path.join(dir, 'src.tar');
+  git(ROOT, 'archive', `--output=${archive}`, commit);
+  execFileSync('tar', ['-xf', archive, '-C', dir]);
+  fs.rmSync(archive);
+  return path.join(dir, 'scripts', 'agent-brain.js');
+}
+
+// Every file under dir except .git, as relative path → bytes.
+function tree(dir, skip = () => false) {
+  const out = new Map();
+  for (const rel of fs.readdirSync(dir, { recursive: true }).sort()) {
+    if (rel === '.git' || rel.startsWith(`.git${path.sep}`) || skip(rel)) continue;
+    const file = path.join(dir, rel);
+    if (fs.lstatSync(file).isFile()) out.set(rel, fs.readFileSync(file));
+  }
+  return out;
+}
+
+for (const [pin, commit] of PINS) {
+  test(`a ${pin} install moves to .brainfab/ and matches a fresh install`, t => {
+    const legacyCli = pinnedSource(t, pin, commit);
+    if (!legacyCli) return;
+    const home = tmpDir('home');
+    const target = project();
+    const installed = run(legacyCli, target, home, 'pull');
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.ok(fs.existsSync(path.join(target, '.agent-brain', 'install-state.json')));
+    assert.ok(fs.existsSync(path.join(target, '.claude', 'commands', 'brain.md')));
+    // The orchestrator's record, held open by live sessions, stays where it is.
+    fs.writeFileSync(path.join(target, '.agent-brain', 'orchestrator.db'), 'record');
+    git(target, 'add', '-A', '-f');
+    git(target, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', `install ${pin}`);
+
+    const upgraded = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull');
+    assert.equal(upgraded.status, 0, upgraded.stderr);
+    assert.match(upgraded.stdout, /moved \.agent-brain\/ to \.brainfab\//);
+    assert.match(upgraded.stdout, /orchestrator/);
+    assert.deepEqual(fs.readdirSync(path.join(target, '.agent-brain')), ['orchestrator.db']);
+    for (const rel of SETTINGS) assert.doesNotMatch(fs.readFileSync(path.join(target, rel), 'utf8'), /agent-brain/, rel);
+
+    const fresh = project();
+    const clean = run(path.join(ROOT, 'scripts', 'brainfab.js'), fresh, home, 'pull');
+    assert.equal(clean.status, 0, clean.stderr);
+    const ours = tree(target, rel => rel.startsWith('.agent-brain'));
+    const theirs = tree(fresh);
+    assert.deepEqual([...ours.keys()], [...theirs.keys()], 'the same files');
+    for (const [rel, bytes] of theirs) assert.ok(bytes.equals(ours.get(rel)), `${rel} matches a fresh install`);
+
+    const status = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'status', '--check');
+    assert.equal(status.status, 0, status.stdout + status.stderr);
+  });
+}
+
+test('a pull that refuses after the move puts .agent-brain/ back', t => {
+  const legacyCli = pinnedSource(t, PINS[1][0], PINS[1][1]);
+  if (!legacyCli) return;
+  const home = tmpDir('home');
+  const target = project();
+  assert.equal(run(legacyCli, target, home, 'pull').status, 0);
+  const before = tree(target);
+  // A settings file the pull refuses to merge, checked only after the move.
+  fs.writeFileSync(path.join(target, '.pi', 'settings.json'), '{"extensions": {}}');
+  const refused = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull');
+  assert.notEqual(refused.status, 0);
+  assert.equal(fs.existsSync(path.join(target, '.brainfab')), false);
+  const after = tree(target);
+  after.delete(path.join('.pi', 'settings.json'));
+  before.delete(path.join('.pi', 'settings.json'));
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  for (const [rel, bytes] of before) assert.ok(bytes.equals(after.get(rel)), `${rel} is restored`);
+});
+
+test('a dry run on an agent-brain install changes nothing and reports the move', t => {
+  const legacyCli = pinnedSource(t, PINS[1][0], PINS[1][1]);
+  if (!legacyCli) return;
+  const home = tmpDir('home');
+  const target = project();
+  assert.equal(run(legacyCli, target, home, 'pull').status, 0);
+  const before = tree(target);
+  const dry = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull', '--dry-run');
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /would move \.agent-brain\/ to \.brainfab\//);
+  const after = tree(target);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  for (const [rel, bytes] of before) assert.ok(bytes.equals(after.get(rel)), rel);
+  const status = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'status', '--check');
+  assert.equal(status.status, 1);
+});

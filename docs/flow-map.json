@@ -1091,7 +1091,8 @@
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
-        ]
+        ],
+        ["Move an old record into .brainfab/ once no orchestrator, tab or probe is live", "det", "skills/orchestrator/scripts/orchestrator.js", ""]
       ]
     },
     {
@@ -1217,7 +1218,9 @@
           "det",
           "scripts/brainfab.js",
           ""
-        ]
+        ],
+        ["Move an install made before the rename from its old folder into .brainfab/, rewriting its hook registrations; undone if the pull then refuses", "det", "scripts/lib/legacy-names.js", ""],
+        ["Check that brainfab is the only name, outside the listed exceptions", "det", "scripts/validate-names.js", ""]
       ]
     },
     {

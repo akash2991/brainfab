@@ -320,7 +320,7 @@ function createController(pi, options = {}) {
     flow.acknowledgeSession?.(nativeId(ctx));
     // Consume startup lineage in this adapter. Only a freshly bound tool call
     // may propagate another nonce; descendants must not reuse a grandparent's.
-    if (!options.flow) delete process.env.BRAINFAB_TRACE_LAUNCH_ID;
+    if (!options.flow) { delete process.env.BRAINFAB_TRACE_LAUNCH_ID; delete process.env.BRAIN_TRACE_LAUNCH_ID; } // FAC-102: and its pre-@@RENAME@@ name
     if (flow.readObservation && !roots.size) {
       // No transcript replay. Retry only captures named by our private metadata
       // index, with their original owner, grant and revision after restart.

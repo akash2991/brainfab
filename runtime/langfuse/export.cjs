@@ -33,7 +33,7 @@ const OUTBOX_SLOT = '.outbox-v1.tmp';
 // never eviction that could authorize an obsolete replay.
 const REVISION_LIMIT = 16384;
 const REVISION_BYTES = 4 * 1024 * 1024;
-// Shared with projects still on 4.x, so never moved: the new folder when it exists, otherwise the pre-5.0.0 one when
+// Shared with projects still on an earlier version, so never moved: the new folder when it exists, otherwise the pre-@@RENAME@@ one when
 // that exists (migration, FAC-102), otherwise the new one.
 const preferExisting = (current, legacy) => (fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy);
 const defaultStateDir = () => preferExisting(path.join(os.homedir(), '.local', 'state', 'brainfab', 'langfuse'),
@@ -340,7 +340,7 @@ function loadCredentials({ env = process.env, home = os.homedir(), agentDir = pa
       return validateCredentials({ publicKey: env.LANGFUSE_PUBLIC_KEY, secretKey: env.LANGFUSE_SECRET_KEY, baseUrl: env.LANGFUSE_BASE_URL });
     }
     const candidates = configPath ? [configPath] : [path.join(home, '.config', 'brainfab', 'langfuse.json'),
-      path.join(home, '.config', 'agent-brain', 'langfuse.json') /* migration (FAC-102): pre-5.0.0 location */, path.join(agentDir, 'langfuse.json')];
+      path.join(home, '.config', 'agent-brain', 'langfuse.json') /* migration (FAC-102): pre-@@RENAME@@ location */, path.join(agentDir, 'langfuse.json')];
     for (const file of candidates) {
       let bytes;
       try { bytes = privateRead(file, 8192); }

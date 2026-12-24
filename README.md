@@ -1,12 +1,12 @@
 # Brainfab
 
-A fork of [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) used as the base of one engineer's own brainfab: the upstream skills and personas, plus more personas, more skills, the conventions, and the way of working that every project brainfab runs into follows.
+Brainfab is one engineer's software factory for coding agents: personas, skills, conventions, and the way of working that every project it is installed in follows. It began as a fork of [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) and keeps its skills, adding more personas, more skills, and the conventions.
 
 ```
-you ──▶ /brainfab [persona] [request]     the main agent adopts one persona, declares
+you ──▶ /brainfab [persona] [request]   the main agent adopts one persona, declares
                                         persona · skills · tools · model · harness · effort,
                                         and starts subagents for long-running work
-you ──▶ /brainfab-status                   who is running what, on which model
+you ──▶ /brainfab-status                who is running what, on which model
 you ──▶ /orchestrator [request]         optional: one agent that never works itself and hands
                                         each request to a new, resumed, or running worker tab
 ```
@@ -24,17 +24,18 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 | `docs/` | skill and persona anatomies, per-tool setup guides |
 | `evals/` | trigger and routing evals for every skill |
 
-## Use it
+## Install
 
-Run this **inside the repository that wants brainfab** (Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+; npm and Git):
+In the repository that should use brainfab (Node.js 22.15+, npm, Git):
 
 ```bash
 npx brainfab pull
 ```
 
-Run it again to pull updates; add `--dry-run` to preview them, or run `npx brainfab status` to check the installed version. If Brainfab is already installed locally with npm, `npx` uses that copy; update the dependency to pull a newer brainfab. The `brainfab` command remains available as an alias. If the npm release is not yet available, use `npx --yes --package=github:akash2991/brainfab#main brainfab pull`. The command installs the selected skills, personas, references, templates, project instructions, and `/brainfab` commands. Brainfab-owned files are replaced from this repo. Only the `## This project` section of an existing `AGENTS.md` is preserved; the shared instructions are updated. Use Git for history and rollback—no backups are created. Nothing is pushed into consuming repos or written to global tool configuration.
+That installs the skills, personas, references, templates, project instructions, and the `/brainfab` commands. Run it again to update, with `--dry-run` to preview; `npx brainfab status` shows the installed version. Brainfab's own files are replaced on every pull; only the `## This project` section of your `AGENTS.md` is kept. There are no backups: review and revert with Git.
 
-See [Pull installation](docs/pull-install.md) for version pinning, update behavior, and installing from a local checkout. Start a new agent session with `/brainfab`; host details are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md). The upstream skills-only/plugin approach remains available in [Getting Started](docs/getting-started.md).
+<!-- FAC-102: the migration note names the old folder and command so readers recognize them. -->
+An install made before brainfab @@RENAME@@ (with an `.agent-brain/` folder and the `agent-brain` command) moves to `.brainfab/` on its next pull; restart the agent sessions in that project afterwards. Details, version pinning, and installing from a checkout: [Pull installation](docs/pull-install.md). Then start a session with `/brainfab`; host notes are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md).
 
 ## Change it
 

@@ -196,7 +196,8 @@ function render() {
   const scopedPath = page;
   if (!snap && (!prompts || scope!=='all')) { document.getElementById('view').textContent='Resolving factory scope…'; return; }
   if (snap && scope!=='all' && !snap.factories.some(f=>f.id===scope)) {
-    const brainfab = snap.factories.find(f=>f.brainfab && f.id==='brainfab');
+    // FAC-102: brainfab's factory id is its folder's name, agent-skills until the folder is renamed.
+    const brainfab = snap.factories.find(f=>f.brainfab && (f.id==='brainfab' || f.id==='agent-skills'));
     if (brainfab && /^brainfab$/i.test(scope)) {
       location.replace(location.hash.replace(/^#\/[^/]+/, '#/'+brainfab.id));
       return;

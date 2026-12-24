@@ -4,7 +4,8 @@
 // Shared by context, pane and subprocess helpers. An explicit invalid/expired
 // actor never falls back to ambient state or another native session.
 function resolveActor(flow, explicit, env = process.env) {
-  const nonce = explicit === undefined ? env.BRAINFAB_TRACE_LAUNCH_ID : explicit;
+  // migration (FAC-102): BRAIN_TRACE_LAUNCH_ID from a launcher still running pre-@@RENAME@@ code.
+  const nonce = explicit === undefined ? env.BRAINFAB_TRACE_LAUNCH_ID || env.BRAIN_TRACE_LAUNCH_ID : explicit;
   if (!/^[a-zA-Z0-9_-]{32,128}$/.test(nonce || '')) throw new Error('Exact brainfab actor capability required.');
   // Explicit actors are tool-minted capabilities, not arbitrary child launch
   // nonces. Ambient Pi callers also retain the older exact store binding API.

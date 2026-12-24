@@ -35,7 +35,7 @@ function history(db, sessions) {
   return { workers, handoffs };
 }
 function collect(factory, live) {
-  // A factory on 4.x, or one whose record waits for `migrate-db`, keeps it in .agent-brain/ (migration, FAC-102).
+  // A factory on an earlier version, or one whose record waits for `migrate-db`, keeps it in .agent-brain/ (migration, FAC-102).
   const file = userPath(path.join(factory.root, '.brainfab', 'orchestrator.db'), path.join(factory.root, '.agent-brain', 'orchestrator.db'));
   if (!fs.existsSync(file)) return { present: false, sessions: [], decisions: [] };
   const { DatabaseSync } = require('node:sqlite');

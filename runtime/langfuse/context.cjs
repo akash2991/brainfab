@@ -722,8 +722,8 @@ class ContextStore {
   }
 }
 
-// The tracing state is shared with projects still on 4.x, so it is never moved: the new folder when it exists, otherwise
-// the pre-5.0.0 one when that exists (migration, FAC-102), otherwise the new one.
+// The tracing state is shared with projects still on an earlier version, so it is never moved: the new folder when it exists, otherwise
+// the pre-@@RENAME@@ one when that exists (migration, FAC-102), otherwise the new one.
 function defaultTracingState(home = os.homedir()) {
   const current = path.join(home, '.cache', 'brainfab', 'tracing-state');
   const legacy = path.join(home, '.cache', 'agent-brain', 'tracing-state');

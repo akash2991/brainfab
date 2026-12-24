@@ -1,6 +1,6 @@
 'use strict';
 
-// Migration code (FAC-102): the product was called agent-brain before 5.0.0 and is now brainfab.
+// Migration code (FAC-102): the product was called agent-brain before @@RENAME@@ and is now brainfab.
 // This is the only module that may spell the old names. Every old name below exists to find and move what an
 // earlier install left behind, never to write it again. The whole module is removed in 6.0.0.
 
@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const STATE_DIR = '.brainfab';
-const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-5.0.0 project state folder
+const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-@@RENAME@@ project state folder
 // The orchestrator's record can be open in live sessions. A pull never moves it; `orchestrator.js migrate-db` does,
 // when no session is live. These are the record's files: the database, its WAL and shared-memory files, and the
 // Claude settings the orchestrator writes beside it.
@@ -26,6 +26,8 @@ const LEGACY = Object.freeze({
   claudeTracingHook: 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"',
   guardBin: '.agent-brain/guard/bin',
   shimMarker: '# agent-brain-guard-shim',
+  telemetryMarker: ': agent-brain-telemetry:', telemetryPath: '.agent-brain/telemetry/', agyTelemetryHook: 'agent-brain-telemetry',
+  piTelemetryExtension: '../.agent-brain/telemetry/pi.cjs',
   bin: 'agent-brain',
 });
 
@@ -38,6 +40,9 @@ const LEGACY_COMMAND_FILES = Object.freeze([
   '.gemini/commands/brain.toml', '.gemini/commands/brain-status.toml',
   'commands/brain.toml', 'commands/brain-status.toml',
 ]);
+
+// Installed files whose names changed: a pre-@@RENAME@@ state lists them (under the moved folder), and a pull prunes them.
+const LEGACY_INSTALLED_FILES = Object.freeze(['.brainfab/observability/brain-trace.cjs']);
 
 function lstatIfPresent(file) {
   try { return fs.lstatSync(file); }
@@ -71,6 +76,30 @@ function upgradeState(state) {
     ...(brain ? { brainfab: brain } : {}),
     files: state.files.map(entry => (entry && typeof entry.path === 'string' ? { ...entry, path: renamePrefix(entry.path) } : entry)),
   };
+}
+
+// A telemetry hook command a pre-@@RENAME@@ pull wrote, spelled as this release writes it, so that the installer
+// recognizes it as its own and replaces it in place (Codex keys its approvals by position).
+function upgradeTelemetryCommand(command) {
+  if (typeof command !== 'string') return command;
+  return command.replaceAll(LEGACY.telemetryMarker, ': brainfab-telemetry:').replaceAll(LEGACY.telemetryPath, `${STATE_DIR}/telemetry/`);
+}
+
+// Lines the template seeded into a project's "## This project" section that name the old commands. The project owns
+// that section, so only these exact lines change, each to its successor.
+const LEGACY_PROJECT_LINES = Object.freeze([
+  ['- `/brain [persona] [request]` starts a session in a persona; `/brain-status` shows who is running what; `/orchestrator [request]` makes the session the project\'s orchestrator.',
+    '- `/brainfab [persona] [request]` starts a session in a persona; `/brainfab-status` shows who is running what; `/orchestrator [request]` makes the session the project\'s orchestrator.'],
+  ['- `/brain [persona] [request]` starts a session in a persona; `/brain-status` shows who is running what.',
+    '- `/brainfab [persona] [request]` starts a session in a persona; `/brainfab-status` shows who is running what.'],
+]);
+
+function upgradeProjectSection(text) {
+  return text.split(/(?<=\n)/).map(line => {
+    const body = line.replace(/\r?\n$/, '');
+    const hit = LEGACY_PROJECT_LINES.find(([old]) => old === body);
+    return hit ? hit[1] + line.slice(body.length) : line;
+  }).join('');
 }
 
 function upgradeTracing(marker) {
@@ -144,12 +173,12 @@ function orchestratorNote(kept) {
 }
 
 // User-level paths (~/.cache, ~/.config, ~/.local/state, ~/.brainfab, <git common dir>/brainfab) are shared with
-// projects still on 4.x, so they are never moved. Each reader resolves its own path: the new one when it exists,
+// projects still on an earlier version, so they are never moved. Each reader resolves its own path: the new one when it exists,
 // otherwise the old one when that exists, otherwise the new one. That rule is inlined where installed code needs
 // it, because runtime/ and skills/ files run without scripts/lib. This is the shared form for scripts/.
 function userPath(current, legacy) {
   if (lstatIfPresent(current)) return current;
-  if (legacy && lstatIfPresent(legacy)) return legacy; // migration: pre-5.0.0 location
+  if (legacy && lstatIfPresent(legacy)) return legacy; // migration: pre-@@RENAME@@ location
   return current;
 }
 
@@ -166,22 +195,23 @@ const LEGACY_ENV_NAMES = Object.freeze({
 // One line per old name that is set, for the CLI to print.
 function legacyEnvWarnings(env = process.env) {
   return Object.entries(LEGACY_ENV_NAMES).filter(([old]) => env[old] !== undefined)
-    .map(([old, now]) => `${old} is now ${now}; the old name stops working in brainfab 6.0.0`);
+    .map(([old, now]) => `${old} is now ${now}; the old name stops working in brainfab @@REMOVE@@`);
 }
 
 const warned = new Set();
 function envValue(suffix, env = process.env, warn = message => process.stderr.write(`${message}\n`)) {
   const current = env[`BRAINFAB_${suffix}`];
   if (current !== undefined) return current;
-  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-5.0.0 name
+  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-@@RENAME@@ name
   if (legacy !== undefined && !warned.has(suffix)) {
     warned.add(suffix);
-    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab 6.0.0`);
+    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab @@REMOVE@@`);
   }
   return legacy;
 }
 
 module.exports = {
-  STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, ORCHESTRATOR_RECORD,
+  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES,
+  STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES, ORCHESTRATOR_RECORD,
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, LEGACY_ENV_NAMES, legacyEnvWarnings,
 };

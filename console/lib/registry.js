@@ -14,7 +14,7 @@ const home = () => process.env.CONSOLE_HOME || userPath(path.join(os.homedir(), 
 const file = () => path.join(home(), 'factories.json');
 
 function load() {
-  // migration (FAC-102): a registry written before 5.0.0 marks the brainfab source with `brain`.
+  // migration (FAC-102): a registry written before @@RENAME@@ marks the brainfab source with `brain`.
   const normalize = f => (f && f.brain !== undefined && f.brainfab === undefined ? (({ brain, ...rest }) => ({ ...rest, brainfab: brain }))(f) : f);
   try { return (JSON.parse(fs.readFileSync(file(), 'utf8')).factories || []).map(normalize); } catch (e) {
     if (e.code === 'ENOENT') return [];

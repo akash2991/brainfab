@@ -496,7 +496,9 @@ function createFlow(options = {}) {
     reserve([[file, envelope]]);
     writeFile(file, envelope);
   });
-  const inboundIdentity = env.BRAINFAB_TRACE_LAUNCH_ID ? { nonce: env.BRAINFAB_TRACE_LAUNCH_ID }
+  // migration (FAC-102): a launcher still running pre-@@RENAME@@ code passes BRAIN_TRACE_LAUNCH_ID.
+  const inboundLaunch = env.BRAINFAB_TRACE_LAUNCH_ID || env.BRAIN_TRACE_LAUNCH_ID;
+  const inboundIdentity = inboundLaunch ? { nonce: inboundLaunch }
     : env.PI_SUBAGENT_ID ? { launchId: env.PI_SUBAGENT_ID }
       : env.PI_SUBAGENT_SESSION ? { sessionFile: env.PI_SUBAGENT_SESSION } : null;
 

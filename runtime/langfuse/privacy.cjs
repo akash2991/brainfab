@@ -268,7 +268,7 @@ function projectContent(value, options = {}) {
       if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) contentFailure('unsupported');
       const safeKey = array ? key : text(key);
       if (!array && (Object.hasOwn(result, safeKey) || ['__proto__', 'prototype', 'constructor'].includes(safeKey))) contentFailure('unsupported');
-      if (credentialKey(key) || (/^BRAIN(?:FAB)?_TRACE_LAUNCH_ID$/i.test(key) /* BRAIN_: pre-5.0.0 name (FAC-102) */
+      if (credentialKey(key) || (/^BRAIN(?:FAB)?_TRACE_LAUNCH_ID$/i.test(key) /* BRAIN_: pre-@@RENAME@@ name (FAC-102) */
         && typeof descriptor.value === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(descriptor.value))) { result[safeKey] = REDACTED; redacted = true; }
       else result[safeKey] = visit(descriptor.value, depth + 1);
     }

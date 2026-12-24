@@ -67,7 +67,7 @@
   ],
   "scripts": {
     "build": "node scripts/build-brainfab.js",
-    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/langfuse-test.js scripts/langfuse-audit-test.js",
+    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js scripts/langfuse-test.js scripts/langfuse-audit-test.js",
     "test:langfuse-runtime": "node --test scripts/langfuse-runtime-*-test.js",
     "audit:langfuse": "node scripts/langfuse-audit.js",
     "test:langfuse-native": "node --test scripts/langfuse-native-test.js"

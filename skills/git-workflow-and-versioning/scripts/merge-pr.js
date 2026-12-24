@@ -17,7 +17,7 @@ const { ticketSource, parseBlastRadius, headerFields } = require('./brainfab-git
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
 const SHIM_MARKER = '# brainfab-guard-shim';
-const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): a 4.x shim, removed in 7.0.0
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in @@REMOVE@@
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -338,7 +338,7 @@ function pendingTeardown(branch, cwd, mergedHead) {
   const path = require('path');
   const run = args => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   let ledger;
-  // migration (FAC-102): agent-env's rule. The ledger keeps its pre-5.0.0 name while only that one exists. Removed in 7.0.0.
+  // migration (FAC-102): agent-env's rule. The ledger keeps its pre-@@RENAME@@ name while only that one exists. Removed in @@REMOVE@@.
   const common = path.resolve(cwd, run(['rev-parse', '--git-common-dir']));
   const ledgerName = fs.existsSync(path.join(common, 'brainfab-env-ledger.json')) || !fs.existsSync(path.join(common, 'brain-env-ledger.json'))
     ? 'brainfab-env-ledger.json' : 'brain-env-ledger.json';

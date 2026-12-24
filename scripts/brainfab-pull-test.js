@@ -107,7 +107,7 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
   assert.match(fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8'), /\.agents\/skills\//);
 
   const firstState = state(target);
-  assert.equal(firstState.schema, 1);
+  assert.equal(firstState.schema, 2);
   assert.ok(firstState.files.length > 50);
   assert.ok(firstState.files.every(f => /^[a-f0-9]{64}$/.test(f.sha256) && ['0644', '0755'].includes(f.mode)));
   const executableScript = firstState.files.find(f => f.path === '.agents/skills/development-setup/scripts/ios-eas-build.sh');

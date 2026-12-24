@@ -61,7 +61,7 @@ if (process.argv[2] === '--worker') {
       // A child launched by the recovered, still-provisional actor is itself
       // exactly identified. Its direct descendant exercises the inherited
       // parent path as well as a deferred exact-launch path.
-      store.createLaunch(child, { launchId: `brainfab:pi:${f.grandSession}` });
+      store.createLaunch(child, { launchId: `brain:pi:${f.grandSession}` });
       const nested = createFlow({ harness: 'pi', stateDir: f.stateDir, cwd: f.cwd, env: {}, flushOutbox: delivery });
       const grandchild = nested.begin({ cwd: f.cwd, nativeSessionId: f.grandSession, reuseSession: true });
       const leaf = nested.begin({ cwd: f.cwd, nativeSessionId: f.leafSession, parent: grandchild, reuseSession: true });

@@ -54,7 +54,7 @@ const HARNESSES = {
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
 const SHIM_MARKER = '# brainfab-guard-shim';
-const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): a 4.x shim, removed in 7.0.0
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in @@REMOVE@@
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -168,7 +168,7 @@ function safeName(branch) {
 
 function stateDir(root) {
   const common = path.resolve(root, git(['rev-parse', '--git-common-dir'], root));
-  // migration (FAC-102): state a 4.x sync wrote stays where it is while only that folder exists. Removed in 7.0.0.
+  // migration (FAC-102): state an earlier sync wrote stays where it is while only that folder exists. Removed in @@REMOVE@@.
   const current = path.join(common, 'brainfab', 'artifact-sync');
   const legacy = path.join(common, 'agent-brain', 'artifact-sync');
   return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
@@ -324,7 +324,7 @@ function currentScope(root, expected) {
 }
 
 function checkoutTarget(cwd, env, expected) {
-  if (env[ENV_FLAG] || env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102): a 4.x sync agent */) return { skip: 'this is the sync agent' };
+  if (env[ENV_FLAG] || env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102): an earlier sync agent */) return { skip: 'this is the sync agent' };
   const root = tryGit(['rev-parse', '--show-toplevel'], cwd);
   if (!root) return { skip: 'not a git repository' };
   const branch = tryGit(['branch', '--show-current'], root);

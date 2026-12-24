@@ -7,6 +7,7 @@ const {displayName,grading}=require('../lib/collect/maintenance');
 test('display alias leaves registered identity and consumer names intact',()=>{
   const project=Object.freeze({id:'brainfab',name:'brainfab'});
   assert.equal(displayName(project),'Brainfab');
+  assert.equal(displayName({id:'agent-skills',name:'agent-skills'}),'Brainfab'); // FAC-102: the folder's name until it is renamed
   assert.equal(displayName({id:'other',name:'Example'}),'Example');
 });
 test('grades exclude raw evidence, inconsistent summaries and links',t=>{

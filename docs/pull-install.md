@@ -6,13 +6,26 @@ From the **consuming repository's root**, run:
 npx brainfab pull
 ```
 
-Requires Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+, plus npm/npx and Git. Review the package source before running it. Pin an npm release with `npx brainfab@2.3.0 pull`. To keep the CLI as a project dev dependency, run `npm install --save-dev brainfab`, then `npx brainfab pull`; npm install alone does not run a pull. `npx` uses the local copy when present, so update the dependency to pull a newer release. The `brainfab` bin remains available; for a reviewed GitHub revision, use `npx --yes --package=github:akash2991/brainfab#<revision> brainfab pull`. Rerun the command to update; brainfab itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
+Requires Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+, plus npm/npx and Git. Review the package source before running it. Pin an npm release with `npx brainfab@2.3.0 pull`. To keep the CLI as a project dev dependency, run `npm install --save-dev brainfab`, then `npx brainfab pull`; npm install alone does not run a pull. `npx` uses the local copy when present, so update the dependency to pull a newer release. For a reviewed GitHub revision, use `npx --yes --package=github:akash2991/brainfab#<revision> brainfab pull`. Rerun the command to update; brainfab itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
 
 Preview without changing files:
 
 ```bash
 npx brainfab pull --dry-run
 ```
+
+## Moving an install made before the rename
+
+<!-- FAC-102: this section names the old folder, command and variables so that readers recognize them. -->
+Before @@RENAME@@, brainfab was published as agent-brain: its state was in `.agent-brain/`, its command was `agent-brain`, its slash commands were `/brain` and `/brain-status`, and its variables began `BRAIN_` or `AGENT_BRAIN_`. The first pull with @@RENAME@@ or later moves the install:
+
+- `.agent-brain/` becomes `.brainfab/`, and the hooks, Pi extensions, guard shims and Antigravity keys registered in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` and `.pi/settings.json` are rewritten in place. A project's own hooks keep their places. Codex asks again to approve the rewritten telemetry hooks.
+- `/brain` and `/brain-status` are removed; `/brainfab` and `/brainfab-status` replace them. The template's line naming them in `## This project` is updated; the rest of that section is untouched.
+- The orchestrator's record (`orchestrator.db` and its companions) stays in `.agent-brain/`, because running sessions hold it open, and is still found there. When no orchestrator or worker is running, move it with the orchestrator skill's `migrate-db` (`node .claude/skills/orchestrator/scripts/orchestrator.js migrate-db`, or the `.agents/skills/` copy); it refuses while the project has an owner or a session with a tab.
+- Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved: projects still on an earlier version share them. brainfab keeps using them where they exist.
+- `agent-brain` still runs brainfab, and the old variables still work, each with a warning, until @@REMOVE@@.
+
+`pull --dry-run` shows the move without making it. If the pull then refuses, the move is undone. Restart agent sessions running in the project afterwards: they hold the old hook paths. If Langfuse tracing is on, run `npx brainfab pull --langfuse` once to register the new bootstrap. Commit the move on its own; `git revert` of that commit brings `.agent-brain/` back. A CLI from before @@RENAME@@ does not find the moved install and reports none, so pin `status --check` in CI to the same release as `pull`.
 
 ## Versions, drift, and the changelog
 
@@ -40,7 +53,7 @@ changes since 1.2.0:
 
 `pull` and `pull --dry-run` open with the same comparison (`brainfab: 1.2.0 → 1.4.1 (minor)`) and the changelog sections in between. If the older CLI can read the installed state, it reports `(downgrade)` and lists what it removes, as does `status`; the list comes from the installed changelog, so when that file was edited or deleted the command says it cannot list the removals instead. An install made before brainfab had versions shows as `unversioned`; the next pull gives it one. A brainfab older than 1.0.0 does not know the installed changelog and refuses to pull over a 1.0.0 or later install; to go back that far, revert the pull in Git.
 
-**Upgrading from any release `brain-v2.0.0` through `brain-v3.0.0` to 4.0.0:** update CI and scheduled `brainfab status --check` to the same reviewed 4.0.0 revision used for `pull`. Tests against each of those ten releases verify that their `status --check`, `pull --dry-run`, and `pull` reject the new `.brainfab/telemetry/` paths before comparing versions. Changing the check pin is part of the upgrade, not a rollback.
+**Upgrading from any release `brain-v2.0.0` through `brain-v3.0.0` to 4.0.0:** update CI and scheduled `brainfab status --check` to the same reviewed 4.0.0 revision used for `pull`. Tests against each of those ten releases verify that their `status --check`, `pull --dry-run`, and `pull` reject the new telemetry paths before comparing versions. Changing the check pin is part of the upgrade, not a rollback.
 
 **Recovering a recorded telemetry install:** if the installed registry is missing, malformed, unsafe to read, or no longer matches install state, pull and dry-run stop before writing. Restore the exact `.brainfab/telemetry/harnesses.json` from the project's last good install, then retry. An interrupted upgrade can leave a new registry on disk while install state still records the previous release; in that case restore the registry that matches the recorded state, not the pending upgrade. Reconcile any other partial changes against the last good install before retrying. The prior registry is needed to find retired hooks that can still run. Do not delete install state or substitute the incoming registry to get past the check. A first install or a 2.x upgrade without a prior telemetry registry does not need this recovery.
 

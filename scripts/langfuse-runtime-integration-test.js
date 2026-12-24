@@ -57,7 +57,7 @@ test('Claude adapter uses real context/privacy/flow for exact native child linea
   assert.ok(records.some(record => record.context.persona === 'backend-engineer' && record.context.ticketId === 'TEST-17'));
 });
 
-test('real flow distinguishes skill expansion from brainfab command, and detects an interrupted unidentified second prompt', async t => {
+test('real flow distinguishes skill expansion from the brainfab command, and detects an interrupted unidentified second prompt', async t => {
   const { records, hook } = fixture(t);
   await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'brainfab', command_args: 'backend-engineer TEST-17' });
   await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'coding-standards' });

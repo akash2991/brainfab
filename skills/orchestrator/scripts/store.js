@@ -431,7 +431,9 @@ function pendingOf(row) {
 
 // Persona setup stays in the queue until settlement, but it is not an
 // assignment and has no receipt in the worker's prompt, just like a probe.
-const isWorkTurn = entry => !entry.probe && !entry.text.startsWith('/brainfab ');
+// The launch command a worker opens with. FAC-102: a record written before @@RENAME@@ holds it as /brain.
+const isLaunchCommand = text => /^\/brain(?:fab)? /.test(text);
+const isWorkTurn = entry => !entry.probe && !isLaunchCommand(entry.text);
 
 // Called under the report write lock. A report may cover the matching
 // sending turn, but never a held tail or an uncertain submission. Once the
@@ -623,6 +625,7 @@ function recordHookEvent(db, sessionId, event) {
 }
 
 module.exports = {
+  isLaunchCommand,
   loadSqlite, open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot, routingMatches, queueMatches,
   addEvent, recordTabTicket, assignedTabTicket, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor,
   recentPrompts, promptCount, recentEvents, recordHookEvent,

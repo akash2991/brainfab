@@ -35,6 +35,7 @@ docs/            anatomies and per-tool setup guides
 | Reference links | `node scripts/validate-reference-links.js` |
 | Command parity across tools | `node scripts/validate-commands.js` |
 | Models and the artifact map are config, never prose | `node scripts/validate-models.js` |
+| brainfab is the only name for the product (exceptions listed in the script) | `node scripts/validate-names.js` |
 | Artifacts due for a sync on this branch (`documentation` W12) | `node skills/documentation/scripts/artifact-sync.js due` |
 | Trigger and routing evals | `node scripts/run-evals.js --min-rank1 80` |
 | Brainfab version and changelog | `node scripts/validate-changelog.js --base origin/main` |
@@ -67,7 +68,7 @@ A changelog section is `## X.Y.Z - YYYY-MM-DD`, then entries under `### Added`, 
 
 ## Mandatory double-pass PR review
 
-This gate applies to brainfab repository itself, not automatically to projects consuming it. Changes here can propagate to every repository that installs or updates from brainfab, so every change—including documentation and instruction changes—must follow this workflow:
+This gate applies to the brainfab repository itself, not automatically to projects consuming it. Changes here can propagate to every repository that installs or updates from brainfab, so every change—including documentation and instruction changes—must follow this workflow:
 
 1. **Raise the PR.** The authoring agent opens a PR with the changes and verification evidence.
 2. **Two independent review passes.** Two separate, fresh agent instances review the same PR revision independently: one for each entry under `independent` in [models.json](models.json), on its harness, model, and effort. Neither reviewer is the author, and neither receives the other's findings before submitting its own. Each submits its findings on the PR, including an explicit no-findings result when applicable.
