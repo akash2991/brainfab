@@ -2,10 +2,15 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 2.3.2 - 2026-12-24
+## 2.4.1 - 2026-12-24
 
 ### Changed
 - FAC-97 — The `github` skill's `mcp.json` reads the `gh` CLI login when the server connects (`headersHelper` for Claude Code, `bearerToken: "!gh auth token --hostname github.com"` for Pi), so no token is stored and an unset `GITHUB_PAT` no longer sends an empty `Bearer ` header (HTTP 400). `references/tool-auth.md` makes this the default, keeps `GITHUB_PAT` as the fallback, and says worktrees need the servers in the tool's user-level config. If `gh` is missing or logged out, the server fails to connect with a clear error instead. The full entry is in `references/tool-auth.md`; existing project configs are not rewritten, so copy it from there to adopt it.
+
+## 2.4.0 - 2026-12-24
+
+### Added
+- FAC-73 — `/orchestrator` can prepare an owner-approved Sheprd schedule, with a configurable 10-minute default and pause/resume/status. It posts a read-only digest to the exact Pi chat and requests worker updates on natural turns without waking workers or their children.
 
 ## 2.3.1 - 2026-12-24
 
