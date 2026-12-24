@@ -42,7 +42,7 @@ jobs:
           node --test scripts/agent-brain-pull-test.js
           node --test scripts/brain-version-test.js
           node --test scripts/validate-agents-test.js
-          node --test scripts/git-workflow-scripts-test.js
+          node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js
           node --test scripts/flow-map-test.js
           node --test scripts/linear-status-test.js
           node --test scripts/agent-env-test.js

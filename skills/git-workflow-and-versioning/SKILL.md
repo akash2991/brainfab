@@ -1,6 +1,6 @@
 ---
 name: git-workflow-and-versioning
-description: Rules for commits, branches, pull requests, and merging — always raise a PR and never merge directly, never hold a PR for a security audit, regular merge commit versus squash (conflict flagged), delete remote and local branches, small working commits that never break the app, commit messages carrying model, thinking effort, harness, and ticket id, branch-per-ticket naming, PR template, every PR's blast radius deciding its review and who merges, PR size limits (~400 lines / 10 files), main always releasable, and the changelog line per merged task. Use when you commit, branch, open, update, or merge a PR, or write a commit message — even for a one-line change or "just push it". Use when making any code change, resolving conflicts, splitting uncommitted work in a messy working tree into clean atomic commits, pushing to a remote, or when you need to organize work across multiple parallel streams. Use when cutting, tagging, or versioning a release, choosing a semantic version bump, or writing a changelog.
+description: Rules for commits, branches, pull requests, and merging — always raise a PR and never merge directly, never hold a PR for a security audit, regular merge commit versus squash (conflict flagged), delete remote and local branches, small working commits that never break the app, commit messages carrying model, thinking effort, harness, and ticket id, branch-per-ticket naming, PR template, every PR's blast radius deciding its review and who merges, PR size (~400 lines / 10 logical files), main always releasable, and the changelog line per merged task. Use when you commit, branch, open, update, or merge a PR, or write a commit message — even for a one-line change or "just push it". Use when making any code change, resolving conflicts, splitting uncommitted work in a messy working tree into clean atomic commits, pushing to a remote, or when you need to organize work across multiple parallel streams. Use when cutting, tagging, or versioning a release, choosing a semantic version bump, or writing a changelog.
 category: delivery
 ---
 
@@ -108,7 +108,7 @@ main ──●──●──●──●──●──●──●──●─
 | P8 | **Always raise a PR; never merge directly.** There is no direct-merge exception for small changes. Review follows the PR's blast radius (P17); a ticket may ask for review on any PR. Human approval is never required unless the ticket asks for it. |
 | P9 | **Never hold a PR for a security audit; the audit is a later ticket / next requirement.** |
 | P10 | **Every task ships through a pull request with the PR template; a reviewed PR merges only on the code reviewer's approval of its head; every review comment is resolved by a commit or an explained reply.** |
-| P11 | **A PR is never held open to grow.** Open it ready for review, never as a draft, when the first verifiable slice is ready and you have run it; at roughly **400 changed lines or 10 files, split it** — land the mechanical part, the contract, or the flagged-off skeleton first. A long-lived branch is a merge conflict accruing interest. |
+| P11 | **A PR is never held open to grow.** Open it ready for review, never as a draft, when the first verifiable slice is ready and you have run it; at roughly **400 changed lines or 10 logical files, split it** — land the mechanical part, the contract, or the flagged-off skeleton first. A long-lived branch is a merge conflict accruing interest. |
 | P12 | **Only a change that is deployable on its own merges**; `main` is always releasable. |
 | P13 | **Every merged task adds a changelog line** (global and per service), written in the same change while the impact is fresh. |
 | P14 | Reviewers create Linear issues for findings and comment on the PR while it is open. |
@@ -143,6 +143,8 @@ main ──●──●──●──●──●──●──●──●─
 ## Enforced by script
 
 P2, P3, P5, P10, P11, P13, and P17 are checked by `scripts/brain-git-check.js` instead of by memory; P7, P8, P10, P11, P12, P15, and P17 are carried out by `scripts/merge-pr.js` (for P7, the remote branch; a local branch checked out in a spawned environment's worktree is left to its teardown, `development-setup` DS11, only when that teardown will delete it, and otherwise P7 is reported incomplete), which refuses a draft, reads the blast radius from the PR body, and requires an approval of the head only for a high PR or with `--require-review`. The brain's branch guard, registered in Claude Code and Pi by `agent-brain pull`, refuses a raw branch delete (`git branch -d/-D`, `git update-ref -d`), worktree removal (`git worktree remove|prune`) or `gh pr merge --delete-branch` from an agent's shell before it runs, so P7 cleanup happens only through `merge-pr.js` and `development-setup`'s teardown; a value it cannot see before the command runs (a variable, a substitution) counts as a delete flag, or as the guarded command itself when it stands where the subcommand goes. It checks the command as written and does not read script files. Run this skill's `scripts/install-hooks.js` once per clone for the `commit-msg` and `pre-push` hooks, and copy `templates/pr-rules.yml` to the project's `.github/workflows/` so CI runs the same checks. A PR over the size limit records `Size-exception: <reason>` in its body rather than growing silently. The script cannot judge whether a commit is one coherent capability (P2) or whether a PR is deployable on its own (P12), nor whether its blast radius is graded right (P17); that stays with the author and the reviewer.
+
+P11 counts the sibling renderings required by `documentation` W6/W7 as one logical file. In `docs/` (including service and nested docs), `ARCHITECTURE`, `PRD`, `HLD`, and `LLD` Markdown (optionally with a `-topic`) pair with same-stem HTML and, for HLDs only, same-stem `.drawio` (`hld.drawio` pairs with `HLD.md` if no regular `HLD.drawio` is tracked). Use the same stem for HTML you want paired: links alone do not establish ownership, so a differently named rendering such as `remix-hld.html` beside `HLD.md` counts separately. Pairing uses regular files tracked together at the PR head, not basenames across directories; deleted files, paths that decode with a UTF-8 replacement character, and LLD schema files count separately. All changed lines in the renderings still count. Required global and per-service changelogs each count as one file and their changed lines count too; the existing lockfile exclusion is unchanged. CI reports physical and logical counts.
 
 ## The Save Point Pattern
 
@@ -301,7 +303,7 @@ Write the entry in the same change that makes the change, while the impact is fr
 | "Let's hold the PR until the security audit is done" | Never hold a PR for a security audit; the audit is a later ticket (P9). |
 | "I'll open it as a draft and let the user take it from there" | Open it ready for review; a low or medium PR is yours to merge on green CI, a high one the reviewer's (P11, P17). |
 | "This one is probably low; the reviewer would slow it down" | When two levels fit, take the higher. A wrong low grade skips the only review the change gets (P17). |
-| "I'll open the PR once there's enough to review" | A PR is never held open to grow; open it at the first verifiable slice and split at ~400 lines / 10 files (P11). |
+| "I'll open the PR once there's enough to review" | A PR is never held open to grow; open it at the first verifiable slice and split at ~400 lines / 10 logical files (P11). |
 | "Model, effort and harness lines are noise in a commit message" | The message carries the model, thinking effort, harness, and ticket id (P3); reviewers and future agents need them. |
 | "The message doesn't matter" | Messages are documentation. Future you (and future agents) will need to understand what changed and why. |
 | "I'll squash it all later" | Never squash: commit ids quoted in review threads must stay findable (P15). Squashing also destroys the development narrative. |
@@ -321,7 +323,7 @@ Write the entry in the same change that makes the change, while the impact is fr
 - A draft PR, or a PR waiting on the user when the ticket never asked for their approval (P8, P11)
 - A PR whose opening block lacks exactly one `Blast-radius:` line, or graded low while it touches auth, data, contracts, or deploy (P17)
 - A verdict posted by the authoring agent on its own PR (P17)
-- A PR past ~400 changed lines or 10 files that has not been split (P11)
+- A PR past ~400 changed lines or 10 logical files that has not been split (P11)
 - A commit message without the ticket id, model, thinking effort, or harness (P3)
 - A branch not named `<ticket>-<slug>`, or work done outside your own worktree (P5, P6)
 - A squash merge, or a merge commit without the ticket id (P15)
@@ -345,7 +347,7 @@ Write the entry in the same change that makes the change, while the impact is fr
 Before you push — checklist:
 
 1. Does the app still run after this commit alone? (P1, P2, P12)
-2. Is the diff one capability, under ~400 lines / 10 files? If not, split. (P2, P11)
+2. Is the diff one capability, under ~400 lines / 10 logical files? If not, split. (P2, P11)
 3. Message has ticket id, model, thinking effort, harness. (P3, P2)
 4. Unfinished paths behind a flag defaulting off or without an entry point. (P12)
 5. Changelog line added. (P13)
