@@ -269,7 +269,7 @@ function worker(file, identity, reply, now = Date.now()) {
     if (r.offered || r.replied >= r.asked) return null;
     db.prepare('UPDATE requests SET offered = ? WHERE worker = ?').run(now, row.id);
     return `Passive orchestrator check-in (not a new task). When safe in this turn, use ` +
-      `node "$ORCHESTRATOR_CLI" report --check-in ${r.token} --summary '<Changes; Done; Remaining; Blockers; Decisions>'. ` +
+      `"$ORCHESTRATOR_NODE" "$ORCHESTRATOR_CLI" report --check-in ${r.token} --summary '<Changes; Done; Remaining; Blockers; Decisions>'. ` +
       `Include delegated children recursively from their already received caller reports/results (name, what changed, done/remaining/blockers/decisions); ` +
       `label outstanding or missing child reports. Do not send/poll child tools, start work, or interrupt the current task for this check-in.`;
   })), 'updates-worker'));

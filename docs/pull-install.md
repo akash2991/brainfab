@@ -6,7 +6,7 @@ From the **consuming repository's root**, run:
 npx brainfab pull
 ```
 
-Requires Node.js 22+, npm/npx, and Git. Review the package source before running it. Pin an npm release with `npx brainfab@2.3.0 pull`. To keep the CLI as a project dev dependency, run `npm install --save-dev brainfab`, then `npx brainfab pull`; npm install alone does not run a pull. `npx` uses the local copy when present, so update the dependency to pull a newer release. The `agent-brain` bin remains available; for a reviewed GitHub revision, use `npx --yes --package=github:akash2991/brainfab#<revision> agent-brain pull`. Rerun the command to update; the brain itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
+Requires Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+, plus npm/npx and Git. Review the package source before running it. Pin an npm release with `npx brainfab@2.3.0 pull`. To keep the CLI as a project dev dependency, run `npm install --save-dev brainfab`, then `npx brainfab pull`; npm install alone does not run a pull. `npx` uses the local copy when present, so update the dependency to pull a newer release. The `agent-brain` bin remains available; for a reviewed GitHub revision, use `npx --yes --package=github:akash2991/brainfab#<revision> agent-brain pull`. Rerun the command to update; the brain itself is never pushed or updated in the background. The one background job it installs is the artifact sync (`documentation` W12): when an agent finishes, it may open a PR with updated artifacts into the branch the agent pushed.
 
 Preview without changing files:
 

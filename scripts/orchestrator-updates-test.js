@@ -69,6 +69,7 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   }
   const token = /--check-in (\S+)/.exec(ask)[1];
   assert.match(ask, /already received caller reports/);
+  assert.match(ask, /"\$ORCHESTRATOR_NODE" "\$ORCHESTRATOR_CLI" report --check-in /, 'the check-in uses the pinned Node');
   assert.equal(updates.worker(f.file, piWorker), null, 'offered exactly once');
   assert.equal(updates.worker(f.file, piWorker, { token: 'wrong', summary: 'bad' }), null);
   const ordinary = store.getSession(f.db, piWorker.id);
@@ -146,12 +147,12 @@ test('same owner reclaim stays bound; releasing ownership cannot interleave with
   const contender = store.open(f.file, { busyTimeout: 10 });
   try {
     const digest = updates.consume(f.file, binding, f.owner.pane_id, f.session, now, () => {
-      assert.throws(() => store.releaseOwner(contender, f.owner.pane_id), /locked|busy/i);
+      assert.throws(() => store.releaseOwner(contender, store.getOwner(contender)), /locked|busy/i);
       assert.throws(() => updates.configure(f.file, 'pause'), /locked|busy/i);
     });
     assert.ok(digest);
     assert.equal(updates.configure(f.file, 'status').delivered, now);
-    assert.equal(store.releaseOwner(contender, f.owner.pane_id), true);
+    assert.equal(store.releaseOwner(contender, store.getOwner(contender)), true);
   } finally { contender.close(); }
 });
 
@@ -225,7 +226,7 @@ test('the owner CLI persists the interval, verifies exact ownership and excludes
   const f = fixture(t);
   assert.equal(spawnSync('git', ['init', '-q', f.root]).status, 0);
   const herdr = path.join(f.root, 'fake-herdr');
-  fs.writeFileSync(herdr, `#!/usr/bin/env node\nconsole.log(JSON.stringify({pane:{agent_session:{value:process.env.PANE_SESSION}}}));\n`, { mode: 0o700 });
+  fs.writeFileSync(herdr, `#!/usr/bin/env node\nconsole.log(JSON.stringify({id:'cli:pane:get',result:{type:'pane_info',pane:{pane_id:process.argv[4],agent_session:{value:process.env.PANE_SESSION}}}}));\n`, { mode: 0o700 });
   const cli = (args, extra = {}) => spawnSync(process.execPath, [CLI, 'updates', ...args, '--db', f.file, '--json'], {
     cwd: f.root, encoding: 'utf8', env: { ...process.env, ORCHESTRATOR_HERDR: herdr, PANE_SESSION: f.session,
       HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'fixture', HERDR_PANE_ID: f.owner.pane_id, ...extra },
