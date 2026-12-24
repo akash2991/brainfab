@@ -46,7 +46,7 @@ A source that fails is named at the foot of the page; its numbers show as `–`,
 
 ```
 bin/console.js      the CLI
-server.js           one JSON endpoint (/api/snapshot, cached 30 s) and the static page
+server.js           /api/snapshot (cached 30 s), the orchestrator and artifact routes, and the static page; loopback peers and Host only
 lib/registry.js     the registered factories
 lib/snapshot.js     builds the snapshot and the "needs you" list
 lib/collect/        one read-only collector per source
@@ -56,4 +56,4 @@ test/               node --test console/test/console-test.js
 
 ## Not here yet
 
-Control (starting, messaging or stopping an agent from the page), scorers, and the learnings inbox.
+Control (starting, messaging or stopping an agent from the page), scorers, and the learnings inbox. The only thing the page writes is the owner's prompt decisions (`ORCHESTRATOR.md`).

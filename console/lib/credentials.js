@@ -11,7 +11,8 @@ const PATTERNS = [
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, () => '[masked]'],
   [/\bAIza[0-9A-Za-z_-]{35}\b/g, () => '[masked]'],
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, () => '[masked]'],
-  [/\b(password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?key|auth[_-]?token|token)(\s*[:=]\s*)(["']?)((?=[^\s"']*[\d_\-+/=])[^\s"']{8,})\3/gi,
+  // A secret-named key, also with a prefix (AWS_SECRET_ACCESS_KEY, DB_PASSWORD) or JSON-quoted ("api_key": "...").
+  [/(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_-])*(?:password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?key|secret[_-]?access[_-]?key|auth[_-]?token|token)["']?)(\s*[:=]\s*)(["']?)((?=[^\s"']*[\d_\-+/=&])[^\s"']{8,})\3/gi,
     (_, name, sep, quote) => `${name}${sep}${quote}[masked]${quote}`],
 ];
 

@@ -1,6 +1,7 @@
 'use strict';
-// The console's server: one JSON endpoint and the static page. It binds to
-// localhost only, holds no state of its own, and changes nothing it reads.
+// The console's server: the snapshot, the orchestrator and artifact routes, and
+// the static page. It binds to localhost only and changes nothing it reads; the
+// only write is the owner's prompt decisions beside the private manifest.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,14 +28,15 @@ function serve({ port = 4517 } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const promptApi=url.pathname==='/api/orchestrator'||url.pathname.startsWith('/api/orchestrator/');
-    if (promptApi || ['/orchestrator.html', '/orchestrator.js'].includes(url.pathname)) {
-      const host = req.headers.host;
-      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '') ||
-          req.socket.remoteAddress !== '127.0.0.1' ||
-          Object.keys(req.headers).some(k => k === 'forwarded' || k.startsWith('x-forwarded-')) ||
-          (req.headers.origin && req.headers.origin !== `http://${host}`) ||
-          req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403).end(); return; }
-    }
+    // Every request: a loopback peer, a loopback Host (no DNS rebinding) and no
+    // forwarding. The artifact viewer checks its own fetch metadata; everything
+    // else also refuses foreign origins and cross-site fetches.
+    const host = req.headers.host, artifacts = /^\/artifacts(?:[/?]|$)/.test(req.url);
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '') ||
+        !['127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+        Object.keys(req.headers).some(k => k === 'forwarded' || k.startsWith('x-forwarded-')) ||
+        (!artifacts && ((req.headers.origin && req.headers.origin !== `http://${host}`) ||
+          req.headers['sec-fetch-site'] === 'cross-site'))) { res.writeHead(403).end(); return; }
     if (promptApi) return require('./lib/prompt-api').promptApi(req,res,url);
     if (req.method !== 'GET') { res.writeHead(405).end(); return; }
     if (url.pathname === '/api/ui-version') {

@@ -2,7 +2,7 @@
 // A read projection of the orchestrator transcripts + annotation overlay, never another ledger.
 const {lookup,fault}=require('./prompt-state');
 const groupRef=(d,type,key)=>`BF:${d.parent}:${type}:${key}`;
-function tracking(d,t){const replies=d.turns.filter(r=>r.role==='assistant'&&r.replyTo===t.id),latest=replies.at(-1),s=t.state||{},p=t.progress,decision=s.actor&&s.decisionAt;
+function tracking(d,t){const replies=d.turns.filter(r=>r.role==='assistant'&&r.replyTo===t.promptId),latest=replies.at(-1),s=t.state||{},p=t.progress,decision=s.actor&&s.decisionAt;
  return {outcome:decision?(s.resolution==='resolved'?`Resolved by ${s.actor}`:`Reopened by ${s.actor}`):p?.outcome||'No prompt-level outcome recorded',remaining:p?.remaining||'Not recorded',blocked:p?.blocked||'Not recorded',source:decision?'Explicit '+s.actor+' decision':p?'Recorded prompt-specific update':latest?'Orchestrator reply (not a completion decision)':'User prompt only',at:decision||p?.at||latest?.at||t.at,assignment:t.sessions.length?'Verified dispatch':t.noDispatchUntil?'Answered here; no dispatch recorded before reply':'No verified dispatch link'};
 }
 function row(d,t){return {id:t.promptId,prompt:t.text,askedAt:t.at,archived:!!t.state?.archived,intents:t.topics.map(k=>({id:groupRef(d,'I',k),label:d.topics[k]?.[0]||k})),sessions:t.sessions.map(i=>({id:groupRef(d,'S',i),label:`S${i}`})),...t.tracking,ageSeconds:Number.isFinite(Date.parse(t.tracking?.at))?Math.max(0,Math.floor((Date.now()-Date.parse(t.tracking.at))/1000)):null};}

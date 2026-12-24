@@ -37,9 +37,11 @@ function ownedFile(file){try{const st=fs.lstatSync(file);return st.isFile()&&st.
 
 // Which transcripts claimed orchestration. Each file is scanned once, then only
 // its appended bytes; a claimed file stays claimed.
+const INTERRUPTED = /^\s*\[Request interrupted by user[^\]]*\]\s*$/;
 const START = /(?:^|[\s;&|(])node\s+(?:"[^"]*orchestrator\.js"|'[^']*orchestrator\.js'|\S*orchestrator\.js|"\$ORCHESTRATOR_CLI"|\$ORCHESTRATOR_CLI)\s+start(?:\s|$)/;
 const scans = new Map();
 function claims(file, kind) {
+  if (!ownedFile(file)) { scans.delete(file); return false; }
   let st; try { st = fs.statSync(file); } catch { scans.delete(file); return false; }
   let s = scans.get(file);
   if (!s || st.size < s.offset || st.ino !== s.ino) s = { ino: st.ino, offset: 0, claimed: false };
@@ -111,9 +113,11 @@ function piEntry(e) {
 }
 function claudeEntry(e, session, root) {
   if (!e || typeof e.uuid !== 'string') return null;
-  const base = { id: e.uuid, parentId: e.parentUuid || null };
+  // A compact boundary links back through logicalParentUuid.
+  const base = { id: e.uuid, parentId: e.parentUuid || e.logicalParentUuid || null };
   if (e.type !== 'user' && e.type !== 'assistant') return { ...base, type: 'record' };
-  if (e.sessionId !== session || e.cwd !== root) throw Error('Transcript identity mismatch');
+  // cwd follows `cd`, so any directory inside the project is the same session.
+  if (e.sessionId !== session || typeof e.cwd !== 'string' || (e.cwd !== root && !e.cwd.startsWith(root + '/'))) throw Error('Transcript identity mismatch');
   if (e.isSidechain) return { ...base, type: 'record' };
   const m = e.message || {}, parts = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : [];
   const text = parts.filter(p => p && p.type === 'text').map(p => String(p.text ?? '')).join('\n');
@@ -122,7 +126,7 @@ function claudeEntry(e, session, root) {
   const origin = e.origin?.kind || e.turnOrigin;
   let kind;
   if (e.turnOrigin === 'scheduled' || origin === 'scheduled') kind = 'scheduled';
-  else if (e.isMeta || e.isCompactSummary || HARNESS_OUTPUT.test(text)) return { ...base, type: 'record' };
+  else if (e.isMeta || e.isCompactSummary || HARNESS_OUTPUT.test(text) || INTERRUPTED.test(text)) return { ...base, type: 'record' };
   else if (NOTIFICATION.test(text) || (origin && origin !== 'human')) kind = 'notification';
   else kind = 'owner';
   const shown = kind === 'owner' ? ownerText(text) : kind === 'scheduled' ? ownerText(text) : notificationText(text);
@@ -165,7 +169,7 @@ function capture(config, scopedRoot, intake) {
         seen.add(e.id);
         if (e.role === 'assistant' && !e.text) continue;
         const note = c.turns[e.id], text = maskCredentials(e.text);
-        turns.push({ id: e.id, ...(e.role === 'user' ? { promptId: promptId(src.id, e.id), kind: e.kind } : { replyTo: owningUser }), at: e.at, role: e.role, text, digest: digest(e.text), session: src.id, harness: src.harness, topics: note?.topics || [] });
+        turns.push({ id: e.id, ...(e.role === 'user' ? { promptId: promptId(src.id, e.id), kind: e.kind } : { replyTo: owningUser ? promptId(src.id, owningUser) : null }), at: e.at, role: e.role, text, digest: digest(e.text), session: src.id, harness: src.harness, topics: note?.topics || [] });
       }
     }
     turns.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -180,7 +184,7 @@ function capture(config, scopedRoot, intake) {
     }
     for(const t of turns) if(t.role==='user') {
       const note=c.turns[t.id];t.sessions=verifiedDispatches(t,note,observed);
-      const review=note?.progress,r=review&&turns.find(x=>x.role==='assistant'&&x.id===review.reply&&x.replyTo===t.id);
+      const review=note?.progress,r=review&&turns.find(x=>x.role==='assistant'&&x.id===review.reply&&x.replyTo===t.promptId);
       if(r&&r.digest===review.digest){t.progress={outcome:review.outcome,remaining:review.remaining,blocked:review.blocked,at:r.at};
         if(!t.sessions.length&&review.noDispatchUntilReply&&db.prepare('SELECT count(*) n FROM decisions WHERE at BETWEEN ? AND ?').get(t.at,r.at).n===0)t.noDispatchUntil=r.at;
       }

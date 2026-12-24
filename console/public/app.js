@@ -14,7 +14,7 @@ const route = () => { const [, scope = 'all', page = 'home'] = location.hash.spl
 const scoped = () => { const { scope } = route(); return scope === 'all' ? snap.factories : snap.factories.filter(f => f.id === scope); };
 const medianOf = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const sum = (fs, fn) => fs.reduce((n, f) => n + (fn(f) || 0), 0);
-const link = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
+const link = (url, text) => url && /^https?:\/\//i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text);
 
 // Sources that failed are named on every page, so a missing number is never read as zero.
 function sourceNotes(fs) {

@@ -10,7 +10,7 @@ Orchestrator is a tab in the normal brainfab shell: `/#/<factory>/orchestrator` 
 - the session `.agent-brain/orchestrator.db` names as owner now,
 - any Pi or Claude Code session in the project that claimed ownership by running `orchestrator.js start`.
 
-A later orchestrator session is picked up the same way, with no code or config change. Pi transcripts live in `~/.pi/agent/sessions/--<root>--/`, Claude Code transcripts in `~/.claude/projects/<root>/`. Every record must name its own session and the project root; a transcript with a foreign record is refused and reported as a gap, without affecting the others. Worker transcripts are never opened.
+A later orchestrator session is picked up the same way, with no code or config change. Pi transcripts live in `~/.pi/agent/sessions/--<root>--/`, Claude Code transcripts in `~/.claude/projects/<root>/`. Every record must name its own session and a directory inside the project; a transcript with a foreign record is refused and reported as a gap, without affecting the others. To find the claims, the transcripts in the project root's own Pi and Claude Code folders that are owned by you are scanned once for the `start` command; workers that run in their own worktrees live in other folders and are never opened, and only a session that claimed ownership is shown.
 
 What the person typed is shown without the wrapper text the harness adds: slash commands show as `/name args`, pasted blocks show their content, system reminders and expanded skill bodies are dropped. Tool calls, tool results, thinking and subagent records are not prompts. Replies follow the transcript's parent-entry chain to the nearest prompt.
 
@@ -20,7 +20,7 @@ Known credential shapes (private keys, bearer tokens, `sk-…`, `ghp_…`, `lin_
 
 ## Running it
 
-Start the console with `FACTORY_PRIVATE_PARENT` set to the absolute path of the project's local manifest (an owner-only `0600` file outside Git). The manifest names `root` and `parent`, and may carry intent metadata: `topics`, `routes`, `turns[<entry>].topics`, `turns[<entry>].dispatches`, `workerLabels`, `outcomes`. The page subscribes to `/api/orchestrator/changes`, which watches every source transcript and the orchestrator's state folder and sends invalidations only; a new prompt or reply appears without a reload, and a new orchestrator session taking over reconnects the stream to the new set of transcripts.
+Start the console with `FACTORY_PRIVATE_PARENT` set to the absolute path of the project's local manifest (an owner-only `0600` file outside Git, in an owner-only `0700` folder reached without a symlink, so decisions can be stored beside it; if the folder is not, every prompt is still shown and the page names the reason decisions are unavailable). The manifest names `root` and `parent`, and may carry intent metadata: `topics`, `routes`, `turns[<entry>].topics`, `turns[<entry>].dispatches`, `workerLabels`, `outcomes`. The page subscribes to `/api/orchestrator/changes`, which watches every source transcript and the orchestrator's state folder and sends invalidations only; a new prompt or reply appears without a reload, and a new orchestrator session taking over reconnects the stream to the new set of transcripts.
 
 The prompt API is loopback-only: `server.js` refuses non-loopback peers, foreign Host values, forwarding headers, foreign `Origin` and cross-site fetches. Keep the console off public deployments, reverse proxies and tunnels.
 

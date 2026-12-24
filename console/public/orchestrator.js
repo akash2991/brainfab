@@ -38,14 +38,14 @@ const brainfabTimeline=(()=>{
       if(automatic(t))add(cells[1],'span',(KINDS[t.kind]||[t.kind])[0],'tag');
       expandable(s,cells[1],[display(t)],175,'prompt-'+t.id,`full prompt · prompt:${t.id}`);
       promptActions.controls(cells[2],t,scope,rows);
-      expandable(s,cells[3],replies.get(t.id)||['No reply yet.'],115,'response-'+t.id,`orchestrator response · prompt:${t.id}`);
+      expandable(s,cells[3],replies.get(t.promptId)||['No reply yet.'],115,'response-'+t.id,`orchestrator response · prompt:${t.id}`);
       const intents=t.topics.filter(k=>Object.hasOwn(topics,k));if(!intents.length)add(cells[4],'span','Not linked','note');for(const k of intents){const a=add(cells[4],'a','intent:'+k);a.href=base+'/ask-'+encodeURIComponent(k);a.title=topics[k][0];}
       return tr;}
     function groupRow(g){const latest=g[0],key=g.at(-1).id,open=s.expanded.has(key),tr=add(body,'tr');tr.className='auto-group';tr.dataset.turn=latest.id;tr.dataset.group=key;const cells=titles.map(title=>{const td=add(tr,'td');td.dataset.column=title;return td;});
       add(cells[0],'span','prompt:'+latest.id,'ledger-id note');
       const sum=add(cells[1],'div','','auto-summary');add(sum,'span',groupSummary(g),'tag');add(sum,'span',' latest: '+excerpt(display(latest),120),'ledger-preview');
       const toggle=add(cells[1],'button',open?'Hide them':'Show each','ledger-more');toggle.type='button';toggle.setAttribute('aria-expanded',String(open));toggle.onclick=()=>{if(open)s.expanded.delete(key);else s.expanded.add(key);rows();};
-      add(cells[2],'span','Automatic','note');const r=replies.get(latest.id);add(cells[3],'span',r?excerpt(r.at(-1),115):'No reply yet.',r?'ledger-preview':'note');
+      add(cells[2],'span','Automatic','note');const r=replies.get(latest.promptId);add(cells[3],'span',r?excerpt(r.at(-1),115):'No reply yet.',r?'ledger-preview':'note');
       if(open)for(const t of g)row(t,true);}
     function rows(){s.readers=new Map();const open=new Set([...body.querySelectorAll('details[open]')].map(n=>n.dataset.key));body.replaceChildren();const q=s.query.trim().toLowerCase(),fullId=/^(bf:|prompt:)/.test(q);const out=all.filter(t=>{
       if((s.visibility==='archived')!==!!t.state?.archived||s.status&&promptActions.label(t)!==s.status||intent&&!t.topics.includes(intent))return false;

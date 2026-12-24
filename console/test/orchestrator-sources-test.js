@@ -18,7 +18,7 @@ function fixture(t){
 }
 const FAKE_KEY='sk-ant-'+'x1'.repeat(14);
 const users=d=>d.turns.filter(t=>t.role==='user');
-const repliesOf=(d,t)=>d.turns.filter(r=>r.role==='assistant'&&r.replyTo===t.id).map(r=>r.text);
+const repliesOf=(d,t)=>d.turns.filter(r=>r.role==='assistant'&&r.replyTo===t.promptId).map(r=>r.text);
 
 test('every prompt and reply shows its real text across the Pi history and later Claude Code sessions',t=>{
   const f=fixture(t);
@@ -71,4 +71,31 @@ test('the owner text drops harness wrappers, and masking touches only the creden
   assert.equal(ownerText('<pasted_content id="1">the brief</pasted_content id="1">\n<system-reminder>x</system-reminder>'),'the brief');
   assert.equal(maskCredentials('use Bearer abcdefghijklmnopqrstuvwx then continue'),'use Bearer [masked] then continue');
   assert.equal(maskCredentials('see https://example.invalid/a and /opt/app/.env'),'see https://example.invalid/a and /opt/app/.env');
+});
+
+test('a cd inside the project, an auto-compaction and an interrupt keep the conversation whole',t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'history'}],'2026-12-14T00:00:00Z');
+  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');
+  const ask=cur.add('user','long task',{at:'2026-12-24T10:00:00Z',origin:{kind:'human'}});const work=cur.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'cd console && ls'}}],{at:'2026-12-24T10:00:01Z',cwd:f.root+'/console'});
+  cur.raw({type:'system',subtype:'compact_boundary',uuid:'00000000-0000-4000-9000-00000000cb01',parentUuid:null,logicalParentUuid:work,sessionId:'00000000-0000-4000-9000-0000000000c3',cwd:f.root+'/console'});
+  cur.raw({type:'user',isCompactSummary:true,uuid:'00000000-0000-4000-9000-00000000cb02',parentUuid:'00000000-0000-4000-9000-00000000cb01',sessionId:'00000000-0000-4000-9000-0000000000c3',cwd:f.root+'/console',timestamp:'2026-12-24T10:05:00Z',message:{role:'user',content:'This session is being continued...'}});
+  cur.raw({type:'assistant',uuid:'00000000-0000-4000-9000-00000000cb03',parentUuid:'00000000-0000-4000-9000-00000000cb02',sessionId:'00000000-0000-4000-9000-0000000000c3',cwd:f.root+'/console',timestamp:'2026-12-24T10:06:00Z',message:{role:'assistant',content:[{type:'text',text:'Done after compaction.'}]}});
+  cur.raw({type:'user',uuid:'00000000-0000-4000-9000-00000000cb04',parentUuid:'00000000-0000-4000-9000-00000000cb03',sessionId:'00000000-0000-4000-9000-0000000000c3',cwd:f.root,timestamp:'2026-12-24T10:07:00Z',message:{role:'user',content:[{type:'text',text:'[Request interrupted by user]'}]}});
+  const d=capture(f.config,f.root);assert.deepEqual(d.gaps,[]);assert.deepEqual(users(d).map(u=>u.text),['history','long task']);
+  assert.deepEqual(repliesOf(d,users(d).find(u=>u.id===ask)),['Done after compaction.']);
+  const away=f.claude('00000000-0000-4000-9000-0000000000e5');away.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}]);away.raw({type:'user',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000e5',cwd:f.root+'-other',message:{role:'user',content:'outside'}});
+  assert.ok(capture(f.config,f.root).gaps.some(g=>g.includes('identity mismatch')),'a directory outside the project still refuses the transcript');
+});
+
+test('secret-named keys are masked with prefixes and JSON quotes, nothing else',()=>{
+  for(const [raw,shown] of [['AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY','AWS_SECRET_ACCESS_KEY=[masked]'],['DB_PASSWORD=Tr0ub4dor&3','DB_PASSWORD=[masked]'],['STRIPE_SECRET=abc_12345678x','STRIPE_SECRET=[masked]'],['{"api_key": "abc12345def"}','{"api_key": "[masked]"}'],['the secret: rotate it tomorrow','the secret: rotate it tomorrow'],['MY_TOKEN_COUNT=12','MY_TOKEN_COUNT=12']])assert.equal(maskCredentials(raw),shown,raw);
+});
+
+test('a decision store the server cannot use hides no prompt, and says why',async t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'still shown'}],'2026-12-14T00:00:00Z');
+  const dir=path.join(path.dirname(f.config),'open');fs.mkdirSync(dir,{mode:0o755});fs.chmodSync(dir,0o755);const config=path.join(dir,'manifest.json');fs.copyFileSync(f.config,config);fs.chmodSync(config,0o600);
+  const old=process.env.FACTORY_PRIVATE_PARENT;process.env.FACTORY_PRIVATE_PARENT=config;t.after(()=>{if(old===undefined)delete process.env.FACTORY_PRIVATE_PARENT;else process.env.FACTORY_PRIVATE_PARENT=old;});
+  const {promptApi}=require('../lib/prompt-api'),res={headers:{},setHeader(k,v){this.headers[k]=v;},writeHead(s){this.status=s;return this;},end(b){this.body=b;}};
+  await promptApi({method:'GET',headers:{}},res,new URL('http://127.0.0.1:4517/api/orchestrator'));const d=JSON.parse(res.body);
+  assert.equal(res.status,200);assert.deepEqual(users(d).map(u=>u.text),['still shown']);assert.equal(users(d)[0].state.assessment,'unassessed');assert.ok(d.gaps.some(g=>g.includes('0700')));
 });
