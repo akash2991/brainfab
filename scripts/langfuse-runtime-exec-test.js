@@ -17,7 +17,7 @@ const { launch } = require('../runtime/langfuse/launch.cjs');
 const { testDependencyRoot } = require('./lib/langfuse-test-dependencies.js');
 
 function fixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-exec-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-exec-')));
   t.after(async () => {
     // The Claude hook hands work to detached processes. Let them release the
     // state directory before removing it.
@@ -30,19 +30,19 @@ function fixture(t) {
   });
   const cwd = path.join(root, 'caller'), target = path.join(root, "target ' $ spaces");
   for (const dir of [cwd, target]) { fs.mkdirSync(dir); fs.mkdirSync(path.join(dir, '.git')); }
-  const runtime = path.join(cwd, '.agent-brain/observability'); fs.mkdirSync(runtime, { recursive: true });
+  const runtime = path.join(cwd, '.brainfab/observability'); fs.mkdirSync(runtime, { recursive: true });
   for (const name of fs.readdirSync(path.join(__dirname, '../runtime/langfuse')).filter(name => /\.(?:cjs|js|json)$/.test(name))) {
     fs.copyFileSync(path.join(__dirname, '../runtime/langfuse', name), path.join(runtime, name));
   }
-  fs.writeFileSync(path.join(cwd, '.agent-brain/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
+  fs.writeFileSync(path.join(cwd, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
   const bin = path.join(root, 'bin'); fs.mkdirSync(bin);
   const stateDir = path.join(root, 'state');
-  const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: root, BRAIN_TRACE_STATE_DIR: stateDir,
-    LANGFUSE_PUBLIC_KEY: '', TEST_RUNTIME: runtime, BRAIN_TRACE_HOOK_INLINE_MS: '5000' };
+  const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: root, BRAINFAB_TRACE_STATE_DIR: stateDir,
+    LANGFUSE_PUBLIC_KEY: '', TEST_RUNTIME: runtime, BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' };
   const flow = createFlow({ cwd, stateDir, env, flushOutbox: async () => ({ accepted: 0, verified: false }) });
   const parent = flow.begin({ cwd, nativeSessionId: crypto.randomUUID(), ticketId: 'TEST-17' });
   const actor = flow.createToolLaunch(parent).nonce;
-  const cli = path.join(runtime, 'brain-trace.cjs');
+  const cli = path.join(runtime, 'brainfab-trace.cjs');
   const run = (args, extra = {}) => spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: 'utf8', timeout: 15000, ...extra });
   const native = `#!${process.execPath}
     const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
@@ -60,7 +60,7 @@ function fixture(t) {
           shell:true,env:process.env,input:JSON.stringify({hook_event_name:event,session_id:id,cwd:process.cwd(),...extra}),encoding:'utf8'});
         const start=hook('SessionStart');if(start.status!==0)throw new Error('hook failed');
         const actor=JSON.parse(start.stdout).hookSpecificOutput.additionalContext.match(/--actor ([A-Za-z0-9_-]+)/)[1];
-        const set=cp.spawnSync(process.execPath,[path.join(runtime,'brain-trace.cjs'),'context','--actor',actor,'set','--ticket','TEST-18'],{env:process.env,encoding:'utf8'});
+        const set=cp.spawnSync(process.execPath,[path.join(runtime,'brainfab-trace.cjs'),'context','--actor',actor,'set','--ticket','TEST-18'],{env:process.env,encoding:'utf8'});
         if(set.status!==0)throw new Error('context failed');context=JSON.parse(set.stdout);
         const bash=hook('PreToolUse',{tool_name:'Bash',tool_use_id:'ordinary',tool_input:{command:'PRIVATE_BODY; $(never-run)'}});
         if(bash.stdout!=='')throw new Error('Bash rewrite');hook('Stop');
@@ -73,7 +73,7 @@ function fixture(t) {
     }
     let input='';process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>{
       console.error('native-stderr');console.log(JSON.stringify({args,cwd:process.cwd(),input,
-        ambient:process.env.BRAIN_TRACE_LAUNCH_ID,stock:process.env.PI_SUBAGENT_ID}));
+        ambient:process.env.BRAINFAB_TRACE_LAUNCH_ID,stock:process.env.PI_SUBAGENT_ID}));
     });
   `;
   for (const name of ['pi', 'claude']) fs.writeFileSync(path.join(bin, name), native, { mode: 0o700 });
@@ -96,7 +96,7 @@ test('actual router/native exec preserves argv, stdin/stdout/stderr, cwd and exa
   const canary = 'PRIVATE_ARG; $(touch MUST_NOT_EXIST)\nsecond line';
   for (const harness of ['pi', 'claude']) {
     const result = f.run(argsFor(f, harness, '--model', 'synthetic/model', '--', canary, '', '--session-id', '--help'), {
-      input: 'stdin bytes\n', env: { ...f.env, BRAIN_TRACE_LAUNCH_ID: 'x'.repeat(43), PI_SUBAGENT_ID: 'foreign' }
+      input: 'stdin bytes\n', env: { ...f.env, BRAINFAB_TRACE_LAUNCH_ID: 'x'.repeat(43), PI_SUBAGENT_ID: 'foreign' }
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, 'native-stderr\n');
@@ -111,7 +111,7 @@ test('actual router/native exec preserves argv, stdin/stdout/stderr, cwd and exa
     assert.ok(f.flow.store.claimLaunch({ nonce: launch.nonce }, { claimId: `${harness}:${id}` }));
     assert.equal(f.flow.store.claimLaunch({ nonce: launch.nonce }, { claimId: `${harness}:${crypto.randomUUID()}` }), null);
     if (harness === 'pi') {
-      assert.deepEqual(args.slice(2, 5), ['-e', path.join(f.runtime, 'pi.js'), '--brain-tracing']);
+      assert.deepEqual(args.slice(2, 5), ['-e', path.join(f.runtime, 'pi.js'), '--brainfab-tracing']);
       assert.ok(!args.includes('--approve') && !args.includes('--no-extensions'));
     } else {
       const settings = JSON.parse(args[3]);
@@ -119,8 +119,8 @@ test('actual router/native exec preserves argv, stdin/stdout/stderr, cwd and exa
       assert.deepEqual(Object.keys(settings).sort(), ['enabledPlugins', 'hooks']);
       assert.ok(!JSON.stringify(settings).includes('permission'));
     }
-    const saved = fs.readdirSync(path.join(f.env.BRAIN_TRACE_STATE_DIR, 'adapters')).filter(n => n.endsWith('.json'))
-      .map(n => fs.readFileSync(path.join(f.env.BRAIN_TRACE_STATE_DIR, 'adapters', n), 'utf8')).join('');
+    const saved = fs.readdirSync(path.join(f.env.BRAINFAB_TRACE_STATE_DIR, 'adapters')).filter(n => n.endsWith('.json'))
+      .map(n => fs.readFileSync(path.join(f.env.BRAINFAB_TRACE_STATE_DIR, 'adapters', n), 'utf8')).join('');
     assert.ok(!saved.includes(canary));
   }
   assert.equal(fs.existsSync(path.join(f.target, 'MUST_NOT_EXIST')), false);
@@ -134,7 +134,7 @@ test('actual native flow and per-run Claude hook use marker-absent target consen
     const result = f.run(argsFor(f, harness), { env: { ...f.env, TEST_MODE: 'flow' } });
     assert.equal(result.status, 0, result.stderr);
     const output = JSON.parse(result.stdout);
-    const flow = createFlow({ harness, cwd: f.target, stateDir: f.env.BRAIN_TRACE_STATE_DIR, env: f.env });
+    const flow = createFlow({ harness, cwd: f.target, stateDir: f.env.BRAINFAB_TRACE_STATE_DIR, env: f.env });
     const child = flow.session(output.id);
     assert.ok(child); assert.equal(flow.resolve(child).parentSpanId, f.parent.rootSpanId);
     assert.equal(flow.resolve(child).traceId, f.parent.traceId);
@@ -146,19 +146,19 @@ test('actual native flow and per-run Claude hook use marker-absent target consen
 test('missing/invalid/expired explicit actors never fall back to ambient or current session; legacy Pi binding remains supported', t => {
   const f = fixture(t);
   const legacy = f.flow.store.createLaunch(f.parent, { multiUse: true });
-  assert.equal(resolveActor(f.flow, undefined, { BRAIN_TRACE_LAUNCH_ID: legacy.nonce }).current.runId, f.parent.runId);
-  assert.throws(() => resolveActor(f.flow, legacy.nonce, { BRAIN_TRACE_LAUNCH_ID: f.actor }), /unavailable/);
+  assert.equal(resolveActor(f.flow, undefined, { BRAINFAB_TRACE_LAUNCH_ID: legacy.nonce }).current.runId, f.parent.runId);
+  assert.throws(() => resolveActor(f.flow, legacy.nonce, { BRAINFAB_TRACE_LAUNCH_ID: f.actor }), /unavailable/);
   for (const actor of ['', 'invalid', 'x'.repeat(43)]) {
-    const result = f.run(['context', '--actor', actor, 'status'], { env: { ...f.env, BRAIN_TRACE_LAUNCH_ID: f.actor } });
+    const result = f.run(['context', '--actor', actor, 'status'], { env: { ...f.env, BRAINFAB_TRACE_LAUNCH_ID: f.actor } });
     assert.equal(result.status, 1); assert.equal(result.stdout, '');
-    const child = f.run(['exec', '--actor', actor, '--harness', 'pi', '--'], { env: { ...f.env, BRAIN_TRACE_LAUNCH_ID: f.actor } });
+    const child = f.run(['exec', '--actor', actor, '--harness', 'pi', '--'], { env: { ...f.env, BRAINFAB_TRACE_LAUNCH_ID: f.actor } });
     assert.equal(child.status, 1); assert.equal(child.stdout, '');
   }
   assert.equal(f.run(['context', 'status']).status, 1);
   assert.equal(f.run(['exec', '--harness', 'pi', '--']).status, 1);
-  assert.equal(f.run(['context', 'status'], { env: { ...f.env, BRAIN_TRACE_LAUNCH_ID: f.actor } }).status, 0);
-  const future = createFlow({ cwd: f.cwd, stateDir: f.env.BRAIN_TRACE_STATE_DIR, env: {}, clock: () => Date.now() + 8 * 24 * 3600 * 1000 });
-  assert.throws(() => resolveActor(future, f.actor, { BRAIN_TRACE_LAUNCH_ID: f.actor }), /unavailable/);
+  assert.equal(f.run(['context', 'status'], { env: { ...f.env, BRAINFAB_TRACE_LAUNCH_ID: f.actor } }).status, 0);
+  const future = createFlow({ cwd: f.cwd, stateDir: f.env.BRAINFAB_TRACE_STATE_DIR, env: {}, clock: () => Date.now() + 8 * 24 * 3600 * 1000 });
+  assert.throws(() => resolveActor(future, f.actor, { BRAINFAB_TRACE_LAUNCH_ID: f.actor }), /unavailable/);
 });
 
 test('exact pending actor can update itself and exec a descendant without exporting guessed ancestry', async t => {
@@ -171,7 +171,7 @@ test('exact pending actor can update itself and exec a descendant without export
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.context.ancestryPending, true);
-  const childFlow = createFlow({ harness: 'pi', cwd: f.target, stateDir: f.env.BRAIN_TRACE_STATE_DIR, env: {} });
+  const childFlow = createFlow({ harness: 'pi', cwd: f.target, stateDir: f.env.BRAINFAB_TRACE_STATE_DIR, env: {} });
   const child = childFlow.session(output.id);
   assert.ok(child, 'new native descendant was durably held');
   assert.equal(childFlow.resolve(child), null);
@@ -188,12 +188,12 @@ test('exact pending actor can update itself and exec a descendant without export
 
 test('target disabled/invalid declarations and kill switches refuse before native spawn, even with explicit consent', async t => {
   const f = fixture(t);
-  for (const env of [{ BRAIN_TRACING_ENABLED: 'false' }, { LANGFUSE_TRACING_ENABLED: '0' }]) {
+  for (const env of [{ BRAINFAB_TRACING_ENABLED: 'false' }, { LANGFUSE_TRACING_ENABLED: '0' }]) {
     let spawned = false;
     await assert.rejects(exec(argsFor(f, 'pi').slice(1), { cwd: f.cwd, env: { ...f.env, ...env }, flow: f.flow, spawn: () => { spawned = true; } }), /disabled/);
     assert.equal(spawned, false);
   }
-  const marker = path.join(f.target, '.agent-brain/tracing.json'); fs.mkdirSync(path.dirname(marker));
+  const marker = path.join(f.target, '.brainfab/tracing.json'); fs.mkdirSync(path.dirname(marker));
   for (const value of ['{', 'null', JSON.stringify({ schema: 1, enabled: false, captureMode: 'metadata-only' }), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' })]) {
     fs.writeFileSync(marker, value);
     const result = f.run(argsFor(f, 'claude')); assert.equal(result.status, 1); assert.equal(result.stdout, '');
@@ -206,7 +206,7 @@ test('reserved native session/resources/permission flags are refused in split, e
   for (const harness of ['pi', 'claude']) {
     const prefix = ['--actor', 'a'.repeat(43), '--harness', harness, '--'];
     const flags = ['--session-id', '--session', '--resume', '-r', '-rOTHER', '--continue', '-c', '-cOTHER', '--cwd', '--settings', '--plugin-dir', '--dangerously-skip-permissions', '--permission-mode'];
-    if (harness === 'pi') flags.push('-e', '-eother.js', '--extension', '--no-extensions', '--brain-tracing', '--approve');
+    if (harness === 'pi') flags.push('-e', '-eother.js', '--extension', '--no-extensions', '--brainfab-tracing', '--approve');
     else flags.push('--fork-session', '--no-session-persistence', '--bare', '--from-pr', '--resume-session-at', '--worktree', '-wOTHER');
     for (const flag of flags) {
       assert.throws(() => parse([...prefix, flag, 'override']), /override/);
@@ -225,12 +225,12 @@ test('bounded native grammar rejects overrides, aliases, clusters and ambiguous 
   const common = ['--cwd', '-C', '--session-id', '--session', '--session-dir', '--continue', '-c', '--resume', '-r', '--fork', '--no-session', '--settings', '--setting-sources', '--plugin-dir', '--disable-hooks', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--permission-mode', '--api-key',
     '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--permission-prompt-tool', '--permission-prompts', '--add-dir', '--mcp-config', '--strict-mcp-config', '--plugin-url'];
   const specific = {
-    pi: ['-e', '--extension', '-ne', '--no-extensions', '--brain-tracing', '--export', '--approve', '-a', '--no-approve', '-na', '--skill', '--prompt-template', '--theme', '--use-theme'],
+    pi: ['-e', '--extension', '-ne', '--no-extensions', '--brainfab-tracing', '--export', '--approve', '-a', '--no-approve', '-na', '--skill', '--prompt-template', '--theme', '--use-theme'],
     claude: ['--fork-session', '--no-session-persistence', '--bare', '--remote', '--teleport', '--from-pr', '--resume-session-at', '--worktree', '-w', '--tmux', '--agent-id', '--agent', '--agents', '--safe-mode', '--restricted', '--bg', '--background', '--cloud', '--environment', '--remote-control', '--desktop', '--chrome', '--ide']
   };
   const ambiguous = ['-pc', '-pr', '-pw', '-pcrw', '-pv', '-nprompt', '-n=prompt', '-cOTHER', '-rOTHER', '-wOTHER', '-eother.js', '-p=prompt', '-unknown', '--unknown', '--allowedT=Read', '--print=true'];
-  const snapshot = fs.readFileSync(path.join(f.env.BRAIN_TRACE_STATE_DIR, 'context-v1.json'), 'utf8');
-  const entries = fs.readdirSync(f.env.BRAIN_TRACE_STATE_DIR).sort();
+  const snapshot = fs.readFileSync(path.join(f.env.BRAINFAB_TRACE_STATE_DIR, 'context-v1.json'), 'utf8');
+  const entries = fs.readdirSync(f.env.BRAINFAB_TRACE_STATE_DIR).sort();
   let spawned = 0, touchedFlow = 0;
   const options = { cwd: f.cwd, env: f.env, spawn: () => { spawned++; throw new Error('must not spawn'); },
     flow: new Proxy({}, { get() { touchedFlow++; throw new Error('must not touch flow'); } }) };
@@ -247,12 +247,12 @@ test('bounded native grammar rejects overrides, aliases, clusters and ambiguous 
     // Even a real router invocation emits no native output or sensitive value.
     const result = f.run(argsFor(f, harness, '--allowedTools', canary));
     assert.equal(result.status, 1); assert.equal(result.stdout, '');
-    assert.equal(result.stderr, 'Brain tracing operation unavailable or invalid; no context was guessed.\n');
+    assert.equal(result.stderr, 'Brainfab tracing operation unavailable or invalid; no context was guessed.\n');
   }
   assert.equal(spawned, 0); assert.equal(touchedFlow, 0);
-  assert.equal(fs.readFileSync(path.join(f.env.BRAIN_TRACE_STATE_DIR, 'context-v1.json'), 'utf8'), snapshot);
-  assert.deepEqual(fs.readdirSync(f.env.BRAIN_TRACE_STATE_DIR).sort(), entries);
-  for (const name of ['.claude', '.pi', '.agent-brain']) assert.equal(fs.existsSync(path.join(f.target, name)), false);
+  assert.equal(fs.readFileSync(path.join(f.env.BRAINFAB_TRACE_STATE_DIR, 'context-v1.json'), 'utf8'), snapshot);
+  assert.deepEqual(fs.readdirSync(f.env.BRAINFAB_TRACE_STATE_DIR).sort(), entries);
+  for (const name of ['.claude', '.pi', '.brainfab']) assert.equal(fs.existsSync(path.join(f.target, name)), false);
 });
 
 test('native option arity and harness-specific forms preserve values without scanning prompt text', () => {
@@ -261,7 +261,7 @@ test('native option arity and harness-specific forms preserve values without sca
     pi: [
       ['--provider', 'synthetic', '--model', 'synthetic/model', '--models', 'a,b', '--thinking', 'low', '--mode', 'json', '--tui-mode', 'regular'],
       ['--no-tools', '-nt', '--no-builtin-tools', '-nbt', '--no-mcp', '--no-skills', '-ns', '--no-prompt-templates', '-np', '--no-context-files', '-nc', '--no-themes', '--offline', '--verbose'],
-      ['--tools', 'read,brain_context', '-t', 'read', '--exclude-tools', 'bash', '-xt', 'write', '--name', 'auth', '-n', 'plugin'],
+      ['--tools', 'read,brainfab_context', '-t', 'read', '--exclude-tools', 'bash', '-xt', 'write', '--name', 'auth', '-n', 'plugin'],
       ['-p', '---literal -pc --allowedTools', '--append-system-prompt', 'c r w e', '--system-prompt', '--session-id'],
       ['--print', 'safe prompt', '--help', '-h', '--version', '-v']
     ],
@@ -308,7 +308,7 @@ test('administrative first bare words after known options cannot escape the sess
 test('safe native probe arguments and flag-looking literal prompts reach the synthetic child byte-for-byte', t => {
   const f = fixture(t);
   const cases = {
-    pi: ['--no-context-files', '--no-skills', '--no-prompt-templates', '--tools', 'read,brain_context', '--model', 'synthetic/model', '--thinking', 'low', '--mode', 'json', '-p'],
+    pi: ['--no-context-files', '--no-skills', '--no-prompt-templates', '--tools', 'read,brainfab_context', '--model', 'synthetic/model', '--thinking', 'low', '--mode', 'json', '-p'],
     claude: ['--print', '--model', 'synthetic/model', '--effort', 'low', '--max-turns', '4', '--tools', 'Bash,Read', '--output-format', 'stream-json', '--verbose']
   };
   for (const harness of ['pi', 'claude']) {
@@ -324,7 +324,7 @@ test('safe native probe arguments and flag-looking literal prompts reach the syn
       assert.ok(!JSON.stringify(settings).includes('permission'));
     }
   }
-  for (const name of ['.claude', '.pi', '.agent-brain']) assert.equal(fs.existsSync(path.join(f.target, name)), false);
+  for (const name of ['.claude', '.pi', '.brainfab']) assert.equal(fs.existsSync(path.join(f.target, name)), false);
 });
 
 test('exec mirrors native exit, child signal and spawn failure; forwards wrapper signals without extra stdout', async t => {
@@ -349,8 +349,8 @@ test('per-run hook command quoting survives spaces/quotes and refuses mismatched
   const hook = payload => spawnSync(command, { shell: true, env: f.env, cwd: f.target, input: JSON.stringify(payload), encoding: 'utf8', timeout: 5000 });
   const payload = { session_id: crypto.randomUUID(), cwd: f.target, hook_event_name: 'SessionStart' };
   let result = hook(payload); assert.equal(result.status, 0); assert.equal(result.stdout, ''); assert.equal(result.stderr, '');
-  fs.mkdirSync(path.join(f.target, '.agent-brain'));
-  fs.writeFileSync(path.join(f.target, '.agent-brain/tracing.json'), '{}');
+  fs.mkdirSync(path.join(f.target, '.brainfab'));
+  fs.writeFileSync(path.join(f.target, '.brainfab/tracing.json'), '{}');
   result = hook({ ...payload, session_id: id }); assert.equal(result.status, 0); assert.equal(result.stdout, '');
 });
 
@@ -364,7 +364,7 @@ test('actual pane helper CLI and Herdr subprocess acknowledge exact Pi/Claude na
     const output = JSON.parse(result.stdout);
     assert.equal(output.status, 'adapter-started');
     assert.equal(output.sessionId, f.parent.sessionId);
-    const flow = createFlow({ harness, cwd: f.target, stateDir: f.env.BRAIN_TRACE_STATE_DIR, env: { ...f.env, HERDR_PANE_ID: 'w1:p7' } });
+    const flow = createFlow({ harness, cwd: f.target, stateDir: f.env.BRAINFAB_TRACE_STATE_DIR, env: { ...f.env, HERDR_PANE_ID: 'w1:p7' } });
     assert.equal(flow.resolve(flow.session(output.nativeSessionId)).parentSpanId, f.parent.rootSpanId);
   }
 });
@@ -378,12 +378,12 @@ test('pane helper accepts explicit pending actor and never consults another pare
     ? { status: 0, stdout: JSON.stringify({ result: { process_info: { pane_id: 'w1:p7', shell_pid: 42, foreground_processes: [{ pid: 42, cwd: f.target }] } } }) }
     : { status: 0 }; };
   const args = ['--actor', actor, '--pane', 'w1:p7', '--harness', 'claude', '--name', 'test', '--cwd', f.target];
-  const result = await launch(args, { flow: f.flow, env: { ...f.env, HERDR_ENV: '1', BRAIN_TRACE_LAUNCH_ID: f.actor }, run });
+  const result = await launch(args, { flow: f.flow, env: { ...f.env, HERDR_ENV: '1', BRAINFAB_TRACE_LAUNCH_ID: f.actor }, run });
   assert.equal(result.ancestryPending, true); assert.equal(result.sessionId, 'UNKNOWN');
   const binding = f.flow.readState(`native-launch:claude:${result.nativeSessionId}`);
   assert.equal(f.flow.store.inspectLaunch({ nonce: binding.nonce }).parent.rootSpanId, pending.rootSpanId);
   assert.ok(calls[1][1].includes('--settings'));
   await assert.rejects(launch([...args, '--parent-session', f.parent.nativeSessionId], { flow: f.flow, env: { HERDR_ENV: '1' }, run }), /Invalid/);
-  await assert.rejects(launch(args.map(v => v === actor ? 'x'.repeat(43) : v), { flow: f.flow, env: { ...f.env, HERDR_ENV: '1', BRAIN_TRACE_LAUNCH_ID: f.actor }, run }), /unavailable/);
+  await assert.rejects(launch(args.map(v => v === actor ? 'x'.repeat(43) : v), { flow: f.flow, env: { ...f.env, HERDR_ENV: '1', BRAINFAB_TRACE_LAUNCH_ID: f.actor }, run }), /unavailable/);
   assert.equal(calls.length, 2, 'invalid actor never even inspects a pane');
 });

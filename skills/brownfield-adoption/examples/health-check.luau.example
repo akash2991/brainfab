@@ -3,5 +3,5 @@
 -- It owns sandboxing, pinned inputs, local report, deadline and inference budget.
 herdr.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = "10m" }
 herdr.cron("0 9 * * mon", { tz = "UTC" }, function()
-  sh("exec '/opt/brain-health/REPLACE_WITH_APPROVED_DEPLOYMENT/run' </dev/null >/dev/null 2>&1", { timeout = "10m" })
+  sh("exec '/opt/brainfab-health/REPLACE_WITH_APPROVED_DEPLOYMENT/run' </dev/null >/dev/null 2>&1", { timeout = "10m" })
 end)

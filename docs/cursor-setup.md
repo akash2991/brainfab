@@ -1,6 +1,6 @@
-# Using agent-skills with Cursor
+# Using brainfab with Cursor
 
-How to wire [agent-skills](../README.md) into **Cursor** using current, supported project context — not legacy monolith files or Kaizen-specific layouts.
+How to wire [brainfab](../README.md) into **Cursor** using current, supported project context — not legacy monolith files or Kaizen-specific layouts.
 
 ---
 
@@ -38,18 +38,18 @@ Docs: [Rules](https://docs.cursor.com/context/rules) · [Skills](https://docs.cu
 your-project/
 ├── .cursor/
 │   ├── rules/                    # Short .mdc policies (yours)
-│   │   └── agent-skills.mdc      # Optional: “use project skills” pointer
+│   │   └── brainfab.mdc      # Optional: “use project skills” pointer
 │   └── skills/                   # What Cursor Agent loads
-│       ├── using-agent-skills/
+│       ├── using-brainfab/
 │       ├── test-driven-development/
 │       ├── code-review-and-quality/
-│       └── …                     # Synced from agent-skills + your own skills
-└── agent-skills/                 # Optional: git submodule or vendor clone
+│       └── …                     # Synced from brainfab + your own skills
+└── brainfab/                 # Optional: git submodule or vendor clone
     └── skills/                   # Upstream source only
 ```
 
 **Source of truth for the agent:** `.cursor/skills/`.  
-Treat `agent-skills/skills/` (or a cloned [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills)) as **upstream** — sync into `.cursor/skills/`, do not edit only upstream and expect Cursor to see it.
+Treat `brainfab/skills/` (or a cloned [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills)) as **upstream** — sync into `.cursor/skills/`, do not edit only upstream and expect Cursor to see it.
 
 ---
 
@@ -57,23 +57,23 @@ Treat `agent-skills/skills/` (or a cloned [addyosmani/agent-skills](https://gith
 
 ### 1. Install skills into `.cursor/skills/`
 
-**From a local clone of agent-skills** (at project root or elsewhere):
+**From a local clone of brainfab** (at project root or elsewhere):
 
 ```bash
 mkdir -p .cursor/skills
-rsync -a /path/to/agent-skills/skills/ .cursor/skills/
+rsync -a /path/to/brainfab/skills/ .cursor/skills/
 ```
 
 **First-time copy without overwriting your custom skills:**
 
 ```bash
-rsync -a --ignore-existing /path/to/agent-skills/skills/ .cursor/skills/
+rsync -a --ignore-existing /path/to/brainfab/skills/ .cursor/skills/
 ```
 
 **After upstream updates:**
 
 ```bash
-rsync -a /path/to/agent-skills/skills/ .cursor/skills/
+rsync -a /path/to/brainfab/skills/ .cursor/skills/
 ```
 
 Each skill folder must contain `SKILL.md` with YAML frontmatter, at minimum:
@@ -89,17 +89,17 @@ Cursor uses `description` (and related metadata) to decide when to apply a skill
 
 ### 2. Add minimal project rules (optional but useful)
 
-Create `.cursor/rules/agent-skills.mdc`:
+Create `.cursor/rules/brainfab.mdc`:
 
 ```markdown
 ---
-description: Use agent-skills workflows from .cursor/skills
+description: Use brainfab workflows from .cursor/skills
 alwaysApply: true
 ---
 
 Before non-trivial technical work:
 
-1. Route via `.cursor/skills/using-agent-skills/SKILL.md`.
+1. Route via `.cursor/skills/using-brainfab/SKILL.md`.
 2. Read and follow the matching skill under `.cursor/skills/<name>/SKILL.md`.
 3. Open `reference.md` in that folder when the skill links to it.
 4. Prefer project skills over guessing; user does not need to say "read skill" each time.
@@ -127,7 +127,7 @@ globs: "**/*.{ts,tsx}"
 
 ### 3. User-level skills (optional)
 
-Copy or install skills you want everywhere under `~/.cursor/skills/`. Use for stack-wide guides (e.g. language patterns) that are not part of agent-skills.
+Copy or install skills you want everywhere under `~/.cursor/skills/`. Use for stack-wide guides (e.g. language patterns) that are not part of brainfab.
 
 Project skills in `.cursor/skills/` take precedence for **this** repo’s workflows.
 
@@ -141,7 +141,7 @@ Project skills in `.cursor/skills/` take precedence for **this** repo’s workfl
 
 ## How agents should use skills
 
-1. **Discover** — `using-agent-skills` maps task phase → skill name.
+1. **Discover** — `using-brainfab` maps task phase → skill name.
 2. **Read** — full process in `.cursor/skills/<name>/SKILL.md`.
 3. **Deep dive** — `reference.md`, `references/*.md`, or linked checklists when the skill says so.
 4. **Combine** — e.g. `incremental-implementation` + `api-and-interface-design` for an API slice.
@@ -161,7 +161,7 @@ Explicit user phrases (“follow TDD”, “use code-review-and-quality”) stil
 | Security / performance | `security-and-hardening`, `performance-optimization` |
 | Git / CI / ship | `git-workflow-and-versioning`, `ci-cd-and-automation`, `shipping-and-launch` |
 
-Full tree: `skills/using-agent-skills/SKILL.md` in the repo.
+Full tree: `skills/using-brainfab/SKILL.md` in the repo.
 
 ---
 
@@ -173,7 +173,7 @@ Full tree: `skills/using-agent-skills/SKILL.md` in the repo.
 | Maintain two diverging copies | `rsync` from upstream; commit `.cursor/skills/` |
 | Many `alwaysApply: true` rules | One routing rule + focused globs rules |
 | Rely on `.cursorrules` only | Migrate to `.mdc` + skills |
-| Expect `agent-skills/agents/*.md` to auto-load | Paste in chat, or distill a short rule |
+| Expect `brainfab/agents/*.md` to auto-load | Paste in chat, or distill a short rule |
 
 ---
 
@@ -188,7 +188,7 @@ Full tree: `skills/using-agent-skills/SKILL.md` in the repo.
 
 ## `agents/` directory
 
-Files under `agent-skills/agents/` (e.g. code reviewer persona) are **not** loaded automatically by Cursor. Options:
+Files under `brainfab/agents/` (e.g. code reviewer persona) are **not** loaded automatically by Cursor. Options:
 
 - Reference the skill equivalent (`code-review-and-quality`).
 - Paste agent markdown into the chat for one review.
@@ -202,7 +202,7 @@ Files under `agent-skills/agents/` (e.g. code reviewer persona) are **not** load
 |---------|--------|
 | Skill never used | `SKILL.md` under `.cursor/skills/<name>/`? Valid frontmatter `description`? |
 | Rules ignored | Extension `.mdc`? Correct `alwaysApply` / `globs`? |
-| Stale workflow | Re-`rsync` from `agent-skills/skills/` |
+| Stale workflow | Re-`rsync` from `brainfab/skills/` |
 | Duplicate instructions | Remove skill content from rules; keep one source |
 | Wrong skill picked | Narrow `description` in custom skills; nudge in chat |
 
@@ -210,8 +210,8 @@ Files under `agent-skills/agents/` (e.g. code reviewer persona) are **not** load
 
 ## Checklist (new project)
 
-- [ ] `mkdir -p .cursor/skills` and sync from `agent-skills/skills/`
-- [ ] Optional: `.cursor/rules/agent-skills.mdc` with routing hint
+- [ ] `mkdir -p .cursor/skills` and sync from `brainfab/skills/`
+- [ ] Optional: `.cursor/rules/brainfab.mdc` with routing hint
 - [ ] Add repo-specific rules as separate small `.mdc` files
 - [ ] Commit `.cursor/skills/` and `.cursor/rules/` (team shares behavior)
 - [ ] Skip giant `.cursorrules` unless required by legacy tooling

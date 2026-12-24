@@ -1,6 +1,6 @@
 'use strict';
 
-// Default `agent-brain pull` registers documentation W12 sync hooks and read annotations in the native settings.
+// Default `brainfab pull` registers documentation W12 sync hooks and read annotations in the native settings.
 // Claude Code gets Stop/SubagentStop and PostToolUse Read; the Pi extension handles both roles; Antigravity only
 // gets Stop. Only entries owned by this installer are added or replaced.
 
@@ -12,7 +12,8 @@ const CLAUDE_READ_COMMAND = 'f="$CLAUDE_PROJECT_DIR/.claude/skills/documentation
 const claudeSync = { hooks: [{ type: 'command', command: CLAUDE_COMMAND, timeout: 10 }] };
 const claudeRead = { matcher: 'Read', hooks: [{ type: 'command', command: CLAUDE_READ_COMMAND, timeout: 5 }] };
 const PI_EXTENSION = '../.agents/skills/documentation/scripts/artifact-sync-pi.js';
-const AGY_HOOK_NAME = 'agent-brain-artifact-sync';
+const AGY_HOOK_NAME = 'brainfab-artifact-sync';
+const { LEGACY } = require('./legacy-names');
 // Antigravity runs commands in .agents/hooks.json with cwd set to .agents/, and expects JSON on stdout.
 const AGY_COMMAND = 'f="./skills/documentation/scripts/artifact-sync.js"; if [ -f "$f" ]; then node "$f" hook --json; else printf \'{}\\n\'; fi';
 
@@ -52,7 +53,20 @@ function mergePi(settings) {
   return { ...settings, extensions };
 }
 
-function mergeAgy(settings) {
+function mergeAgy(input) {
+  // migration (FAC-102): the pre-7.0.0 hook name. Its Stop entries move under the new name and the old key goes.
+  let settings = input;
+  const legacy = input[LEGACY.agyArtifactSyncHook];
+  if (legacy !== undefined) {
+    if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy) || (legacy.Stop !== undefined && !Array.isArray(legacy.Stop))) {
+      throw new Error(`.agents/hooks.json ${LEGACY.agyArtifactSyncHook} must be an object with a Stop array`);
+    }
+    const { [LEGACY.agyArtifactSyncHook]: _, ...rest } = input;
+    const current = rest[AGY_HOOK_NAME];
+    const merged = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+    settings = { ...rest, [AGY_HOOK_NAME]: { ...merged, Stop: [...(legacy.Stop || []), ...(Array.isArray(merged.Stop) ? merged.Stop : [])] } };
+    if (current !== undefined && current !== merged) settings[AGY_HOOK_NAME] = current; // let the checks below refuse it
+  }
   if (settings[AGY_HOOK_NAME] !== undefined && (!settings[AGY_HOOK_NAME] || typeof settings[AGY_HOOK_NAME] !== 'object' || Array.isArray(settings[AGY_HOOK_NAME]))) {
     throw new Error(`.agents/hooks.json ${AGY_HOOK_NAME} must be an object`);
   }
@@ -70,7 +84,7 @@ function mergeAgy(settings) {
     && e.timeout === 10;
   const canonical = { type: 'command', command: AGY_COMMAND, timeout: 10 };
   const ours = entries.filter(isOurs);
-  if (ours.length === 1 && JSON.stringify(ours[0]) === JSON.stringify(canonical)) return settings;
+  if (ours.length === 1 && JSON.stringify(ours[0]) === JSON.stringify(canonical) && settings === input) return settings;
   const next = [];
   let placed = false;
   for (const e of entries) {

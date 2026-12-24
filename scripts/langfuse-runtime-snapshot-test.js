@@ -85,7 +85,7 @@ if (process.argv[2] === '--worker') {
   } catch (error) { console.error(error); process.exitCode = 1; process.disconnect(); }
 } else {
   function fixture(t) {
-    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-snapshot-'));
+    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-snapshot-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const cwd = path.join(root, 'project'); fs.mkdirSync(cwd);
     const stateDir = path.join(root, 'state');

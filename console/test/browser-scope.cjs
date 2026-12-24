@@ -8,7 +8,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
     for(const width of [1366,390]) {
       const page=await browser.newPage({viewport:{width,height:900}});
       const errors=[]; page.on('pageerror',e=>errors.push(e.name));
-      for(const [hash,label] of [['agent-skills/orchestrator','BrainFab'],['all/home','All factories'],['freedo/home','freedo'],['brainfab/home','BrainFab'],['agent-skills/employees','BrainFab']]) {
+      // FAC-102: the brainfab factory's id is its folder's name, agent-skills until the folder is renamed.
+      for(const [hash,label] of [['agent-skills/orchestrator','Brainfab'],['all/home','All factories'],['freedo/home','freedo'],['brainfab/home','Brainfab'],['agent-skills/employees','Brainfab']]) {
         await page.goto(`${origin}/#/${hash}`);
         await page.waitForFunction(label=>document.querySelector('.eyebrow')?.textContent.endsWith(label),label,{timeout:60000});
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

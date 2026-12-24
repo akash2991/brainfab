@@ -7,7 +7,7 @@ Orchestrator is a tab in the normal brainfab shell: `/#/<factory>/orchestrator` 
 `lib/orchestrator.js` reads the orchestrator's own transcripts. The sources are every orchestrator session of the project:
 
 - the parent the local manifest names (`parent`),
-- the session `.agent-brain/orchestrator.db` names as owner now,
+- the session `.brainfab/orchestrator.db` names as owner now,
 - any Pi or Claude Code session in the project that claimed ownership: a tool call that is exactly `node <orchestrator.js> start` on this project's own database and succeeded. A `start` aimed at another database (`--db`, `ORCHESTRATOR_DB`) or directory, a failed one, or one quoted inside another command claims nothing.
 
 A later orchestrator session is picked up the same way, with no code or config change. Pi transcripts live in `~/.pi/agent/sessions/--<root>--/`, Claude Code transcripts in `~/.claude/projects/<root>/`. Every record must name its own session and a directory inside the project; a transcript with a foreign record is refused and reported as a gap, without affecting the others. To find the claims, the transcripts in the project root's own Pi and Claude Code folders that are owned by you are scanned once for the `start` command; workers that run in their own worktrees live in other folders and are never opened, and only a session that claimed ownership is shown.

@@ -16,7 +16,7 @@ const TOOLS = new Set(['Agent', 'Task', 'Bash', 'PowerShell', 'Read', 'Write', '
   'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput',
   'TaskStop', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'ToolSearch',
   'SubagentHandback', 'EndConversation']);
-// Native agent_type is untrusted free text. Brain roles are verified against
+// Native agent_type is untrusted free text. Brainfab roles are verified against
 // installed/source persona files by the flow, never a duplicate role registry.
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const USAGE_KEYS = { input_tokens: 'input', output_tokens: 'output',
@@ -551,7 +551,7 @@ async function boundedFlush(flow, timeoutMs = 2500) {
   } finally { clearTimeout(timer); }
 }
 
-const killed = env => ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']
+const killed = env => ['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-7.0.0 name */, 'LANGFUSE_TRACING_ENABLED']
   .some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()));
 
 /** Process one native hook in this process. Returns supported actor
@@ -559,7 +559,7 @@ const killed = env => ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']
  * native permission decisions. A supplied flow makes this module usable
  * without loading the transport. Options: reconcile:false skips transcript
  * reconciliation, reconcileBudgetMs bounds it, flush:false skips delivery,
- * acknowledgeSession acknowledges a brain launch on SessionStart. */
+ * acknowledgeSession acknowledges a brainfab launch on SessionStart. */
 async function processClaudeHook(payload, options = {}) {
   const env = options.env || process.env;
   if (killed(env)) return null;
@@ -633,7 +633,7 @@ async function processClaudeHook(payload, options = {}) {
     }
     if (!current || activity.startedAt >= current.startedAt) {
       flow.writeState(activityKey, activity);
-      run = flow.captureBrainCommand(run, event === 'UserPromptExpansion'
+      run = flow.captureBrainfabCommand(run, event === 'UserPromptExpansion'
         ? { commandName: payload.command_name, commandArgs: payload.command_args, cwd }
         : { text: payload.prompt, cwd });
       if (event === 'UserPromptExpansion' && payload.expansion_type === 'slash_command' &&
@@ -651,8 +651,8 @@ async function processClaudeHook(payload, options = {}) {
     const binding = flow.actorCapability ? flow.actorCapability(run) : flow.createToolLaunch(run);
     if (/^[A-Za-z0-9_-]{32,128}$/.test(binding?.nonce || '')) {
       output = { hookSpecificOutput: { hookEventName: event, additionalContext:
-        `Brain tracing actor: --actor ${binding.nonce}. This local non-secret capability identifies only this actor; do not reuse a parent's actor in a child. ` +
-        'Use brain-trace.cjs context --actor NONCE status|set, launch --actor NONCE ..., or exec --actor NONCE --harness pi|claude [--cwd PATH] -- NATIVE_ARGS for explicit tracing. ' +
+        `Brainfab tracing actor: --actor ${binding.nonce}. This local non-secret capability identifies only this actor; do not reuse a parent's actor in a child. ` +
+        'Use brainfab-trace.cjs context --actor NONCE status|set, launch --actor NONCE ..., or exec --actor NONCE --harness pi|claude [--cwd PATH] -- NATIVE_ARGS for explicit tracing. ' +
         'Replace NONCE with this actor value. Ordinary Bash commands are unchanged and retain native permissions. Never put credentials or task content in tracing identifiers.' } };
     }
   }
@@ -717,7 +717,7 @@ async function processClaudeHook(payload, options = {}) {
           const dispatchInput = payload.tool_input === undefined ? savedInput : payload.tool_input;
           const requested = requestedModel(dispatchInput?.model);
           if (requested) child = flow.update(child, { requestedModel: requested });
-          child = flow.captureBrainCommand(child, { text: dispatchInput?.prompt, cwd });
+          child = flow.captureBrainfabCommand(child, { text: dispatchInput?.prompt, cwd });
           const terminal = flow.readState(key(flow, 'terminal', childNative));
           if (toolCapture) {
             // Immutable exact child binding also permits later transcript
@@ -823,11 +823,12 @@ const PRE_TOOLS = Object.freeze(['Agent', 'Task', 'Skill']);
 const HOOK_MATCHERS = Object.freeze({ PreToolUse: `^(?:${PRE_TOOLS.join('|')})$` });
 const LIMITS = Object.freeze({ inlineMs: 1500, inlineMaxMs: 5000, handoffMs: 1000,
   reconcileMs: 300, flushPassMs: 2000, lifetimeMs: 60000 });
-const DETACHED = '--agent-brain-detached';
+const DETACHED = '--brainfab-detached';
 // Overrides for slow machines and tests, clamped so the hook still fits under
 // Claude's 8-second native timeout and the uploader stays short-lived.
 function limit(name, fallback, min, max, env = process.env) {
-  const value = Number(env[name]);
+  // migration (FAC-102): BRAIN_* was the pre-7.0.0 prefix of these BRAINFAB_* variables.
+  const value = Number(env[name] ?? env[name.replace(/^BRAINFAB_/, 'BRAIN_')]);
   return Number.isFinite(value) && value > 0 ? Math.min(max, Math.max(min, value)) : fallback;
 }
 const killGroup = pid => { try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ } };
@@ -837,7 +838,7 @@ const killGroup = pid => { try { process.kill(-pid, 'SIGKILL'); } catch { /* alr
 function spawnWorkProcess(mode, receivedAt, lifetimeMs, extra = [], env = process.env) {
   return require('node:child_process').spawn(process.execPath,
     [__filename, DETACHED, mode, String(receivedAt), String(Date.now() + lifetimeMs), ...extra],
-    { detached: true, env: { ...env, BRAIN_TRACE_HOOK_PARENT: String(process.pid) },
+    { detached: true, env: { ...env, BRAINFAB_TRACE_HOOK_PARENT: String(process.pid) },
       stdio: ['pipe', mode === 'event' ? 'pipe' : 'ignore', 'ignore'] });
 }
 
@@ -854,10 +855,10 @@ function runEvent(payload, receivedAt, options) {
       if (child?.pid) killGroup(child.pid);
       resolve(value || null);
     };
-    let cap = options.inlineMs ?? limit('BRAIN_TRACE_HOOK_INLINE_MS', LIMITS.inlineMs, 100, LIMITS.inlineMaxMs, options.env);
+    let cap = options.inlineMs ?? limit('BRAINFAB_TRACE_HOOK_INLINE_MS', LIMITS.inlineMs, 100, LIMITS.inlineMaxMs, options.env);
     // A supervising entrypoint passes its absolute deadline: the work process
     // must be gone by then, so both the wait and its lifetime end there.
-    const deadline = Number(options.env.BRAIN_TRACE_HOOK_DEADLINE);
+    const deadline = Number(options.env.BRAINFAB_TRACE_HOOK_DEADLINE);
     const remaining = Number.isFinite(deadline) ? deadline - Date.now() : Infinity;
     if (remaining < 50) { resolve(null); return; }
     cap = Math.min(cap, remaining);
@@ -980,7 +981,7 @@ function requestDelivery(flow, cwd, receivedAt) {
     // Short: the event's answer waits for this handoff.
     const timer = setTimeout(resolve, 200);
     try {
-      const child = spawnWorkProcess('flush', receivedAt, limit('BRAIN_TRACE_HOOK_LIFETIME_MS', LIMITS.lifetimeMs, 1000, LIMITS.lifetimeMs));
+      const child = spawnWorkProcess('flush', receivedAt, limit('BRAINFAB_TRACE_HOOK_LIFETIME_MS', LIMITS.lifetimeMs, 1000, LIMITS.lifetimeMs));
       child.once('error', () => { clearTimeout(timer); resolve(); });
       child.stdin.once('error', () => {});
       child.unref();
@@ -1016,7 +1017,7 @@ async function workMain(mode, receivedAt, endAt, acknowledgeSession) {
   // The spawner passes its pid: a parent killed before this process started
   // must not be mistaken for its replacement (init or a subreaper).
   if (mode === 'event') {
-    const parent = Number(process.env.BRAIN_TRACE_HOOK_PARENT) || process.ppid;
+    const parent = Number(process.env.BRAINFAB_TRACE_HOOK_PARENT) || process.ppid;
     if (process.ppid !== parent) endGroup();
     setInterval(() => { if (process.ppid !== parent) endGroup(); }, 50).unref();
   }
@@ -1024,7 +1025,7 @@ async function workMain(mode, receivedAt, endAt, acknowledgeSession) {
   try { input = JSON.parse(await readStdin(Math.min(5000, lifetimeMs))); } catch { endGroup(); }
   const { Worker } = require('node:worker_threads');
   const worker = new Worker(__filename, { stdout: true, stderr: true,
-    workerData: { agentBrainClaudeWork: true, mode, input, receivedAt, endAt, acknowledgeSession } });
+    workerData: { brainfabClaudeWork: true, mode, input, receivedAt, endAt, acknowledgeSession } });
   worker.once('message', output => {
     if (mode === 'event' && output) process.stdout.write(JSON.stringify(output), endGroup);
     else endGroup();
@@ -1034,7 +1035,7 @@ async function workMain(mode, receivedAt, endAt, acknowledgeSession) {
 }
 
 const threads = require('node:worker_threads');
-if (!threads.isMainThread && threads.workerData?.agentBrainClaudeWork === true) {
+if (!threads.isMainThread && threads.workerData?.brainfabClaudeWork === true) {
   const { mode, input, receivedAt, endAt, acknowledgeSession } = threads.workerData;
   work(mode, input, receivedAt, endAt, acknowledgeSession)
     .then(output => threads.parentPort.postMessage(output || null), () => threads.parentPort.postMessage(null));

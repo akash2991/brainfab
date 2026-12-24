@@ -14,7 +14,7 @@ const lockBytes = fs.readFileSync(path.join(__dirname, 'package-lock.json'));
 const packageBytes = fs.readFileSync(path.join(__dirname, 'package.json'));
 const LOCK_FINGERPRINT = createHash('sha256').update(lockBytes).digest('hex');
 function dependencyCacheDir({ home = os.homedir() } = {}) {
-  return path.join(home, '.cache', 'agent-brain', 'langfuse', LOCK_FINGERPRINT);
+  return path.join(home, '.cache', 'brainfab', 'langfuse', LOCK_FINGERPRINT);
 }
 // Only the dynamic cache copies are hostile inputs. Trusted bundled manifests
 // above remain the byte-exact authority; no install or content traversal here.

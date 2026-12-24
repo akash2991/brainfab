@@ -10,11 +10,12 @@ const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWri
   assertInitialSettings, atomicJSON, projectSettingsScope, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
 const { canonicalPath, isWithin } = require('./install-paths');
 
-const RUNTIME_PATH = '.agent-brain/observability';
+const RUNTIME_PATH = '.brainfab/observability';
+const { LEGACY, upgradeTracing } = require('./legacy-names');
 const RELEASE_RUNTIME = path.resolve(__dirname, '../../runtime/langfuse');
 const LEGACY_PI_PACKAGE = 'npm:@langfuse/pi-observability-plugin@0.1.2';
 const LEGACY_CLAUDE_PLUGIN = 'langfuse-observability@langfuse-observability';
-const CLAUDE_HOOK_COMMAND = 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"';
+const CLAUDE_HOOK_COMMAND = 'node "$HOME/.cache/brainfab/bootstrap/bootstrap-claude.cjs"';
 // PreToolUse binds a subagent dispatch to its caller and marks a skill call;
 // other tools are timed by PostToolUse and the transcript.
 const { HOOK_EVENTS, HOOK_MATCHERS } = require('../../runtime/langfuse/claude.cjs');
@@ -178,7 +179,7 @@ function checkNativeSettings(target, options = {}, projected, scope = projectSet
   // Plain setup must not write the selected personal Pi file through a project role.
   // Bootstrap additionally mutates that profile, so it must not overlap the user Claude input.
   assertSeparatePiProfile(profile, [
-    ...Object.values(projectRoles), path.resolve(target, '.agents/hooks.json'), path.resolve(target, '.agent-brain/tracing.json'),
+    ...Object.values(projectRoles), path.resolve(target, '.agents/hooks.json'), path.resolve(target, '.brainfab/tracing.json'),
     ...(options.settingsRolePaths ?? []), ...(projected?.keys() ?? []), ...(options.worktreeBootstrap ? [userClaudeFile] : []),
   ], options.worktreeBootstrap);
   assertPiProfileScope(target, agentDir);
@@ -235,7 +236,10 @@ function langfuseMarker(old, options) {
 }
 
 function planLangfuseMarker(target, options = {}) {
-  return langfuseMarker(readSettings(path.join(target, '.agent-brain/tracing.json'), null), options);
+  const current = readSettings(path.join(target, '.brainfab/tracing.json'), null);
+  // migration (FAC-102): a dry run sees the marker where an earlier install left it; a real pull has already moved it.
+  const legacy = current === null ? readSettings(path.join(target, '.agent-brain/tracing.json'), null) : null;
+  return langfuseMarker(current ?? (legacy && upgradeTracing(legacy)), options);
 }
 
 function preflightLangfuse(target, run = spawnSync, options = {}, plan = planLangfuseSettings(target, options), initialInputs = []) {
@@ -245,12 +249,12 @@ function preflightLangfuse(target, run = spawnSync, options = {}, plan = planLan
   for (const [command, label] of [['pi', 'Pi'], ['claude', 'Claude Code']]) {
     const result = run(command, ['--version'], { cwd: target, encoding: 'utf8', timeout: 10000,
       ...(command === 'pi' ? { env: piEnvironment(plan.settings.agentDir) } : {}) });
-    if (result.error || result.status !== 0) throw new Error(`--langfuse requires ${label} on PATH. No brain files were changed.`);
+    if (result.error || result.status !== 0) throw new Error(`--langfuse requires ${label} on PATH. No brainfab files were changed.`);
     const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(result.stdout || '');
     const minimum = command === 'pi' ? [1, 3, 0] : [2, 1, 304];
     const actual = version && version.slice(1).map(Number);
     if (!actual || actual[0] < minimum[0] || (actual[0] === minimum[0] && (actual[1] < minimum[1] || (actual[1] === minimum[1] && actual[2] < minimum[2])))) {
-      throw new Error(`Protected tracing requires ${label} ${minimum.join('.')} or newer. No brain files were changed.`);
+      throw new Error(`Protected tracing requires ${label} ${minimum.join('.')} or newer. No brainfab files were changed.`);
     }
   }
   revalidate(); // Tool version checks may overlap a settings save.
@@ -276,16 +280,16 @@ function prepareCache(target, settings, run, options) {
   // supplies the cache location, dependency manifests, and bootstrap executable bytes.
   for (const file of ['package.json', 'package-lock.json', 'pi.js', 'claude.cjs', 'bootstrap.js', 'bootstrap-claude.cjs']) {
     const stat = fs.lstatSync(path.join(target, RUNTIME_PATH, file));
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Brain tracing runtime is incomplete; pull updated assets before setup.');
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Brainfab tracing runtime is incomplete; pull updated assets before setup.');
   }
   const { dependencyCacheDir, LOCK_FINGERPRINT } = require('../../runtime/langfuse/dependencies.cjs');
   const releaseBytes = file => fs.readFileSync(path.join(RELEASE_RUNTIME, file));
   const manifests = new Map(['package.json', 'package-lock.json'].map(file => [file, releaseBytes(file)]));
-  const bootstrapFiles = new Map(['bootstrap.js', 'bootstrap-claude.cjs', 'brain-trace.cjs'].map(file => [file, releaseBytes(file)]));
+  const bootstrapFiles = new Map(['bootstrap.js', 'bootstrap-claude.cjs', 'brainfab-trace.cjs'].map(file => [file, releaseBytes(file)]));
   const fingerprint = hash(manifests.get('package-lock.json'));
-  if (fingerprint !== LOCK_FINGERPRINT) throw new Error('Invoking release dependency lock changed; retry with a stable brain release.');
+  if (fingerprint !== LOCK_FINGERPRINT) throw new Error('Invoking release dependency lock changed; retry with a stable brainfab release.');
   const cache = privateDir(options.dependencyRoot || dependencyCacheDir({ home: settings.home }));
-  const readyFile = path.join(cache, 'brain-ready.json');
+  const readyFile = path.join(cache, 'brainfab-ready.json');
   const matchingManifests = () => {
     try {
       return [...manifests].every(([file, bytes]) => {
@@ -301,29 +305,31 @@ function prepareCache(target, settings, run, options) {
     fs.rmSync(readyFile, { force: true });
     for (const [file, bytes] of manifests) writeCacheBytes(path.join(cache, file), bytes);
     const result = run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--omit=dev', '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund'], { cwd: cache, encoding: 'utf8', timeout: 120000 });
-    if (result.error || result.status !== 0) throw new Error('Brain files installed, but protected tracing dependencies failed. No native tracing registration was changed; retry setup.');
+    if (result.error || result.status !== 0) throw new Error('Brainfab files installed, but protected tracing dependencies failed. No native tracing registration was changed; retry setup.');
     if (!matchingManifests()) throw new Error('Tracing cache manifests changed during preparation; cache not marked ready.');
     atomicJSON(readyFile, { schema: 1, fingerprint }, { newMode: 0o600 });
   }
-  const bootstrap = privateDir(path.join(settings.home, '.cache/agent-brain/bootstrap'));
+  const bootstrap = privateDir(path.join(settings.home, '.cache/brainfab/bootstrap'));
   for (const [file, bytes] of bootstrapFiles) {
     const dest = path.join(bootstrap, file);
     try { if (fs.lstatSync(dest).isSymbolicLink()) throw new Error('Unsafe bootstrap cache'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     writeCacheBytes(dest, bytes);
   }
-  atomicJSON(path.join(bootstrap, 'package.json'), { name: 'agent-brain-worktree-bootstrap', version: '1.0.0', private: true, pi: { extensions: ['./bootstrap.js'] } }, { newMode: 0o600 });
+  atomicJSON(path.join(bootstrap, 'package.json'), { name: 'brainfab-worktree-bootstrap', version: '1.0.0', private: true, pi: { extensions: ['./bootstrap.js'] } }, { newMode: 0o600 });
   return { cache, bootstrap };
 }
 
 function planLangfuseSettings(target, options = {}, projected, scope = projectSettingsScope(target)) {
   const settings = checkNativeSettings(target, options, projected, scope);
-  const runtimeSource = '../.agent-brain/observability';
+  const runtimeSource = '../.brainfab/observability';
   const packages = (settings.pi.packages || []).filter(entry => {
     const source = sourceOf(entry);
-    return !(typeof source === 'string' && (OLD_PI.test(source) || source === runtimeSource || source === './.agent-brain/observability'));
+    return !(typeof source === 'string' && (OLD_PI.test(source) || source === runtimeSource || source === './.brainfab/observability'
+      || LEGACY.piObservabilityPackages.includes(source)));
   });
-  const extension = '../.agent-brain/observability/pi.js';
-  const extensions = mergeOwnedEntries(settings.pi.extensions || [], value => value === extension || value === './.agent-brain/observability/pi.js', extension);
+  const extension = '../.brainfab/observability/pi.js';
+  const extensions = mergeOwnedEntries(settings.pi.extensions || [], value => value === extension || value === './.brainfab/observability/pi.js'
+    || LEGACY.piObservabilityExtensions.includes(value), extension);
   // Register a native extension file, not the SDK package directory: Pi's
   // local-package resolver otherwise installs SDK dependencies at startup.
   const pi = { ...settings.pi, packages, extensions };
@@ -331,13 +337,13 @@ function planLangfuseSettings(target, options = {}, projected, scope = projectSe
   for (const key of [...Object.keys(settings.globalClaude.enabledPlugins || {}), ...Object.keys(disabled)]) if (OLD_CLAUDE.test(key)) disabled[key] = false;
   const hooks = structuredClone(settings.claude.hooks || {});
   for (const event of HOOK_EVENTS) {
-    hooks[event] = mergeOwnedHookGroups(hooks[event] || [], hook => hook.command === CLAUDE_HOOK_COMMAND, {
+    hooks[event] = mergeOwnedHookGroups(hooks[event] || [], hook => hook.command === CLAUDE_HOOK_COMMAND || hook.command === LEGACY.claudeTracingHook, {
       ...(HOOK_MATCHERS[event] ? { matcher: HOOK_MATCHERS[event] } : {}),
       hooks: [{ type: 'command', command: CLAUDE_HOOK_COMMAND, timeout: event === 'SessionEnd' ? 10 : 8 }],
     });
   }
   const claude = { ...settings.claude, enabledPlugins: disabled, hooks };
-  const file = path.resolve(target, '.agent-brain/tracing.json');
+  const file = path.resolve(target, '.brainfab/tracing.json');
   const before = readProjectedSettings(scope, projected, file, null);
   const markerPolicy = langfuseMarker(before.value, options);
   const inputs = [...scope.settingsInputs(projected), ...Object.values(settings.snapshots)
@@ -420,7 +426,7 @@ function installLangfuse(target, run = spawnSync, options = {}, plan = planLangf
   const bootstrapNotice = options.worktreeBootstrap
     ? 'Pi bootstrap: personal registration verified; project selection was not verified and project package settings can override or disable it. The direct project Pi adapter is separate. Known legacy user package removed if present.'
     : 'For old worktree bases without the adapter, explicitly add --worktree-bootstrap (changes native Pi user package registration).';
-  return `Brain tracing: first-party Pi extension and Claude hooks registered; ${markerPolicy.enabled ? markerPolicy.captureMode : `disabled (configured ${markerPolicy.captureMode}; existing refusal preserved)`}.\n${policyNotice}\nKnown legacy project exporter declarations were reconciled; no credentials were copied.\n${bootstrapNotice}\nConfigure shared private credentials and restart both harnesses. Registration/transport acceptance is not proof of Langfuse ingestion.\nDisable both adapters for a run with BRAIN_TRACING_ENABLED=false.`;
+  return `Brainfab tracing: first-party Pi extension and Claude hooks registered; ${markerPolicy.enabled ? markerPolicy.captureMode : `disabled (configured ${markerPolicy.captureMode}; existing refusal preserved)`}.\n${policyNotice}\nKnown legacy project exporter declarations were reconciled; no credentials were copied.\n${bootstrapNotice}\nConfigure shared private credentials and restart both harnesses. Registration/transport acceptance is not proof of Langfuse ingestion.\nDisable both adapters for a run with BRAINFAB_TRACING_ENABLED=false.`;
 }
 
 module.exports = { RUNTIME_PATH, LEGACY_PI_PACKAGE, LEGACY_CLAUDE_PLUGIN, CLAUDE_HOOK_COMMAND, HOOK_EVENTS, checkNativeSettings, planLangfuseMarker, planLangfuseSettings, preflightLangfuse, installLangfuse };

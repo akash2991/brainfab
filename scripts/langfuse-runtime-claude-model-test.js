@@ -9,7 +9,7 @@ const { createFlow } = require('../runtime/langfuse/flow.cjs');
 const { handleClaudeHook } = require('../runtime/langfuse/claude.cjs');
 
 function fixture(t) {
-  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-claude-model-')));
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-claude-model-')));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const records = [], sessionId = crypto.randomUUID();
   let now = Date.now();

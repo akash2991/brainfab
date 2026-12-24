@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mine Pi sessions (~/.pi/agent/sessions/<cwd>/*.jsonl) for brain usage."""
+"""Mine Pi sessions (~/.pi/agent/sessions/<cwd>/*.jsonl) for brainfab usage."""
 import json, re, sys, os, glob, collections
 
 CORRECTION_RX = re.compile(

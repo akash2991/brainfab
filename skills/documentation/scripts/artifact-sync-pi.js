@@ -25,7 +25,7 @@ module.exports = function artifactSync(pi) {
   });
 
   pi.on('agent_end', async (_event, ctx) => {
-    if (process.env.BRAIN_ARTIFACT_SYNC) return undefined;
+    if (process.env.BRAINFAB_ARTIFACT_SYNC || process.env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102) */) return undefined;
     try {
       spawn(process.execPath, [SCRIPT, 'hook', '--cwd', (ctx && ctx.cwd) || process.cwd()], { detached: true, stdio: 'ignore' }).unref();
     } catch { /* a hook never fails the agent */ }

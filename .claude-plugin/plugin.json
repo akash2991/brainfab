@@ -1,12 +1,12 @@
 {
-  "name": "agent-skills",
+  "name": "brainfab",
   "version": "0.6.11",
   "description": "Production-grade engineering skills for AI coding agents — covering the full software development lifecycle from spec to ship.",
   "author": {
     "name": "Addy Osmani"
   },
-  "homepage": "https://github.com/addyosmani/agent-skills",
-  "repository": "https://github.com/addyosmani/agent-skills",
+  "homepage": "https://github.com/akash2991/brainfab",
+  "repository": "https://github.com/akash2991/brainfab",
   "license": "MIT",
   "commands": ["./.claude/commands", "./commands"],
   "skills": "./skills",

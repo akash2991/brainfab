@@ -86,9 +86,9 @@ class TestFlow {
       this.records.set(id, record);
     }
   }
-  captureBrainCommand(run, input) {
-    const text = input.commandName === 'brain' ? `/brain ${input.commandArgs}` : input.text;
-    const match = typeof text === 'string' && text.match(/^\/brain (backend-engineer|test-engineer) (ABC-\d+)\b/);
+  captureBrainfabCommand(run, input) {
+    const text = input.commandName === 'brainfab' ? `/brainfab ${input.commandArgs}` : input.text;
+    const match = typeof text === 'string' && text.match(/^\/brainfab (backend-engineer|test-engineer) (ABC-\d+)\b/);
     return match ? this.update(run, { persona: match[1], ticketId: match[2] }) : run;
   }
   knownPersona(_cwd, name) { return ['backend-engineer', 'test-engineer'].includes(name); }
@@ -106,7 +106,7 @@ class TestFlow {
   }
 }
 function sandbox(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-claude-runtime-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-claude-runtime-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -134,7 +134,7 @@ test('native parallel children, grandchild, and foreign Bash descendants bind on
   const dir = sandbox(t);
   const { flow, hook } = driver();
   await hook('SessionStart', { model: 'claude-opus-4-6' });
-  await hook('UserPromptSubmit', { prompt: '/brain backend-engineer ABC-12' });
+  await hook('UserPromptSubmit', { prompt: '/brainfab backend-engineer ABC-12' });
   const root = flow.session('session-test');
   await hook('PreToolUse', { tool_name: 'Agent', tool_use_id: 'dispatch-a' });
   await hook('PreToolUse', { tool_name: 'Agent', tool_use_id: 'dispatch-b' });
@@ -172,7 +172,7 @@ test('native parallel children, grandchild, and foreign Bash descendants bind on
   await hook('PostToolUse', { tool_name: 'Agent', tool_use_id: 'dispatch-a',
     tool_response: { agentId: 'child-a', status: 'async_launched' } });
   await hook('PostToolUse', { tool_name: 'Agent', tool_use_id: 'dispatch-b',
-    tool_input: { model: 'sonnet', prompt: '/brain test-engineer ABC-13' },
+    tool_input: { model: 'sonnet', prompt: '/brainfab test-engineer ABC-13' },
     tool_response: { agentId: 'child-b', status: 'completed', totalTokens: 999999, usage: { output_tokens: 999999 } } });
   const a = flow.records.get(childRun(flow, 'child-a').rootSpanId);
   const b = flow.records.get(childRun(flow, 'child-b').rootSpanId);
@@ -249,10 +249,10 @@ test('child Stop uses its explicit transcript, and root excludes sidechains', as
   assert.equal(rows(flow, 'GENERATION').filter(g => g.parentId === childRun(flow, 'unbound-child').rootSpanId).length, 1);
 });
 
-test('actual model, effort, brain command, invoked versus loaded skills, and tools are metadata-only', async () => {
+test('actual model, effort, brainfab command, invoked versus loaded skills, and tools are metadata-only', async () => {
   const { flow, hook } = driver();
   await hook('SessionStart', { model: 'claude-opus-4-6', agent_type: 'private-unrecognized-agent' });
-  await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'brain',
+  await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'brainfab',
     command_args: 'backend-engineer ABC-91 private trailing instructions', prompt: 'private expanded text',
     declared_skills: ['never-used'] });
   await hook('PreToolUse', { tool_name: 'Skill', tool_use_id: 'skill-1', tool_input: { skill: 'coding-standards' }, effort: { level: 'xhigh' } });
@@ -277,7 +277,7 @@ test('actual model, effort, brain command, invoked versus loaded skills, and too
   assert.ok(!JSON.stringify([...flow.states, ...flow.records]).includes('private'));
 });
 
-test('known native brain persona is evidence, but arbitrary persona/model labels stay private', async t => {
+test('known native brainfab persona is evidence, but arbitrary persona/model labels stay private', async t => {
   const { flow, hook } = driver();
   await hook('SessionStart', { agent_type: 'backend-engineer' });
   assert.equal(rows(flow, 'AGENT')[0].context.persona, 'backend-engineer');
@@ -406,12 +406,12 @@ test('replayed prompt identity does not turn completed SessionEnd into an interr
   assert.equal(rows(flow, 'AGENT')[0].endTime, completed.endTime);
 });
 
-test('replayed older prompt and Stop cannot overwrite newer activity or brain metadata', async () => {
+test('replayed older prompt and Stop cannot overwrite newer activity or brainfab metadata', async () => {
   const { flow, hook } = driver();
-  const old = { prompt_id: 'old-prompt', prompt: '/brain backend-engineer ABC-1' };
+  const old = { prompt_id: 'old-prompt', prompt: '/brainfab backend-engineer ABC-1' };
   await hook('UserPromptSubmit', old);
   await hook('Stop', { prompt_id: 'old-prompt' });
-  await hook('UserPromptSubmit', { prompt_id: 'new-prompt', prompt: '/brain test-engineer ABC-2' });
+  await hook('UserPromptSubmit', { prompt_id: 'new-prompt', prompt: '/brainfab test-engineer ABC-2' });
   await hook('UserPromptSubmit', old);
   await hook('Stop', { prompt_id: 'old-prompt' });
   await hook('SessionEnd', { prompt_id: 'new-prompt' });
@@ -481,7 +481,7 @@ test('CLI uses only stdin, leaves Bash untouched, emits actor context only on su
         sessionId:'test-session',nativeSessionId:'session-test',startedAt:1800000000000 };
       return { id:s=>crypto.createHash('sha256').update(s).digest('hex').slice(0,16),
         session:()=>run,resolve:r=>r,readState:k=>state.get(k),writeState:(k,v)=>state.set(k,v),
-        submit:()=>{},flush:async()=>{},captureBrainCommand:r=>r,createToolLaunch:()=>({nonce:'a'.repeat(43)}),store:{createLaunch:()=>({nonce:'a'.repeat(43)})} };
+        submit:()=>{},flush:async()=>{},captureBrainfabCommand:r=>r,createToolLaunch:()=>({nonce:'a'.repeat(43)}),store:{createLaunch:()=>({nonce:'a'.repeat(43)})} };
     };
   `);
   const cli = path.join(dir, 'claude-hook.cjs');

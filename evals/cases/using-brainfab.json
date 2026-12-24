@@ -1,5 +1,5 @@
 {
-  "skill_name": "using-agent-skills",
+  "skill_name": "using-brainfab",
   "trigger": {
     "positive": [
       {
@@ -32,7 +32,7 @@
       "prompt": "A user asks: 'the login page is broken after yesterday's deploy'. Decide which skill applies and why.",
       "expected_output": "Correct routing through the decision tree with the chosen skill and rationale",
       "files": [
-        "using-agent-skills"
+        "using-brainfab"
       ],
       "expectations": [
         "The chosen skill matches the decision tree in the meta-skill",

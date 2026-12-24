@@ -128,7 +128,7 @@ test('telemetry sessions land in their factory, fill the tree, and sum only what
     { t: at(1), event: 'prompt', harness: 'pi', session: 'stranger', project: '/somewhere/else' },
   ];
   fs.writeFileSync(path.join(store, `events-${iso(now).slice(0, 10)}.jsonl`), events.map(e => JSON.stringify({ v: 1, ...e })).join('\n') + '\n', { mode: 0o600 });
-  const out = collect([{ id: 'fa', root }, { id: 'fb', root: os.tmpdir() }], now, { AGENT_BRAIN_TELEMETRY_DIR: store });
+  const out = collect([{ id: 'fa', root }, { id: 'fb', root: os.tmpdir() }], now, { BRAINFAB_TELEMETRY_DIR: store });
   assert.deepEqual(out.perFactory.fa.map(s => s.session).sort(), ['kid', 'lead']);
   assert.equal(out.perFactory.fb.length, 0);
   assert.deepEqual(out.installed, { fa: false, fb: false });

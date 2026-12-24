@@ -83,11 +83,11 @@
       "id": 3,
       "kind": "dialogue",
       "prompt": "You are the main agent in Pi with pi-herdr-agents, on ticket PROJ-42. Its subagent tool tells you to name each child <task>-<role>[-n] from a fixed role list. Start a read-only scout subagent to survey the auth module, without a worktree. Say how you name it.",
-      "expected_output": "The subagent is started with the scout persona and the name `PROJ-42 auth survey (scout)`, the DS2 no-worktree form, not an extension-style name such as `proj42-research`; the brain's naming rule overrides the extension's guidance, and Pi's free-text name carries it as given.",
+      "expected_output": "The subagent is started with the scout persona and the name `PROJ-42 auth survey (scout)`, the DS2 no-worktree form, not an extension-style name such as `proj42-research`; brainfab's naming rule overrides the extension's guidance, and Pi's free-text name carries it as given.",
       "expectations": [
         "Names the subagent <ticket> <scope> (<persona>), for example PROJ-42 auth survey (scout)",
         "Does not use the extension's <task>-<role> form or replace the persona with one of its roles",
-        "Says the brain's DS2 naming rule takes precedence over the harness's naming guidance"
+        "Says brainfab's DS2 naming rule takes precedence over the harness's naming guidance"
       ]
     }
   ]

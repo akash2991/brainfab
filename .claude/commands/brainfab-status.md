@@ -2,7 +2,15 @@
 description: Show the main agent and every subagent with runtime name, worktree, persona, skills, tools, model, harness, thinking effort, and ticket
 ---
 
-When first-party brain tracing is enabled and `brain_context` is available, query it with no arguments before reporting your structured persona/ticket/runtime and observed skill state. Do not claim permitted or merely installed skills were invoked; distinguish loaded from invoked skills. Missing telemetry remains `UNKNOWN`, not inferred from prose declarations.
+When first-party brainfab tracing is enabled, query its non-secret structured state before reporting:
+
+```bash
+node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" context --actor <current-hook-actor> status
+```
+
+Use only this actor's exact hook-supplied actor value; never borrow a parent's value or guess an active session. If unavailable, report `UNKNOWN`.
+
+Use this for the adopted persona/ticket/runtime and observed skill state. Do not claim permitted or merely installed skills were invoked; distinguish loaded from invoked skills. Missing telemetry remains `UNKNOWN`, not inferred from prose declarations.
 
 Print the current state of the agents in this session, the main agent (you) first, then every subagent you started, one block each:
 
@@ -14,7 +22,7 @@ Persona: <name>
 Skills: <loaded, in load order>
 Tools: <in use>
 Model: <model>
-Harness: pi
+Harness: <harness>
 Effort: <thinking effort>
 Ticket: <id or ->
 Type: - | fire-and-forget | fire-and-summarize

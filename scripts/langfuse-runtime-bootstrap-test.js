@@ -10,11 +10,11 @@ const bootstrap = require('../runtime/langfuse/bootstrap.js');
 const { main: claudeBootstrap } = require('../runtime/langfuse/bootstrap-claude.cjs');
 const { launch, parse } = require('../runtime/langfuse/launch.cjs');
 
-function temp(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-trace-bootstrap-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; }
+function temp(t) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-trace-bootstrap-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; }
 function runtime(root, enabled = true) {
-  fs.mkdirSync(path.join(root, '.agent-brain/observability'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.agent-brain/tracing.json'), JSON.stringify({ schema: 1, enabled, captureMode: 'metadata-only' }));
-  const entry = path.join(root, '.agent-brain/observability/pi.js');
+  fs.mkdirSync(path.join(root, '.brainfab/observability'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled, captureMode: 'metadata-only' }));
+  const entry = path.join(root, '.brainfab/observability/pi.js');
   fs.writeFileSync(entry, 'throw new Error("PROJECT_CODE_MUST_NOT_RUN");');
   return entry;
 }
@@ -51,12 +51,12 @@ test('actual Claude and Pi old-worktree bootstraps honor declarations from root 
   const entry = runtime(principal);
   fs.writeFileSync(entry, `module.exports = pi => {
     globalThis.runtimeLoads++;
-    if (!globalThis[Symbol.for('agent-brain.observability.context-tool-proxy')]) pi.registerTool({name:'brain_context'});
+    if (!globalThis[Symbol.for('brainfab.observability.context-tool-proxy')]) pi.registerTool({name:'brainfab_context'});
     return { start: async () => { globalThis.runtimeStarts++; } };
   };`);
   fs.writeFileSync(path.join(path.dirname(entry), 'claude.cjs'), 'exports.runClaudeHook = async () => ({loaded:true});');
   const subdir = path.join(child, 'nested/deeper'); fs.mkdirSync(subdir, { recursive: true });
-  const marker = path.join(child, '.agent-brain/tracing.json'); fs.mkdirSync(path.dirname(marker));
+  const marker = path.join(child, '.brainfab/tracing.json'); fs.mkdirSync(path.dirname(marker));
   const piScript = `
     globalThis.runtimeLoads = 0; globalThis.runtimeStarts = 0;
     const handlers = {}; const tools = [];
@@ -96,7 +96,7 @@ test('actual Claude and Pi old-worktree bootstraps honor declarations from root 
         assert.equal(pi.status, 0, pi.stderr);
         assert.deepEqual(JSON.parse(pi.stdout), {
           loads: allowed && trusted ? 1 : 0, starts: allowed && trusted ? 1 : 0,
-          tools: allowed ? ['brain_context'] : [], suppressed: allowed ? 'false' : 'true', restored: 'true'
+          tools: allowed ? ['brainfab_context'] : [], suppressed: allowed ? 'false' : 'true', restored: 'true'
         }, `${name}: Pi factory/start (trusted=${trusted})`);
       }
     }
@@ -108,7 +108,7 @@ test('actual Claude and Pi old-worktree bootstraps honor declarations from root 
   fs.copyFileSync(entry, childEntry);
   fs.copyFileSync(path.join(path.dirname(entry), 'claude.cjs'), path.join(path.dirname(childEntry), 'claude.cjs'));
   for (const declarationRoot of [path.join(child, 'nested'), subdir]) {
-    const nestedMarker = path.join(declarationRoot, '.agent-brain/tracing.json');
+    const nestedMarker = path.join(declarationRoot, '.brainfab/tracing.json');
     fs.mkdirSync(path.dirname(nestedMarker), { recursive: true });
     const deeper = path.join(declarationRoot, 'descendant'); fs.mkdirSync(deeper, { recursive: true });
     for (const [name, declaration] of declarations.filter(([, value]) => value !== null)) {
@@ -143,7 +143,7 @@ test('actual Claude and Pi old-worktree bootstraps honor declarations from root 
 test('untrusted project code is never executed and legacy suppression is restored', async t => {
   const root = temp(t); runtime(root);
   const cwd = process.cwd(); const original = process.env.LANGFUSE_TRACING_ENABLED;
-  const guard = Symbol.for('agent-brain.observability.controller'); delete globalThis[guard];
+  const guard = Symbol.for('brainfab.observability.controller'); delete globalThis[guard];
   try {
     process.chdir(root);
     let handler; bootstrap({ on: (_name, fn) => { handler = fn; } });
@@ -173,7 +173,7 @@ test('shared policy keeps absence distinguishable and unreadable declarations fa
   const entry = runtime(root);
   assert.equal(bootstrap.findPolicySync(root), entry);
   assert.equal(bootstrap.isTracingAllowed(ctx), true);
-  const open = fs.openSync; const marker = path.join(root, '.agent-brain/tracing.json');
+  const open = fs.openSync; const marker = path.join(root, '.brainfab/tracing.json');
   fs.openSync = function (file, ...args) {
     if (file === marker) throw Object.assign(new Error('synthetic permission refusal'), { code: 'EACCES' });
     return open.call(this, file, ...args);
@@ -198,7 +198,7 @@ test('Pi bootstrap never evaluates project code under either global kill switch 
       hasUI:true, ui:{setStatus:()=>{throw new Error('PROJECT_CODE_WAS_EVALUATED');}}})
       .then(()=>console.log('refused'));
   `;
-  for (const name of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) for (const value of ['false', '0']) {
+  for (const name of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) for (const value of ['false', '0']) {
     const result = spawnSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8', timeout: 10000,
       env: { PATH: process.env.PATH, TEST_TRUSTED: 'true', [name]: value } });
     assert.equal(result.status, 0, result.stderr);
@@ -220,7 +220,7 @@ test('Claude bootstrap is gated, bounded and honors common kill switch without i
   assert.equal(await claudeBootstrap(JSON.stringify({ cwd: '/synthetic', hook_event_name: 'Stop' }),
     { ...options, adapter: { handleClaudeHook: async () => { legacy++; return { loaded: true }; } } }), null);
   assert.equal(legacy, 0);
-  await claudeBootstrap(JSON.stringify({ cwd: '/synthetic' }), { ...options, env: { BRAIN_TRACING_ENABLED: 'false' } });
+  await claudeBootstrap(JSON.stringify({ cwd: '/synthetic' }), { ...options, env: { BRAINFAB_TRACING_ENABLED: 'false' } });
   await claudeBootstrap(JSON.stringify({ cwd: '/synthetic' }), { ...options, findRuntime: () => null });
   assert.equal(calls, 1);
   assert.equal(await claudeBootstrap('x'.repeat(8 * 1024 * 1024 + 1), options), null);
@@ -238,14 +238,14 @@ test('explicit Herdr helper binds exact child session and passes native resource
     return { status: 0, stdout: '{}' };
   };
   const result = await launch(['--pane', 'w1:p7', '--harness', 'pi', '--name', 'synthetic-test', '--cwd', cwd, '--model', 'openai-codex/gpt-6.1-sol', '--effort', 'low'], {
-    env: { HERDR_ENV: '1', BRAIN_TRACE_LAUNCH_ID: 'd'.repeat(32) }, flow, run
+    env: { HERDR_ENV: '1', BRAINFAB_TRACE_LAUNCH_ID: 'd'.repeat(32) }, flow, run
   });
   assert.equal(result.status, 'adapter-started');
   const args = calls[1][1];
   assert.equal(args[0], 'agent'); assert.equal(args[1], 'start');
   assert.equal(args[args.indexOf('--session-id') + 1], result.nativeSessionId);
   assert.ok(args.includes('-e') && args.some(value => value.endsWith('/runtime/langfuse/pi.js')));
-  assert.ok(args.includes('--brain-tracing'), 'pane workflow explicitly authorizes marker-absent targets');
+  assert.ok(args.includes('--brainfab-tracing'), 'pane workflow explicitly authorizes marker-absent targets');
   assert.equal(launches[0].launchId, `brain:pi:${result.nativeSessionId}`);
   assert.equal(launches[0].parent.rootSpanId, parent.rootSpanId);
   assert.equal(states.get(`pane:${'c'.repeat(32)}`).paneId, 'w1:p7');
@@ -255,7 +255,7 @@ test('launch helper refuses busy panes and arbitrary native/credential arguments
   assert.throws(() => parse(['--api-key', 'SYNTHETIC']), /Invalid/);
   const cwd = temp(t); let bound = false;
   const flow = { store: { resolveLaunch: () => ({ parent: {} }), createLaunch: () => { bound = true; } }, resolve: value => value };
-  await assert.rejects(launch(['--pane', 'w1:p7', '--harness', 'claude', '--name', 'test', '--cwd', cwd], { env: { HERDR_ENV: '1', BRAIN_TRACE_LAUNCH_ID: 'x'.repeat(32) }, flow,
+  await assert.rejects(launch(['--pane', 'w1:p7', '--harness', 'claude', '--name', 'test', '--cwd', cwd], { env: { HERDR_ENV: '1', BRAINFAB_TRACE_LAUNCH_ID: 'x'.repeat(32) }, flow,
     run: () => ({ status: 0, stdout: JSON.stringify({ result: { process_info: { pane_id: 'w1:p7', shell_pid: 42, foreground_processes: [{ pid: 99, cwd }] } } }) }) }), /idle shell/);
   assert.equal(bound, false);
 });

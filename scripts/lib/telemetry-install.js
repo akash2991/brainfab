@@ -1,8 +1,8 @@
 'use strict';
 
-// Registers factory telemetry (runtime/telemetry, installed at .agent-brain/telemetry) in a project's native harness
+// Registers factory telemetry (runtime/telemetry, installed at .brainfab/telemetry) in a project's native harness
 // settings, for every harness in runtime/telemetry/harnesses.json: command hooks for Claude Code, Codex and
-// Antigravity, an extension entry for Pi. `agent-brain pull` registers all of them; `agent-brain onboard` registers
+// Antigravity, an extension entry for Pi. `brainfab pull` registers all of them; `brainfab onboard` registers
 // one, probes it if enabled, and can add a harness that uses one of the known hook formats.
 //
 // Only the entries this installer writes are added or replaced. Every other key, hook and extension is kept, and a
@@ -16,12 +16,13 @@ const { createHash } = require('node:crypto');
 const { readSettings, readProjectedSettings, planSettingsWrite, applySettingsWrite, assertInitialSettings, atomicJSON, projectSettingsScope,
   checkSettingsDirectorySpelling, mergeOwnedEntries, mergeOwnedHookGroups } = require('./native-settings');
 const { validateManagedRelPath, TELEMETRY_PATH, TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery } = require('./install-paths');
+const { LEGACY, upgradeTelemetryCommand } = require('./legacy-names');
 const { checkout, hasToolOutcomeSignal, normalize, physicalDirectory, sessionLocation, usesPinnedLauncher } = require('../../runtime/telemetry/core.cjs');
 const { validPiEventMap } = require('../../runtime/telemetry/pi.cjs');
 const { hasContinuationStop, promptSignal } = require('../../runtime/telemetry/read.cjs');
 
 const SOURCE_PATH = 'runtime/telemetry';
-const ANTIGRAVITY_NAME = 'agent-brain-telemetry';
+const ANTIGRAVITY_NAME = 'brainfab-telemetry';
 const HARNESS_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const HOOK_TIMEOUT = 5;
 const MAX_REGISTRY_BYTES = 128 * 1024;
@@ -29,7 +30,8 @@ const PI_SETTINGS_PATH = '.pi/settings.json';
 const PINNED_RUNTIME_FILES = ['collect.cjs', 'core.cjs'];
 // Antigravity runs tool events under a matcher and the rest as a flat list.
 const ANTIGRAVITY_TOOL_EVENTS = ['PreToolUse', 'PostToolUse'];
-const OWNED_EXTENSIONS = new Set([`../${SOURCE_PATH}/pi.cjs`, `../${TELEMETRY_PATH}/pi.cjs`]);
+// FAC-102: and the extension a pre-7.0.0 pull registered.
+const OWNED_EXTENSIONS = new Set([`../${SOURCE_PATH}/pi.cjs`, `../${TELEMETRY_PATH}/pi.cjs`, LEGACY.piTelemetryExtension]);
 const LAYOUTS = new Set(['claude-project', 'config-dir', 'installation']);
 const SOURCE_GIT_ROOT = '"$(git rev-parse --show-toplevel 2>/dev/null)"';
 // Include the case-folded names of managed root files whose canonical install paths use uppercase.
@@ -41,7 +43,7 @@ const SHARED_SETTINGS_FILES = new Map([
   [PI_SETTINGS_PATH, ['pi', 'pi-extension']],
   ['.agents/hooks.json', ['antigravity', 'antigravity-hooks', 'config-dir']],
 ]);
-const RESERVED_DIR = /^(?:\.agent-brain|\.git|\.hg|\.svn|node_modules|\.claude-plugin)$/;
+const RESERVED_DIR = /^(?:\.brainfab|\.git|\.hg|\.svn|node_modules|\.claude-plugin)$/;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const CODEX_HOOK_VERSION = '0.172.0';
 const usesCodexSchema = (name, entry) => name === 'codex' || entry.hookSchema === `codex-${CODEX_HOOK_VERSION}`;
@@ -235,15 +237,15 @@ const noOp = entry => `printf '%s' ${shellQuote(entry.stdout)}`;
 // The launcher alone owns stdout. Missing collectors, failed imports, and missing Node all produce the same no-op.
 const runCollector = name => `if [ -f "$f" ]; then node "$f" ${name} >/dev/null 2>&1 || :; fi`;
 // Keep the exact earlier path-bound form only for migration during pull.
-const anchoredPrefix = name => `: agent-brain-telemetry:${name}; r=`;
+const anchoredPrefix = name => `: brainfab-telemetry:${name}; r=`;
 const anchoredSuffix = (name, entry) => `; f="$r"/${TELEMETRY_PATH}/collect.cjs; case "$(pwd -P 2>/dev/null)" in "$r"|"$r"/*) ${runCollector(name)};; esac; ${noOp(entry)}`;
-const gitPrefix = name => `: agent-brain-telemetry:${name}:git; p=`;
+const gitPrefix = name => `: brainfab-telemetry:${name}:git; p=`;
 const gitSuffix = (name, entry) => `; s=$(pwd -P 2>/dev/null); r=${SOURCE_GIT_ROOT}; ` +
   `if [ -n "$r" ]; then if [ "$p" != . ]; then r="\${r%/}/$p"; fi; f="$r"/${TELEMETRY_PATH}/collect.cjs; ` +
   `case "$s" in "$r"|"\${r%/}"/*) if [ -f "$r"/${shellQuote(entry.config)} ]; then ${runCollector(name)}; fi;; esac; fi; ${noOp(entry)}`;
 
 function nonGitCommand(name, entry) {
-  const marker = `: agent-brain-telemetry:${name}:non-git;`;
+  const marker = `: brainfab-telemetry:${name}:non-git;`;
   // No checkout-relative path exists here. Only use a single ancestor config marked for this launcher.
   // Count a marked config even without its runtime: otherwise a missing inner collector could fall back to an outer one.
   return `${marker} r=$(pwd -P 2>/dev/null); a=; while [ -n "$r" ]; do ` +
@@ -331,14 +333,14 @@ function assertStagedRuntime(desired, registryRead, telemetryPlan) {
   }
   for (const [file, hash] of expected) {
     if (desired.get(`${TELEMETRY_PATH}/${file}`)?.sha256 !== hash) {
-      throw Object.assign(new Error(`Staged telemetry runtime does not match planned registration (${file}); retry with a stable brain release. No project files were changed.`), { code: 'PULL_CONFLICT' });
+      throw Object.assign(new Error(`Staged telemetry runtime does not match planned registration (${file}); retry with a stable brainfab release. No project files were changed.`), { code: 'PULL_CONFLICT' });
     }
   }
 }
 
 // The locator itself follows the quoted placement. Never rewrite a look-alike inside a path.
 function rewriteCodexLocators(location, name, reverse = false) {
-  const pairs = location.startsWith(`: agent-brain-telemetry:${name}:non-git;`) ? isolatedLocators.slice(1) : isolatedLocators.slice(0, 1);
+  const pairs = location.startsWith(`: brainfab-telemetry:${name}:non-git;`) ? isolatedLocators.slice(1) : isolatedLocators.slice(0, 1);
   for (const pair of pairs) {
     const [from, to] = reverse ? [...pair].reverse() : pair;
     const i = location.lastIndexOf(from);
@@ -389,7 +391,9 @@ function hookCommand(name, entry, dir, target) {
 
 function ownsHook(hook, name, entry, target) {
   if (hook?.type !== 'command' || typeof hook.command !== 'string') return false;
-  const command = usesPinnedLauncher(name, entry) ? stripCodexPin(hook.command, name, entry) : hook.command;
+  // FAC-102: a launcher a pre-7.0.0 pull wrote is owned too, and replaced where it stands.
+  const current = upgradeTelemetryCommand(hook.command);
+  const command = usesPinnedLauncher(name, entry) ? stripCodexPin(current, name, entry) : current;
   for (const dir of [SOURCE_PATH, TELEMETRY_PATH]) {
     if (command === unpinnedHookCommand(name, entry, dir, target)) return true;
     // Recognize only the exact old launchers for this harness, not other commands of a similar shape.
@@ -567,7 +571,25 @@ function antigravityDefinition(settings, entry) {
   return definition || {};
 }
 
-function mergeAntigravityHooks(settings, name, entry, dir, target) {
+// FAC-102: a pre-7.0.0 pull registered Antigravity telemetry under another key. Its hooks join this key's, where
+// the installer finds its own and replaces them; an enabled setting carries over unless this key has one.
+function adoptLegacyAntigravity(settings, entry) {
+  const legacy = settings[LEGACY.agyTelemetryHook];
+  if (legacy === undefined) return settings;
+  const label = `${entry.config} ${LEGACY.agyTelemetryHook}`;
+  assertObject(legacy, label);
+  const { [LEGACY.agyTelemetryHook]: _old, ...rest } = settings;
+  const current = { ...antigravityDefinition(rest, entry) };
+  for (const [event, value] of Object.entries(legacy)) {
+    if (event === 'enabled') { if (!Object.hasOwn(current, 'enabled')) current.enabled = value; continue; }
+    if (!Array.isArray(value)) throw new Error(`${label}.${event} must be an array of hook objects`);
+    current[event] = [...(Array.isArray(current[event]) ? current[event] : []), ...value];
+  }
+  return { ...rest, [ANTIGRAVITY_NAME]: current };
+}
+
+function mergeAntigravityHooks(input, name, entry, dir, target) {
+  const settings = adoptLegacyAntigravity(input, entry);
   const label = `${entry.config} ${ANTIGRAVITY_NAME}`;
   const hooks = { ...antigravityDefinition(settings, entry) };
   const handler = { type: 'command', command: hookCommand(name, entry, dir), timeout: HOOK_TIMEOUT };
@@ -619,14 +641,16 @@ function assertSettingsParents(root, file) {
 // The pinned launcher supplies its own registry entry. Replacing the installed registry
 // does not retire an old declaration if its runtime pins still match. For a placement the
 // incoming plan no longer owns, refuse rather than removing a handler or shifting its neighbors.
-function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
-  const file = path.join(target, TELEMETRY_REGISTRY_PATH);
+// `stateDir` is the pre-7.0.0 folder only for a dry run that has not moved it yet (FAC-102).
+function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles, stateDir) {
+  const registryDir = stateDir ? `${stateDir}/telemetry` : TELEMETRY_PATH;
+  const file = path.join(target, registryDir, 'harnesses.json');
   const advice = telemetryRegistryRecovery(installedFiles);
   const recovery = cause => new Error(`Cannot verify the installed telemetry registry at ${file}. ${advice} No files were changed.`, { cause });
   let prior;
   try {
     assertSettingsParents(target, file);
-    prior = readRegistryDocument(target, TELEMETRY_PATH, { allowMissing: !advice });
+    prior = readRegistryDocument(target, registryDir, { allowMissing: !advice });
   } catch (error) {
     if (advice) throw recovery(error);
     throw error;
@@ -656,7 +680,7 @@ function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles) {
         for (const [groupIndex, group] of groups.entries()) {
           if (!isObject(group) || (!Array.isArray(group.hooks) && group.hooks !== undefined)) throw new Error('Expected a hook group');
           const index = (group.hooks || []).findIndex(hook => hook?.type === 'command' && typeof hook.command === 'string' &&
-            stripCodexPin(hook.command, name, entry) !== hook.command && ownsHook(hook, name, entry, target));
+            stripCodexPin(upgradeTelemetryCommand(hook.command), name, entry) !== upgradeTelemetryCommand(hook.command) && ownsHook(hook, name, entry, target));
           if (index >= 0) return `hooks[${JSON.stringify(event)}][${groupIndex}].hooks[${index}]`;
         }
       }
@@ -701,7 +725,7 @@ function planTelemetry(target, { sourceRoot, dir = TELEMETRY_PATH, only, registr
 function preflightOnboardRuntime(target, dir, plan, registry) {
   if (!plan.some(({ harness }) => usesPinnedLauncher(harness, registry.harnesses[harness]))) return;
   if (!verifiedCodexSources(path.join(target, dir, 'collect.cjs'), ...releasePins())) {
-    throw new Error('Installed telemetry runtime does not match this CLI\'s release pins; use the matching CLI or deliberately run agent-brain pull before onboarding');
+    throw new Error('Installed telemetry runtime does not match this CLI\'s release pins; use the matching CLI or deliberately run brainfab pull before onboarding');
   }
 }
 
@@ -863,9 +887,9 @@ function probe(target, name, { dir = TELEMETRY_PATH, run = spawnSync, allowTarge
   const piProbe = entry.format === 'pi-extension';
   const piNode = piProbe ? require('../../runtime/telemetry/pi-writer.cjs').piWriterExecPath() : null;
   if (piProbe && !piNode) return { ok: false, reason: 'the Pi writer probe requires a plain Node.js 22+ host; no probe started' };
-  const store = fs.mkdtempSync(path.join(tools ? '/tmp' : os.tmpdir(), 'agent-brain-telemetry-probe-'));
+  const store = fs.mkdtempSync(path.join(tools ? '/tmp' : os.tmpdir(), 'brainfab-telemetry-probe-'));
   const baseEnv = tools ? { PATH: tools.path, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } : process.env;
-  const env = { ...baseEnv, AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', CLAUDE_PROJECT_DIR: target, HERDR_ENV: '0' };
+  const env = { ...baseEnv, BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', CLAUDE_PROJECT_DIR: target, HERDR_ENV: '0' };
   const cwd = agy ? path.dirname(configFile) : target;
   try {
     let result;
@@ -916,7 +940,7 @@ function planHarnessDefinition(sourceRoot, name, { like, config, label }, scope 
   if (base.format === 'pi-extension') throw new Error('A Pi-style harness needs its own extension; add it to runtime/telemetry by hand');
   const layout = base.format === 'antigravity-hooks' ? 'config-dir' : 'installation';
   const entry = { ...structuredClone(base), label: label || name, config, layout,
-    notes: [`Defined from ${like}'s hook format and not yet seen running: confirm with a real session and \`agent-brain onboard ${name} --check\`.`] };
+    notes: [`Defined from ${like}'s hook format and not yet seen running: confirm with a real session and \`brainfab onboard ${name} --check\`.`] };
   validateConfigPath(config, '--config', name, entry);
   const configs = Object.values(registry.harnesses).map(other => other.config);
   assertDistinctConfig(config, configs, settingsParentSpellings(configs));

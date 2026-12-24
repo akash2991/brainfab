@@ -16,7 +16,7 @@ Read [AGENTS.md](AGENTS.md) for the layout and the checks. `Goal.md` and `User.m
 1. `skills/<kebab-name>/SKILL.md` per [docs/skill-anatomy.md](docs/skill-anatomy.md): frontmatter with `name`, a `description` that says what it does and then "Use when", an optional `category`; sections Overview, When to Use, a process, Common Rationalizations, Red Flags, Verification.
 2. A skill copied from elsewhere goes into `skills/` as it is and is refactored to the anatomy after its eval. A skill written here follows the anatomy from the start.
 3. `evals/cases/<name>.json` with at least three positive prompts, two negatives owned by other skills when possible, and one behavioral eval. Execution evals must use real fixtures under `evals/fixtures/`; conversation-shaped skills may use a reviewer-gated `kind: "dialogue"` eval.
-4. Add it to `manifest.json` if the brain should carry it.
+4. Add it to `manifest.json` if brainfab should carry it.
 5. `node scripts/validate-skills.js && node scripts/run-evals.js --min-rank1 80`.
 
 ## Adding a persona
@@ -39,11 +39,11 @@ If a skill or description change is rejected based on eval results, add one row 
 
 ## Repo-scoped files
 
-`AGENTS.md` and `CLAUDE.md` at the repo root configure agents working on this repository itself. When writing setup guides or docs, do not instruct users to copy those root files into their own projects; the project brain uses the files built from `project/` and `manifest.json`.
+`AGENTS.md` and `CLAUDE.md` at the repo root configure agents working on this repository itself. When writing setup guides or docs, do not instruct users to copy those root files into their own projects; the project brainfab uses the files built from `project/` and `manifest.json`.
 
 ## Testing hooks
 
-The session-start script (`hooks/session-start.sh`) injects the `using-agent-skills` meta-skill when wired into a host's `SessionStart` hook. Claude Code routes skills natively, so the Claude Code plugin does not register it. Run the regression test before opening any PR that touches `hooks/session-start.sh` or `skills/using-agent-skills/SKILL.md`:
+The session-start script (`hooks/session-start.sh`) injects the `using-brainfab` meta-skill when wired into a host's `SessionStart` hook. Claude Code routes skills natively, so the Claude Code plugin does not register it. Run the regression test before opening any PR that touches `hooks/session-start.sh` or `skills/using-brainfab/SKILL.md`:
 
 ```bash
 bash hooks/session-start-test.sh

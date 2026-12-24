@@ -34,7 +34,7 @@ const cases = [...variants,
 const files = dir => !fs.existsSync(dir) ? [] : fs.readdirSync(dir, { withFileTypes: true })
   .flatMap(entry => entry.isDirectory() ? files(path.join(dir, entry.name)) : [path.join(dir, entry.name)]);
 function fixture(t, capturePolicy = FULL) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-content-media-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-content-media-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'), transcript = path.join(root, 'native.jsonl');
   fs.mkdirSync(cwd); fs.writeFileSync(transcript, '');

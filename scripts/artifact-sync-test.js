@@ -12,7 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { afterEach, test } = require('node:test');
 const sync = require('../skills/documentation/scripts/artifact-sync');
-const { parseBlastRadius } = require('../skills/git-workflow-and-versioning/scripts/brain-git-check');
+const { parseBlastRadius } = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');
 
 const dirs = [];
 afterEach(() => { while (dirs.length) fs.rmSync(dirs.pop(), { recursive: true, force: true }); });
@@ -43,7 +43,7 @@ function repo({ change = 'src/a.js', harness = 'claude' } = {}) {
   for (const d of ['src', 'docs', 'web', 'lib']) fs.mkdirSync(path.join(root, d));
   fs.writeFileSync(path.join(root, 'lib/x.js'), '1\n');
   fs.mkdirSync(path.join(root, 'scripts'));
-  // A stand-in for the brain's renderer: --check passes when the page is the data.
+  // A stand-in for brainfab's renderer: --check passes when the page is the data.
   fs.writeFileSync(path.join(root, 'scripts/build-flow-map.js'), "const fs = require('fs');\nconst d = fs.readFileSync('docs/flow-map.json', 'utf8');\nif (process.argv.includes('--check')) process.exit(fs.readFileSync('docs/flow-map.html', 'utf8') === d ? 0 : 1);\nfs.writeFileSync('docs/flow-map.html', d);\n");
   fs.writeFileSync(path.join(root, 'docs/flow-map.json'), '{"v":1}\n');
   fs.writeFileSync(path.join(root, 'docs/flow-map.html'), '{"v":1}\n');
@@ -81,7 +81,7 @@ function pushChange(root, file = 'src/a.js') {
   return git(['rev-parse', 'HEAD'], root);
 }
 
-const stateFile = (root, ext) => path.join(root, '.git/agent-brain/artifact-sync', `${sync.safeName(BRANCH)}.${ext}`);
+const stateFile = (root, ext) => path.join(root, '.git/brainfab/artifact-sync', `${sync.safeName(BRANCH)}.${ext}`);
 const readState = root => JSON.parse(fs.readFileSync(stateFile(root, 'json'), 'utf8'));
 const remote = (root, ref) => git(['ls-remote', 'origin', `refs/heads/${ref}`], root).split(/\s/)[0];
 const fakeLaunch = calls => (cmd, args, opts) => { calls.push({ cmd, args, opts }); return { pid: process.pid, once() {}, unref() {} }; };
@@ -135,12 +135,12 @@ test('the hook starts one background sync per pushed head, and never for the syn
   const calls = [];
   assert.match(sync.hook(r.root, {}, fakeLaunch(calls), { branch: 'other' }), /checkout moved/);
   assert.match(sync.hook(r.root, {}, fakeLaunch(calls), { head: r.base }), /checkout moved/);
-  assert.match(sync.hook(r.root, { BRAIN_ARTIFACT_SYNC: '1' }, fakeLaunch(calls)), /sync agent/);
+  assert.match(sync.hook(r.root, { BRAINFAB_ARTIFACT_SYNC: '1' }, fakeLaunch(calls)), /sync agent/);
   assert.match(sync.hook(r.root, {}, fakeLaunch(calls)), /started the artifact sync for docs\/map\.md/);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args.slice(1, 3), ['run', '--root']);
   assert.ok(calls[0].args.includes(r.head));
-  assert.equal(calls[0].opts.env.BRAIN_ARTIFACT_SYNC, '1');
+  assert.equal(calls[0].opts.env.BRAINFAB_ARTIFACT_SYNC, '1');
   assert.ok(calls[0].opts.detached);
   fs.rmSync(stateFile(r.root, 'lock'));
   assert.match(sync.hook(r.root, {}, fakeLaunch(calls)), /already synced or attempted/);
@@ -215,17 +215,17 @@ process.exitCode = cp.spawnSync(args[1], [repo], { stdio: 'inherit' }).status;
   put('claude', `
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-assert.equal(process.env.BRAIN_ARTIFACT_SYNC, '1');
+assert.equal(process.env.BRAINFAB_ARTIFACT_SYNC, '1');
 const head = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
 fs.appendFileSync(${JSON.stringify(calls)}, head);
 fs.writeFileSync('docs/map.md', 'updated by fake agent\\n');
 `);
   put('gh', `
 const args = process.argv.slice(2);
-if (process.env.BRAIN_ARTIFACT_SYNC) require('node:fs').appendFileSync(${JSON.stringify(prs)}, args[1] + ' ' + args[args.indexOf('--repo') + 1] + '\\n');
+if (process.env.BRAINFAB_ARTIFACT_SYNC) require('node:fs').appendFileSync(${JSON.stringify(prs)}, args[1] + ' ' + args[args.indexOf('--repo') + 1] + '\\n');
 console.log(args[1] === 'list' ? '[]' : 'https://github.com/Owner/Repo/pull/1');
 `);
-  const guard = path.join(r.root, '.agent-brain/guard');
+  const guard = path.join(r.root, '.brainfab/guard');
   fs.cpSync(path.resolve(__dirname, '../runtime/guard'), guard, { recursive: true });
   const installed = path.join(r.root, MANUAL_CLI);
   const trace = manual ? stateFile(r.root, 'log') : path.join(r.top, 'handoffs');
@@ -241,7 +241,7 @@ fs.writeSync(log, 'handoff exited: ' + result.status + '\\n');
 fs.closeSync(log);
 process.exitCode = result.status ?? 1;
 `);
-  const env = { ...process.env, BRAIN_ARTIFACT_SYNC: '', GH_PROMPT_DISABLED: '1', GIT_SSH_COMMAND: `"${ssh}"`, GIT_SSH_VARIANT: 'simple',
+  const env = { ...process.env, BRAINFAB_ARTIFACT_SYNC: '', GH_PROMPT_DISABLED: '1', GIT_SSH_COMMAND: `"${ssh}"`, GIT_SSH_VARIANT: 'simple',
     PATH: [path.join(guard, 'bin'), bin, process.env.PATH].join(path.delimiter) };
   const exec = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: r.root, env, encoding: 'utf8', timeout: 5000, ...opts });
   const create = () => {
@@ -1580,7 +1580,7 @@ test('scope: only the flow map is exempt; Markdown, HTML, models.json and both e
   assert.deepEqual([...sync.exemptPaths(CONFIG.artifacts)].sort(), ['docs/flow-map.html', 'docs/flow-map.json']);
 });
 
-test('the brain repository maps its artifacts, and the hook is wired for Claude, Pi, and Antigravity', () => {
+test('brainfab repository maps its artifacts, and the hook is wired for Claude, Pi, and Antigravity', () => {
   const ROOT = path.resolve(__dirname, '..');
   const models = JSON.parse(fs.readFileSync(path.join(ROOT, 'models.json'), 'utf8'));
   const flow = models.artifacts.find(a => a.path === 'docs/flow-map.json');
@@ -1598,7 +1598,7 @@ test('the brain repository maps its artifacts, and the hook is wired for Claude,
   require('../skills/documentation/scripts/artifact-sync-pi.js')({ on: event => calls.push(event) });
   assert.deepEqual(calls.sort(), ['agent_end', 'tool_result']);
   const agy = JSON.parse(fs.readFileSync(path.join(ROOT, '.agents/hooks.json'), 'utf8'));
-  assert.ok(agy['agent-brain-artifact-sync'].Stop.some(h => h.command.includes('skills/documentation/scripts/artifact-sync.js')));
+  assert.ok(agy['brainfab-artifact-sync'].Stop.some(h => h.command.includes('skills/documentation/scripts/artifact-sync.js')));
   // Antigravity runner builds the expected CLI invocation and `hook --json` emits valid JSON on stdout.
   const [cmd, args] = sync.HARNESSES.agy({ model: 'gemini-4-hydrogen-high', effort: 'high' }, 'update docs');
   assert.equal(cmd, 'agy');
@@ -1606,7 +1606,7 @@ test('the brain repository maps its artifacts, and the hook is wired for Claude,
   assert.equal(args[8], '--settings');
   assert.deepEqual(JSON.parse(args[9]), { permissions: { allow: ['read_file(*)', 'edit_file(*)', 'write_file(*)'], deny: ['command(*)'] } });
   const out = spawnSync(process.execPath, [path.join(ROOT, 'skills/documentation/scripts/artifact-sync.js'), 'hook', '--json'],
-    { input: JSON.stringify({ cwd: os.tmpdir() }), encoding: 'utf8', env: { ...process.env, BRAIN_ARTIFACT_SYNC: '1' } });
+    { input: JSON.stringify({ cwd: os.tmpdir() }), encoding: 'utf8', env: { ...process.env, BRAINFAB_ARTIFACT_SYNC: '1' } });
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(JSON.parse(out.stdout), {});
 });

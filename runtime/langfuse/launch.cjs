@@ -47,7 +47,7 @@ async function launch(argv, options = {}) {
     if (!fs.statSync(role).isFile()) throw new Error('Requested native persona is not installed in target worktree');
   }
   const sessionId = crypto.randomUUID();
-  const child = flow.store.createLaunch(launchParent, { launchId: `brain:${harness}:${sessionId}`,
+  const child = flow.store.createLaunch(launchParent, { launchId: /* Langfuse launch identity, deliberately unchanged (FAC-102) */ `brain:${harness}:${sessionId}`,
     child: { agentName: flags['--name'], ...(flags['--persona'] ? { persona: flags['--persona'] } : {}), ...(flags['--ticket'] ? { ticketId: flags['--ticket'] } : {}) } });
   flow.writeState(`pane:${child.nonce}`, { paneId: flags['--pane'], expiresAt: child.expiresAt,
     nativeSessionHash: crypto.createHash('sha256').update(sessionId).digest('hex') });
@@ -61,7 +61,7 @@ async function launch(argv, options = {}) {
   if (harness === 'pi') {
     // Explicit pane launch authorizes this run, not future automatic discovery.
     // The adapter still enforces target declarations, trust and kill switches.
-    native.push('-e', path.join(__dirname, 'pi.js'), '--brain-tracing');
+    native.push('-e', path.join(__dirname, 'pi.js'), '--brainfab-tracing');
     if (flags['--persona']) native.push('--append-system-prompt', path.join(cwd, '.pi/agents', `${flags['--persona']}.md`));
   } else {
     native.push('--settings', JSON.stringify(claudeSettings(sessionId, cwd)));

@@ -1,8 +1,9 @@
 'use strict';
-// A factory's orchestrator record (.agent-brain/orchestrator.db), read-only:
+// A factory's orchestrator record (.brainfab/orchestrator.db), read-only:
 // its sessions and the routing decisions behind them.
 const fs = require('node:fs');
 const path = require('node:path');
+const { userPath } = require('../../../scripts/lib/legacy-names');
 
 function lifecycle(s, live) {
   const agent = live?.agents?.find(a => a.tab === s.tab_id && a.pane === s.pane_id);
@@ -34,7 +35,8 @@ function history(db, sessions) {
   return { workers, handoffs };
 }
 function collect(factory, live) {
-  const file = path.join(factory.root, '.agent-brain', 'orchestrator.db');
+  // A factory on an earlier version, or one whose record waits for `migrate-db`, keeps it in .agent-brain/ (migration, FAC-102).
+  const file = userPath(path.join(factory.root, '.brainfab', 'orchestrator.db'), path.join(factory.root, '.agent-brain', 'orchestrator.db'));
   if (!fs.existsSync(file)) return { present: false, sessions: [], decisions: [] };
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(file, { readOnly: true });

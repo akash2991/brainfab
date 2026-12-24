@@ -31,7 +31,7 @@ function rpc(cwd, env, resources = []) {
 }
 
 test('native discovery covers principal and old worktree; migration preserves settings and ordinary updates', { timeout: 240000 }, async t => {
-  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-trace-native-'));
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-trace-native-'));
   t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
   const root = path.join(sandbox, 'consumer'), old = path.join(sandbox, 'old-worktree'), home = path.join(sandbox, 'home');
   const agent = path.join(home, '.pi/agent'), claude = path.join(home, '.claude');
@@ -41,11 +41,11 @@ test('native discovery covers principal and old worktree; migration preserves se
     assert.equal(result.status, 0, result.stderr);
     return result;
   };
-  exec('git', ['init', '-q']); exec('git', ['config', 'user.email', 'brain-test@example.invalid']); exec('git', ['config', 'user.name', 'Brain Test']);
+  exec('git', ['init', '-q']); exec('git', ['config', 'user.email', 'brainfab-test@example.invalid']); exec('git', ['config', 'user.name', 'Brainfab Test']);
   fs.writeFileSync(path.join(root, 'README.md'), 'Synthetic native discovery fixture.\n');
   // Same factory-time kill switch as the legacy plugin, without its SDK or
   // credentials. This proves suppression ordering without exporting content.
-  fs.writeFileSync(path.join(root, '.pi/extensions/legacy-test.js'), `const fs=require('node:fs'); module.exports=function(){fs.appendFileSync(process.env.BRAIN_TEST_LOAD_ORDER_FILE,process.env.LANGFUSE_TRACING_ENABLED==='false'?'disabled\\n':'UNSAFE\\n');};\n`);
+  fs.writeFileSync(path.join(root, '.pi/extensions/legacy-test.js'), `const fs=require('node:fs'); module.exports=function(){fs.appendFileSync(process.env.BRAINFAB_TEST_LOAD_ORDER_FILE,process.env.LANGFUSE_TRACING_ENABLED==='false'?'disabled\\n':'UNSAFE\\n');};\n`);
   exec('git', ['add', '.']); exec('git', ['commit', '-qm', 'synthetic old base']);
   exec('git', ['worktree', 'add', '--detach', old, 'HEAD']);
   t.after(() => spawnSync('git', ['worktree', 'remove', '--force', old], { cwd: root, encoding: 'utf8' }));
@@ -60,43 +60,43 @@ test('native discovery covers principal and old worktree; migration preserves se
   fs.writeFileSync(path.join(root, '.env'), 'PRESERVE_ME=private-test-placeholder\n');
   fs.writeFileSync(path.join(root, '.claude/settings.local.json'), JSON.stringify({ env: { KEEP_LOCAL: 'preserve' } }));
   const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: agent, CLAUDE_CONFIG_DIR: claude,
-    BRAIN_TRACE_STATE_DIR: path.join(home, 'tracing-state'), BRAIN_TEST_LOAD_ORDER_FILE: path.join(home, 'factory-order.txt'),
-    BRAIN_TRACING_ENABLED: 'true', LANGFUSE_TRACING_ENABLED: 'true' };
-  for (const key of ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY', 'LANGFUSE_BASE_URL', 'LANGFUSE_HOST', 'BRAIN_TRACE_LAUNCH_ID']) delete env[key];
+    BRAINFAB_TRACE_STATE_DIR: path.join(home, 'tracing-state'), BRAINFAB_TEST_LOAD_ORDER_FILE: path.join(home, 'factory-order.txt'),
+    BRAINFAB_TRACING_ENABLED: 'true', LANGFUSE_TRACING_ENABLED: 'true' };
+  for (const key of ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY', 'LANGFUSE_BASE_URL', 'LANGFUSE_HOST', 'BRAINFAB_TRACE_LAUNCH_ID']) delete env[key];
   const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-  const pull = args => exec(process.execPath, [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', root, ...args], { env });
+  const pull = args => exec(process.execPath, [path.join(__dirname, 'brainfab.js'), 'pull', '--target', root, ...args], { env });
   for (let i = 0; i < 2; i++) {
     pull(['--langfuse', '--worktree-bootstrap']);
     const pi = json(path.join(root, '.pi/settings.json'));
-    assert.equal(pi.theme, 'dark'); assert.equal(pi.extensions.filter(entry => entry === '../.agent-brain/observability/pi.js').length, 1);
+    assert.equal(pi.theme, 'dark'); assert.equal(pi.extensions.filter(entry => entry === '../.brainfab/observability/pi.js').length, 1);
     const settings = json(path.join(root, '.claude/settings.json'));
     assert.deepEqual(settings.hooks.Stop[0], hooks.Stop[0]); assert.deepEqual(settings.env, { KEEP_ME: 'preserve' });
     assert.equal(settings.enabledPlugins['keep-disabled@example'], false); assert.equal(settings.enabledPlugins[LEGACY_CLAUDE_PLUGIN], false);
     assert.equal(settings.hooks.Stop.filter(entry => entry.hooks.some(hook => hook.command === CLAUDE_HOOK_COMMAND)).length, 1);
   }
-  const before = ['.pi/settings.json', '.claude/settings.json', '.claude/settings.local.json', '.env', '.agent-brain/tracing.json'].map(rel => [rel, fs.readFileSync(path.join(root, rel), 'utf8')]);
+  const before = ['.pi/settings.json', '.claude/settings.json', '.claude/settings.local.json', '.env', '.brainfab/tracing.json'].map(rel => [rel, fs.readFileSync(path.join(root, rel), 'utf8')]);
   pull([]);
   for (const [rel, contents] of before) assert.equal(fs.readFileSync(path.join(root, rel), 'utf8'), contents);
-  const state = json(path.join(root, '.agent-brain/install-state.json'));
-  assert.ok(state.files.some(file => file.path === '.agent-brain/observability/pi.js'));
-  assert.ok(!state.files.some(file => ['.pi/settings.json', '.claude/settings.json', '.agent-brain/tracing.json'].includes(file.path)));
+  const state = json(path.join(root, '.brainfab/install-state.json'));
+  assert.ok(state.files.some(file => file.path === '.brainfab/observability/pi.js'));
+  assert.ok(!state.files.some(file => ['.pi/settings.json', '.claude/settings.json', '.brainfab/tracing.json'].includes(file.path)));
   assert.deepEqual(json(path.join(claude, 'settings.json')), globalSettings);
   assert.deepEqual(json(path.join(agent, 'trust.json')), trust);
   // Instrument only this temporary installed fixture: discovery must not even
   // evaluate the principal adapter when the old worktree explicitly refuses.
-  const adapterPath = path.join(root, '.agent-brain/observability/pi.js');
+  const adapterPath = path.join(root, '.brainfab/observability/pi.js');
   const loads = path.join(home, 'adapter-loads.txt');
   fs.writeFileSync(adapterPath, fs.readFileSync(adapterPath, 'utf8').replace("'use strict';",
     `'use strict';\nrequire('node:fs').appendFileSync(${JSON.stringify(loads)}, 'loaded\\n');`));
   await rpc(root, env);
   await rpc(old, env);
   assert.equal(fs.readFileSync(loads, 'utf8').split('\n').filter(Boolean).length, 2);
-  assert.ok(!fs.existsSync(path.join(root, '.agent-brain/observability/node_modules')), 'native startup must not install SDKs into the managed runtime');
-  const order = fs.readFileSync(env.BRAIN_TEST_LOAD_ORDER_FILE, 'utf8');
+  assert.ok(!fs.existsSync(path.join(root, '.brainfab/observability/node_modules')), 'native startup must not install SDKs into the managed runtime');
+  const order = fs.readFileSync(env.BRAINFAB_TEST_LOAD_ORDER_FILE, 'utf8');
   assert.ok(!order.includes('UNSAFE'), 'legacy factory must never enable itself in an opted-in worktree');
   assert.ok(order.split('\n').filter(Boolean).length >= 2);
-  assert.ok(!fs.existsSync(path.join(old, '.agent-brain/observability')), 'old worktree must use trusted principal bootstrap, not new copied files');
-  const marker = path.join(old, '.agent-brain/tracing.json');
+  assert.ok(!fs.existsSync(path.join(old, '.brainfab/observability')), 'old worktree must use trusted principal bootstrap, not new copied files');
+  const marker = path.join(old, '.brainfab/tracing.json');
   const subdir = path.join(old, 'nested/deeper');
   fs.mkdirSync(path.dirname(marker), { recursive: true }); fs.mkdirSync(subdir, { recursive: true });
   const baselineLoads = fs.readFileSync(loads, 'utf8');
@@ -114,7 +114,7 @@ test('native discovery covers principal and old worktree; migration preserves se
 });
 
 test('native direct Pi resource policy: automatic discovery and explicit marker-absent probes', { timeout: 120000 }, async t => {
-  const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-trace-native-direct-')));
+  const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-trace-native-direct-')));
   t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
   const target = path.join(sandbox, 'target'), home = path.join(sandbox, 'home');
   const agent = path.join(home, '.pi/agent'), nested = path.join(target, 'nested/deeper');
@@ -122,7 +122,7 @@ test('native direct Pi resource policy: automatic discovery and explicit marker-
   const adapter = require.resolve('../runtime/langfuse/pi.js');
   const enabled = { schema: 1, enabled: true, captureMode: 'metadata-only', runtime: 'runtime/langfuse' };
   const declare = (root, value) => {
-    const dir = path.join(root, '.agent-brain'); fs.mkdirSync(dir, { recursive: true });
+    const dir = path.join(root, '.brainfab'); fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'tracing.json'), typeof value === 'string' ? value : JSON.stringify(value));
     // Only the entry's existence is policy evidence; native Pi loads the real
     // source adapter above, never this placeholder and never a fake controller.
@@ -135,7 +135,7 @@ test('native direct Pi resource policy: automatic discovery and explicit marker-
     // No inherited authentication or user resources. Native startup only:
     // get_state is not a prompt and never issues a model/telemetry request.
     const env = { PATH: process.env.PATH, HOME: home, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1',
-      BRAIN_TRACE_STATE_DIR: state, BRAIN_TRACING_ENABLED: 'true', LANGFUSE_TRACING_ENABLED: 'true', ...kill };
+      BRAINFAB_TRACE_STATE_DIR: state, BRAINFAB_TRACING_ENABLED: 'true', LANGFUSE_TRACING_ENABLED: 'true', ...kill };
     await rpc(cwd, env, flags);
     assert.equal(fs.existsSync(path.join(state, 'adapters')), allowed, `actual direct adapter startup: ${JSON.stringify({ cwd, flags, kill })}`);
   };
@@ -143,14 +143,14 @@ test('native direct Pi resource policy: automatic discovery and explicit marker-
   // Deliberate resource loading still needs the distinguishable consent flag.
   // Neither these probes nor the pane-launch interface writes any settings.
   await probe({ flags: explicit, allowed: false });
-  await probe({ flags: [...explicit, '--brain-tracing'], allowed: true });
-  await probe({ flags: ['--no-extensions', '-e', adapter, '--no-approve', '--brain-tracing'], allowed: false });
-  for (const name of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
-    await probe({ flags: [...explicit, '--brain-tracing'], allowed: false, kill: { [name]: 'false' } });
+  await probe({ flags: [...explicit, '--brainfab-tracing'], allowed: true });
+  await probe({ flags: ['--no-extensions', '-e', adapter, '--no-approve', '--brainfab-tracing'], allowed: false });
+  for (const name of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
+    await probe({ flags: [...explicit, '--brainfab-tracing'], allowed: false, kill: { [name]: 'false' } });
   }
   assert.equal(fs.existsSync(path.join(agent, 'settings.json')), false);
   assert.equal(fs.existsSync(path.join(target, '.pi/settings.json')), false);
-  assert.equal(fs.existsSync(path.join(target, '.agent-brain/tracing.json')), false);
+  assert.equal(fs.existsSync(path.join(target, '.brainfab/tracing.json')), false);
 
   // Now test the native automatic registration hole using only a temporary
   // project settings fixture. The extension is the unmodified source consumer.
@@ -161,14 +161,14 @@ test('native direct Pi resource policy: automatic discovery and explicit marker-
   fs.writeFileSync(path.join(nested, '.pi/settings.json'), JSON.stringify({ extensions: [adapter] }));
   const before = fs.readFileSync(settings, 'utf8');
   await probe({ flags: ['--approve'], allowed: false });
-  await probe({ flags: ['--approve', '--brain-tracing'], allowed: true });
+  await probe({ flags: ['--approve', '--brainfab-tracing'], allowed: true });
   declare(target, enabled);
   await probe({ flags: ['--approve'], allowed: true });
   await probe({ flags: ['--no-approve'], allowed: false });
-  await probe({ flags: ['--no-extensions', '-e', adapter, '--no-approve', '--brain-tracing'], allowed: false });
+  await probe({ flags: ['--no-extensions', '-e', adapter, '--no-approve', '--brainfab-tracing'], allowed: false });
   await probe({ cwd: nested, flags: explicit, allowed: true });
-  for (const name of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
-    await probe({ flags: ['--approve', '--brain-tracing'], allowed: false, kill: { [name]: '0' } });
+  for (const name of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
+    await probe({ flags: ['--approve', '--brainfab-tracing'], allowed: false, kill: { [name]: '0' } });
   }
   for (const declarationRoot of [target, path.join(target, 'nested')]) {
     for (const declaration of [{ ...enabled, enabled: false }, '{', 'null', { ...enabled, runtime: '../escape' }]) {
@@ -176,15 +176,15 @@ test('native direct Pi resource policy: automatic discovery and explicit marker-
       // Automatic loading at the declaration target plus the real direct
       // resource from a descendant, including explicit per-run opt-in.
       for (const perRun of [false, true]) {
-        const consent = perRun ? ['--brain-tracing'] : [];
+        const consent = perRun ? ['--brainfab-tracing'] : [];
         await probe({ flags: ['--approve', ...consent], allowed: declarationRoot !== target });
         await probe({ cwd: nested, flags: ['--approve', ...consent], allowed: false });
         await probe({ cwd: nested, flags: [...explicit, ...consent], allowed: false });
       }
     }
-    const file = path.join(declarationRoot, '.agent-brain/tracing.json');
+    const file = path.join(declarationRoot, '.brainfab/tracing.json');
     fs.rmSync(file); fs.mkdirSync(file); // deterministically unreadable as a JSON file, even as root
-    await probe({ cwd: nested, flags: [...explicit, '--brain-tracing'], allowed: false });
+    await probe({ cwd: nested, flags: [...explicit, '--brainfab-tracing'], allowed: false });
     fs.rmSync(file, { recursive: true });
     // Exercise actual EACCES too when POSIX permissions are enforceable for
     // this test user; controller/bootstrap unit tests inject it on every host.
@@ -193,7 +193,7 @@ test('native direct Pi resource policy: automatic discovery and explicit marker-
       try {
         assert.throws(() => fs.readFileSync(file), { code: 'EACCES' });
         for (const perRun of [false, true]) {
-          const consent = perRun ? ['--brain-tracing'] : [];
+          const consent = perRun ? ['--brainfab-tracing'] : [];
           await probe({ cwd: nested, flags: ['--approve', ...consent], allowed: false });
           await probe({ cwd: nested, flags: [...explicit, ...consent], allowed: false });
         }

@@ -1,6 +1,6 @@
 'use strict';
 
-// The brain's own version: package.json `version` (semver X.Y.Z) and the root
+// Brainfab's own version: package.json `version` (semver X.Y.Z) and the root
 // CHANGELOG.md. Not the upstream plugin version in plugin.json.
 
 const fs = require('fs');
@@ -30,11 +30,11 @@ function nextVersions(version) {
   return [`${major + 1}.0.0`, `${major}.${minor + 1}.0`, `${major}.${minor}.${patch + 1}`];
 }
 
-function readBrainVersion(root) {
+function readBrainfabVersion(root) {
   const file = path.join(root, 'package.json');
   let version;
   try { version = JSON.parse(fs.readFileSync(file, 'utf8')).version; }
-  catch (err) { throw new Error(`cannot read the brain version from ${file}: ${err.message}`); }
+  catch (err) { throw new Error(`cannot read brainfab version from ${file}: ${err.message}`); }
   if (!parseVersion(version)) throw new Error(`${file}: version ${JSON.stringify(version)} is not semver X.Y.Z`);
   return version;
 }
@@ -107,20 +107,20 @@ function formatSections(sections) {
 
 // One line that says how the installed version relates to the incoming one.
 function describeDrift(installed, incoming) {
-  if (!installed) return { kind: 'unversioned', line: `brain: unversioned install → ${incoming}` };
+  if (!installed) return { kind: 'unversioned', line: `brainfab: unversioned install → ${incoming}` };
   const order = compareVersions(installed, incoming);
-  if (order === 0) return { kind: 'same', line: `brain: ${incoming} (same version)` };
-  if (order > 0) return { kind: 'downgrade', line: `brain: ${installed} → ${incoming} (downgrade)` };
+  if (order === 0) return { kind: 'same', line: `brainfab: ${incoming} (same version)` };
+  if (order > 0) return { kind: 'downgrade', line: `brainfab: ${installed} → ${incoming} (downgrade)` };
   const [a, b] = [parseVersion(installed), parseVersion(incoming)];
   const level = a[0] !== b[0] ? 'major' : a[1] !== b[1] ? 'minor' : 'patch';
-  return { kind: level, line: `brain: ${installed} → ${incoming} (${level})` };
+  return { kind: level, line: `brainfab: ${installed} → ${incoming} (${level})` };
 }
 
 module.exports = {
   parseVersion,
   compareVersions,
   nextVersions,
-  readBrainVersion,
+  readBrainfabVersion,
   parseChangelog,
   changelogErrors,
   sectionsBetween,

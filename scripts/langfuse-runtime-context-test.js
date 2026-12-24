@@ -29,7 +29,7 @@ if (process.argv[2] === '--worker') {
   function fixture(t, options = {}) {
     // macOS /var and /tmp are system symlinks; explicitly choose their real
     // temporary directory, since the store intentionally refuses symlink paths.
-    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-context-'));
+    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-context-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const cwd = path.join(root, 'principal');
     fs.mkdirSync(cwd);
@@ -114,7 +114,7 @@ if (process.argv[2] === '--worker') {
       const run = one.createRun({ harness: 'pi', nativeSessionId, cwd: f.cwd });
       process.env.PI_CODING_AGENT_DIR = path.join(f.root, 'isolated-pi-two');
       const two = new ContextStore();
-      assert.equal(one.stateDir, path.join(f.root, '.cache', 'agent-brain', 'tracing-state'));
+      assert.equal(one.stateDir, path.join(f.root, '.cache', 'brainfab', 'tracing-state'));
       assert.deepEqual(two.getSession('pi', nativeSessionId), run);
       assert.ok(!fs.existsSync(process.env.PI_CODING_AGENT_DIR));
     } finally {

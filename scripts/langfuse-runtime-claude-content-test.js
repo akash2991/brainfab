@@ -32,7 +32,7 @@ function walk(dir) {
     ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]);
 }
 function fixture(t, policy = FULL) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-claude-content-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-claude-content-'));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'); fs.mkdirSync(cwd);
   const file = path.join(root, 'native.jsonl'); fs.writeFileSync(file, '');
   let now = Date.now(), flow;
@@ -330,9 +330,9 @@ test('R9: metadata does not touch content-only getters; downgrade preserves rich
   assert.deepEqual(capture(f, openId), open, 'no forgery of an original-grant terminal revision');
   assert.ok(f.all().includes('original_grant_revision_unavailable'), 'shared API limitation is persistent, not silent');
   const snapshot = f.all();
-  f.restart(FULL, { env: { BRAIN_TRACING_ENABLED: '0' } });
+  f.restart(FULL, { env: { BRAINFAB_TRACING_ENABLED: '0' } });
   await handleClaudeHook({ cwd: f.cwd, session_id: SESSION, hook_event_name: 'Stop', last_assistant_message: 'KILLED_BODY' },
-    { flow: f.flow, env: { BRAIN_TRACING_ENABLED: '0' } });
+    { flow: f.flow, env: { BRAINFAB_TRACING_ENABLED: '0' } });
   assert.equal(f.all(), snapshot);
   f.assertDisk();
 });

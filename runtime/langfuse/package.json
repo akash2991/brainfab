@@ -1,5 +1,5 @@
 {
-  "name": "@agent-brain/langfuse-runtime",
+  "name": "@brainfab/langfuse-runtime",
   "version": "1.0.0",
   "private": true,
   "type": "commonjs",

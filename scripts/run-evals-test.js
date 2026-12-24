@@ -51,7 +51,7 @@ function completeCase(skillName, positivePrompt, topK = 1, files) {
 }
 
 function makeSandbox() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-run-evals-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-run-evals-test-'));
   fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(root, 'evals', 'cases'), { recursive: true });
   fs.mkdirSync(path.join(root, 'evals', 'fixtures', 'project'), { recursive: true });

@@ -10,6 +10,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
       p.setDefaultTimeout(60000);
       const errors=[];
       p.on('pageerror',e=>errors.push(e.name));
+      // FAC-102: the brainfab factory's id is its folder's name, agent-skills until the folder is renamed.
       for(const scope of ['all','agent-skills','freedo']) {
         const base=`${url}/#/${scope}`;
         for(const old of ['runs/closed','orchestrator/sessions/S1']) {

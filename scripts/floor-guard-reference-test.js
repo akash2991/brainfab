@@ -45,7 +45,7 @@ let guard;
 const sandboxes = [];
 
 before(() => {
-  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-floor-guard-test-'));
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-floor-guard-test-'));
   const source = fs.readFileSync(REFERENCE, 'utf8');
   const match = source.match(/```js\n([\s\S]*?)\n```/);
   assert.ok(match, 'floor-guard.md must contain one fenced js block');
@@ -76,7 +76,7 @@ function git(cwd, ...args) {
 }
 
 function makeRepo() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-floor-guard-fixture-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-floor-guard-fixture-'));
   sandboxes.push(root);
   git(root, 'init', '-q');
   fs.writeFileSync(path.join(root, 'app.js'), 'module.exports = 1;\n');

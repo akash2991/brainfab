@@ -13,7 +13,7 @@ const start = pid => execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='
 const hash = value => createHash('sha256').update(value).digest('hex');
 const token = i => i.toString(16).padStart(32, '0');
 function sandbox(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-lock-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-lock-test-'));
   fs.chmodSync(dir, 0o700);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;

@@ -17,14 +17,14 @@ const base = overrides => ({
   type: 'GENERATION', startTime: 1700000000000, endTime: 1700000001250,
   model: 'claude-sonnet-4-5-20250929', provider: 'anthropic',
   usage: { input: 20, output: 7, cache_read_input_tokens: 4 }, cost: { input: 0.001, output: 0.002 },
-  context: { projectId: 'brain', projectName: 'agent-brain', persona: 'developer', ticketId: 'AKA-1',
+  context: { projectId: 'brainfab', projectName: 'brainfab', persona: 'developer', ticketId: 'AKA-1',
     runtimeName: 'pi', harness: 'pi', skillsInvoked: ['security-review'], skillsLoaded: ['coding-standards'],
     branch: 'fix/tracing', requestedModel: 'claude-sonnet-4-5', observedModel: 'claude-sonnet-4-5-20250929',
     requestedEffort: 'high', observedEffort: 'high', evidenceSource: 'native-event' },
   outcome: 'success', ...overrides
 });
 function sandbox(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-metadata-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-metadata-test-'));
   fs.chmodSync(dir, 0o700);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
@@ -150,7 +150,7 @@ test('the complete encoded canary matrix stays out of persisted records and SDK 
 test('private credential precedence is atomic and host validation prevents mixed-source exfiltration', t => {
   const home = sandbox(t);
   const agentDir = path.join(home, 'pi-agent');
-  const shared = path.join(home, '.config/agent-brain/langfuse.json');
+  const shared = path.join(home, '.config/brainfab/langfuse.json');
   const pi = path.join(agentDir, 'langfuse.json');
   const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 }); };
   const config = { publicKey: 'pk-lf-SYNTHETIC', secretKey: 'sk-lf-SYNTHETIC', baseUrl: 'https://example.invalid' };
@@ -172,7 +172,7 @@ test('private credential precedence is atomic and host validation prevents mixed
 
 test('dependency cache is lock-fingerprinted and independent of checkout and Pi environment', t => {
   const home = sandbox(t);
-  assert.equal(dependencyCacheDir({ home }), path.join(home, '.cache/agent-brain/langfuse', LOCK_FINGERPRINT));
+  assert.equal(dependencyCacheDir({ home }), path.join(home, '.cache/brainfab/langfuse', LOCK_FINGERPRINT));
   assert.match(LOCK_FINGERPRINT, /^[a-f0-9]{64}$/);
   assert.equal(typeof loadDependencies({ dependencyRoot }).NodeTracerProvider, 'function');
   assert.throws(() => loadDependencies({ dependencyRoot: home }), /pinned runtime cache/);

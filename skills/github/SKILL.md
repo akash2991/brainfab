@@ -46,7 +46,7 @@ After creating a code PR through MCP, the web UI, or an unwrapped `gh`, take `ba
 node .agents/skills/documentation/scripts/artifact-sync.js handoff "$base_repo" "$head_repo" "$head_ref" "$head_sha"
 ```
 
-In BrainFab use `skills/documentation/scripts/artifact-sync.js` instead. The command refuses forks, mismatched `origin` fetch/push repositories, or a checkout whose branch, `HEAD`, or `origin` tracking tip does not match. It returns once a local helper starts, without waiting for a busy lock or the model; the printed log records the outcome. Duplicate handoffs do not schedule a second run for the same head. If the identity, trusted checkout, or script is unavailable, or the handoff is refused, report that it did not run. Do not substitute the agent-finish `hook`. Creating a PR on GitHub alone cannot start a local agent.
+In Brainfab use `skills/documentation/scripts/artifact-sync.js` instead. The command refuses forks, mismatched `origin` fetch/push repositories, or a checkout whose branch, `HEAD`, or `origin` tracking tip does not match. It returns once a local helper starts, without waiting for a busy lock or the model; the printed log records the outcome. Duplicate handoffs do not schedule a second run for the same head. If the identity, trusted checkout, or script is unavailable, or the handoff is refused, report that it did not run. Do not substitute the agent-finish `hook`. Creating a PR on GitHub alone cannot start a local agent.
 
 ## Interaction with other skills
 

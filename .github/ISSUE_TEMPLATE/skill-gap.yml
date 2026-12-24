@@ -38,7 +38,7 @@ body:
         - source-driven-development
         - spec-driven-development
         - test-driven-development
-        - using-agent-skills
+        - using-brainfab
         - other / not sure
     validations:
       required: true

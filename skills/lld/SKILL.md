@@ -41,7 +41,7 @@ A design decides once, for the whole module, what a line of code cannot: which s
 
 - Write in the `templates/` anatomy; fill only what the work demands; keep it short and high level, no code beyond the types section.
 - `LLD.md` with the drawdb schema beside it; Mermaid inline.
-- Store in `docs/` or `<service>/docs/`, never in the agent brain. Produce the Markdown and HTML renderings.
+- Store in `docs/` or `<service>/docs/`, never in the brainfab. Produce the Markdown and HTML renderings.
 - Submit for user review when the user or the ticket asks (`documentation` W3).
 
 ## Interaction with other skills
@@ -58,7 +58,7 @@ A design decides once, for the whole module, what a line of code cannot: which s
 | "The class diagram is overhead." | It is where composition and inheritance get decided deliberately instead of by accident. |
 | "The coding rules are for the code review, not the design." | A design that cannot satisfy them is rewritten before implementation; the review is too late. |
 | "The LLD is done once written." | It is settled only when merged with no open question (`documentation` W3) before deriving dependent implementation issues. If design changes, settle the affected sections before recutting those issues. Update the LLD in the same PR that changes the code so the reviewed design and implementation stay in sync. |
-| "Keep the LLD in the agent brain so agents find it." | It lives in `docs/` or `<service>/docs/`, never in the agent brain. |
+| "Keep the LLD in the brainfab so agents find it." | It lives in `docs/` or `<service>/docs/`, never in the brainfab. |
 
 ## Red Flags
 

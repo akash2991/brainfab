@@ -23,14 +23,14 @@ const raw = () => ({ prose: `${PII}\n${SECRET}\n${LITERAL}`, token: 'SYNTHETIC_T
   nested: [null, '', 0, false, { text: PII, authorization: 'Bearer SYNTHETIC_AUTH' }] });
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
 function fixture(t, policy = FULL) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-pi-content-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-pi-content-'));
   t.after(() => { configurePrivacy(); fs.rmSync(root, { recursive: true, force: true }); });
   configurePrivacy({ sensitiveLiterals: [LITERAL] });
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state');
   fs.mkdirSync(path.join(cwd, '.git'), { recursive: true });
-  fs.mkdirSync(path.join(cwd, '.agent-brain/observability'), { recursive: true });
-  fs.writeFileSync(path.join(cwd, '.agent-brain/observability/pi.js'), 'throw Error("NEVER_EXECUTED");');
-  const marker = next => fs.writeFileSync(path.join(cwd, '.agent-brain/tracing.json'), JSON.stringify(next));
+  fs.mkdirSync(path.join(cwd, '.brainfab/observability'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.brainfab/observability/pi.js'), 'throw Error("NEVER_EXECUTED");');
+  const marker = next => fs.writeFileSync(path.join(cwd, '.brainfab/tracing.json'), JSON.stringify(next));
   marker(policy);
   const flow = extra => createFlow({ harness: 'pi', cwd, stateDir, env: {},
     flushOutbox: async () => ({ accepted: 0, queued: 0, failed: 0, status: 'synthetic-offline' }), ...extra });
@@ -137,7 +137,7 @@ test('all tool JSON, original model args versus Bash execution mutation, native 
   await h.emit('tool_execution_start', { toolCallId: 'bash-1', toolName: 'bash', args });
   const before = captures(h).find(x => x.capture.record.type === 'TOOL');
   await h.emit('tool_call', { toolCallId: 'bash-1', toolName: 'bash', input: args });
-  assert.ok(args.command.startsWith('export BRAIN_TRACE_LAUNCH_ID='), 'existing nonce injection remains unchanged');
+  assert.ok(args.command.startsWith('export BRAINFAB_TRACE_LAUNCH_ID='), 'existing nonce injection remains unchanged');
   const injectedNonce = /='([^']+)'/.exec(args.command)[1];
   await h.emit('tool_execution_start', { toolCallId: 'code', toolName: 'codemode', args: raw() });
   await h.emit('tool_execution_start', { toolCallId: 'code/1', parentToolCallId: 'code', toolName: 'lookup', args: { values: [null, '', false, 0, PII] } });
@@ -150,7 +150,7 @@ test('all tool JSON, original model args versus Bash execution mutation, native 
   const tools = byType(f, 'TOOL'), bash = tools.find(r => r.toolName === 'bash');
   assert.deepEqual(bash.content.input.value.modelArguments.value, modelArgs);
   assert.equal(bash.content.input.value.executionArguments.status, 'credential_redacted');
-  assert.equal(bash.content.input.value.executionArguments.value.command, `export BRAIN_TRACE_LAUNCH_ID='[REDACTED]'\n${modelArgs.command}`);
+  assert.equal(bash.content.input.value.executionArguments.value.command, `export BRAINFAB_TRACE_LAUNCH_ID='[REDACTED]'\n${modelArgs.command}`);
   assert.deepEqual(bash.content.output.value.result.structuredContent.data, [null, '', false, 0, PII]);
   assert.equal(bash.id, before.capture.record.id);
   const done = f.outbox().find(e => e.record.id === bash.id); assert.ok(done.revision > before.capture.revision);
@@ -245,7 +245,7 @@ test('record budget refuses whole surfaces, native binary is unsupported, missin
 
 test('ordinary actor placeholders, JSON image/file prose and tool declarations survive; only actual binary blocks refuse', async t => {
   const f = fixture(t), h = harness(f); await h.begin();
-  const payload = { prose: 'Use --actor ACTOR or --actor NONCE. BRAIN_TRACE_LAUNCH_ID=NONCE; data: ordinary prose.',
+  const payload = { prose: 'Use --actor ACTOR or --actor NONCE. BRAINFAB_TRACE_LAUNCH_ID=NONCE; data: ordinary prose.',
     tools: [{ name: 'describe', schema: { type: 'file', description: PII, properties: { inlineData: { type: 'string' }, image_url: { type: 'string' } } } }],
     examples: [{ type: 'image', description: PII, data: 'image description' }, { type: 'file', path: '/never/read', data: 'file description' }],
     image_url: 'field description', inlineData: 'not binary' };
@@ -262,7 +262,7 @@ test('ordinary actor placeholders, JSON image/file prose and tool declarations s
 test('metadata/absent-marker per-run mode never invokes body getters or silently upgrades scope', async t => {
   for (const declared of [true, false]) {
     const f = fixture(t, META);
-    if (!declared) fs.unlinkSync(path.join(f.cwd, '.agent-brain/tracing.json'));
+    if (!declared) fs.unlinkSync(path.join(f.cwd, '.brainfab/tracing.json'));
     const h = harness(f, { perRun: true });
     let reads = 0;
     const native = fields => {
@@ -292,9 +292,9 @@ test('metadata/absent-marker per-run mode never invokes body getters or silently
 test('a narrower event cwd cannot inherit the full-content startup grant', async t => {
   const f = fixture(t), h = harness(f); await h.begin();
   const nested = path.join(f.cwd, 'nested');
-  fs.mkdirSync(path.join(nested, '.agent-brain/observability'), { recursive: true });
-  fs.writeFileSync(path.join(nested, '.agent-brain/tracing.json'), JSON.stringify(META));
-  fs.writeFileSync(path.join(nested, '.agent-brain/observability/pi.js'), '// discovery sentinel');
+  fs.mkdirSync(path.join(nested, '.brainfab/observability'), { recursive: true });
+  fs.writeFileSync(path.join(nested, '.brainfab/tracing.json'), JSON.stringify(META));
+  fs.writeFileSync(path.join(nested, '.brainfab/observability/pi.js'), '// discovery sentinel');
   h.ctx.cwd = nested;
   let reads = 0;
   const event = { type: 'before_provider_request' };
@@ -311,13 +311,13 @@ test('native trust, malformed declaration and process kill are checked before bo
   // Trust gate does not even construct a root.
   await h.emit('before_agent_start', { messageType: 'user', prompt: PII }); assert.equal(h.controller.getRoots().size, 0);
   const k = harness(f); await k.begin(); const before = captures(k);
-  const old = process.env.BRAIN_TRACING_ENABLED;
-  try { process.env.BRAIN_TRACING_ENABLED = '0'; await k.emit('before_provider_request', { payload: bomb }); await k.emit('session_shutdown'); }
-  finally { if (old === undefined) delete process.env.BRAIN_TRACING_ENABLED; else process.env.BRAIN_TRACING_ENABLED = old; }
+  const old = process.env.BRAINFAB_TRACING_ENABLED;
+  try { process.env.BRAINFAB_TRACING_ENABLED = '0'; await k.emit('before_provider_request', { payload: bomb }); await k.emit('session_shutdown'); }
+  finally { if (old === undefined) delete process.env.BRAINFAB_TRACING_ENABLED; else process.env.BRAINFAB_TRACING_ENABLED = old; }
   assert.equal(k.controller.getRoots().size, 0); assert.equal(f.records().length, 0);
   for (const { key, capture } of before) assert.deepEqual(k.flow.readObservation(key), capture);
   for (const declaration of [JSON.stringify({ ...FULL, enabled: false }), '{']) {
-    fs.writeFileSync(path.join(f.cwd, '.agent-brain/tracing.json'), declaration);
+    fs.writeFileSync(path.join(f.cwd, '.brainfab/tracing.json'), declaration);
     const refused = harness(f); assert.equal(await refused.begin(), undefined);
     assert.equal(refused.controller.getRoots().size, 0); assert.equal(f.records().length, 0);
   }
@@ -344,7 +344,7 @@ test('content failure never removes existing Bash lineage transport or changes a
   await h.answer([{ type: 'toolCall', id: 'bash-failure', name: 'bash', arguments: input }]);
   await h.emit('tool_execution_start', { toolCallId: 'bash-failure', toolName: 'bash', args: input });
   await h.emit('tool_call', { toolCallId: 'bash-failure', toolName: 'bash', input });
-  assert.ok(input.command.startsWith('export BRAIN_TRACE_LAUNCH_ID='));
+  assert.ok(input.command.startsWith('export BRAINFAB_TRACE_LAUNCH_ID='));
   assert.ok(input.command.endsWith(`printf '${PII}'`));
   assert.equal(flow.readState('health').captureFailureObserved, true);
   assert.equal(byType(f, 'TOOL').length, 0, 'lineage fallback is not capture ownership');
@@ -449,7 +449,7 @@ test('exact deferred children and descendants retain projected content/tickets t
   const child = harness(f, { session: '22222222-2222-4222-8222-222222222222', flow: f.flow({ env: { PI_SUBAGENT_ID: 'late-child' } }) });
   const c = await child.begin('child prompt'); await child.request(raw()); await child.answer(); await child.settle();
   const binding = child.flow.createToolLaunch(c);
-  const grand = harness(f, { session: '33333333-3333-4333-8333-333333333333', flow: f.flow({ env: { BRAIN_TRACE_LAUNCH_ID: binding.nonce } }) });
+  const grand = harness(f, { session: '33333333-3333-4333-8333-333333333333', flow: f.flow({ env: { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce } }) });
   const g = await grand.begin('grandchild prompt'); await grand.request(raw()); await grand.answer(); await grand.settle();
   const pendingDir = path.join(f.stateDir, 'adapters/pending');
   const pending = fs.readdirSync(pendingDir).map(file => JSON.parse(fs.readFileSync(path.join(pendingDir, file), 'utf8')));
@@ -502,14 +502,14 @@ test('runtime capabilities redact before private checkpoints/outbox/wire while w
     result: { content: [{ type: 'text', text: nonce }], details: undefined } });
   const tool = byType(f, 'TOOL')[0]; assert.equal(tool.content.output.status, 'credential_redacted');
   assert.equal(tool.content.output.value.result.content[0].text, '[REDACTED]');
-  const payload = { command: `brain-trace context --actor ${'a'.repeat(32)} status; printf '${PII}'`,
+  const payload = { command: `brainfab-trace context --actor ${'a'.repeat(32)} status; printf '${PII}'`,
     history: [{ role: 'tool', result: { command: args.command, echo: nonce, values: [null, false, 0, '', PII] } }] };
   await h.request(payload);
   const saved = captures(h).find(x => x.capture.record.type === 'GENERATION').capture;
   assert.equal(saved.record.content.input.status, 'credential_redacted');
   const projected = saved.record.content.input.value.payload;
-  assert.equal(projected.command, `brain-trace context --actor [REDACTED] status; printf '${PII}'`);
-  assert.equal(projected.history[0].result.command, `export BRAIN_TRACE_LAUNCH_ID='[REDACTED]'\nprintf '${PII}'`);
+  assert.equal(projected.command, `brainfab-trace context --actor [REDACTED] status; printf '${PII}'`);
+  assert.equal(projected.history[0].result.command, `export BRAINFAB_TRACE_LAUNCH_ID='[REDACTED]'\nprintf '${PII}'`);
   assert.equal(projected.history[0].result.echo, '[REDACTED]');
   assert.deepEqual(projected.history[0].result.values, [null, false, 0, '', PII]);
   await h.answer(); await h.settle();
@@ -524,7 +524,7 @@ test('runtime capabilities redact before private checkpoints/outbox/wire while w
 });
 
 test('known inbound capabilities redact bare echoes without private-state/env discovery', async t => {
-  const f = fixture(t), nonce = 'SYNTHETIC_INBOUND_'.repeat(3), h = harness(f, { flow: f.flow({ env: { BRAIN_TRACE_LAUNCH_ID: nonce } }) });
+  const f = fixture(t), nonce = 'SYNTHETIC_INBOUND_'.repeat(3), h = harness(f, { flow: f.flow({ env: { BRAINFAB_TRACE_LAUNCH_ID: nonce } }) });
   await h.begin(); await h.request({ echo: nonce, pii: PII });
   const saved = captures(h).find(x => x.capture.record.type === 'GENERATION').capture;
   assert.equal(saved.record.content.input.value.payload.echo, '[REDACTED]');
@@ -538,7 +538,7 @@ test('runtime capability budget is bounded and diagnosed, never drops lineage in
   for (let i = 0; i < CONTENT_LIMITS.additionalLiterals; i++) {
     const input = { command: 'true' };
     await h.emit('tool_call', { toolCallId: `uncaptured-${i}`, toolName: 'bash', input });
-    assert.ok(input.command.startsWith('export BRAIN_TRACE_LAUNCH_ID='));
+    assert.ok(input.command.startsWith('export BRAINFAB_TRACE_LAUNCH_ID='));
   }
   assert.equal(flow.readState('health').piCapabilityBudgetExceeded, true);
   await h.request({ text: PII });

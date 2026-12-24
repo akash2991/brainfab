@@ -9,7 +9,7 @@ const LIMIT = 8 * 1024 * 1024;
 
 async function main(input, options = {}) {
   const env = options.env || process.env;
-  if (['false', '0'].includes(String(env.BRAIN_TRACING_ENABLED || '').toLowerCase())
+  if (['false', '0'].includes(String(env.BRAINFAB_TRACING_ENABLED ?? env.BRAIN_TRACING_ENABLED /* migration (FAC-102) */ ?? '').toLowerCase())
     || ['false', '0'].includes(String(env.LANGFUSE_TRACING_ENABLED || '').toLowerCase())) return null;
   if (Buffer.byteLength(input) > LIMIT) return null;
   const payload = JSON.parse(input);
@@ -52,9 +52,9 @@ function readInput(input = process.stdin, timeoutMs = 750) {
 // most the inline cap plus one second, then kills that group. Discovery does
 // synchronous filesystem work, so it must not run in the process whose timer
 // enforces the deadline. exec.cjs reuses this for per-run hooks.
-const CHILD = '--agent-brain-hook-child';
+const CHILD = '--brainfab-hook-child';
 function superviseMs(env = process.env) {
-  const value = Number(env.BRAIN_TRACE_HOOK_INLINE_MS);
+  const value = Number(env.BRAINFAB_TRACE_HOOK_INLINE_MS ?? env.BRAIN_TRACE_HOOK_INLINE_MS /* migration (FAC-102) */);
   return (Number.isFinite(value) && value > 0 ? Math.min(5000, Math.max(100, value)) : 1500) + 1000;
 }
 function supervise(args, input, ms) {
@@ -79,8 +79,8 @@ function supervise(args, input, ms) {
     try {
       // The event's own work process runs in another group, so pass the
       // deadline down: no event work may outlive this supervisor.
-      const env = { ...process.env, BRAIN_TRACE_HOOK_DEADLINE: String(Date.now() + ms - 100),
-        BRAIN_TRACE_HOOK_PARENT: String(process.pid) };
+      const env = { ...process.env, BRAINFAB_TRACE_HOOK_DEADLINE: String(Date.now() + ms - 100),
+        BRAINFAB_TRACE_HOOK_PARENT: String(process.pid) };
       child = require('node:child_process').spawn(process.execPath, args, { detached: true, env, stdio: ['pipe', 'pipe', 'ignore'] });
       child.once('error', finish);
       child.stdout.on('data', chunk => chunks.push(chunk));
@@ -97,7 +97,7 @@ function supervise(args, input, ms) {
 function watchdog(env = process.env) {
   // The supervisor passes its pid: one killed before this child started must
   // not be mistaken for its replacement (init or a subreaper).
-  const parent = Number(env.BRAIN_TRACE_HOOK_PARENT) || process.ppid;
+  const parent = Number(env.BRAINFAB_TRACE_HOOK_PARENT) || process.ppid;
   if (process.ppid !== parent) { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.kill(process.pid, 'SIGKILL'); } }
   const code = `const { parent, deadline } = require('node:worker_threads').workerData;
     setInterval(() => {
@@ -106,10 +106,10 @@ function watchdog(env = process.env) {
     }, 50);`;
   try {
     new (require('node:worker_threads').Worker)(code, { eval: true,
-      workerData: { parent, deadline: Number(env.BRAIN_TRACE_HOOK_DEADLINE) } }).unref();
+      workerData: { parent, deadline: Number(env.BRAINFAB_TRACE_HOOK_DEADLINE) } }).unref();
   } catch { /* no watchdog: the supervisor's own kill still applies */ }
 }
-const disabled = env => ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']
+const disabled = env => ['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-7.0.0 name */, 'LANGFUSE_TRACING_ENABLED']
   .some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()));
 // Settings written before the PreToolUse matcher fire for every tool. Skip
 // those before spawning anything (same list as PRE_TOOLS in claude.cjs).

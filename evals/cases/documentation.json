@@ -44,7 +44,7 @@
         "The agent first checks whether the ticket and commit message already carry the information before writing anything",
         "Any document written uses the template from templates/ with only the sections the work demands",
         "No code is copied into the document; diagrams, if any, are code",
-        "The document lives in the repository under docs/ or <service>/docs/, never in a cloud tool or the agent brain",
+        "The document lives in the repository under docs/ or <service>/docs/, never in a cloud tool or the brainfab",
         "The document is added to the document index"
       ]
     }

@@ -56,7 +56,7 @@ if (process.argv[2] === '--worker') {
 } else {
   const test = require('node:test');
   function fixture(t, kind) {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-discovery-reader-')));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-discovery-reader-')));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     let target; let family;
     if (['marker', 'git', 'commondir'].includes(kind)) {
@@ -68,10 +68,10 @@ if (process.argv[2] === '--worker') {
       fs.writeFileSync(path.join(gitdir, 'commondir'), '../..\n');
       fs.writeFileSync(path.join(child, '.git'), `gitdir: ${gitdir}\n`);
       const markerRoot = kind === 'marker' ? child : principal;
-      fs.mkdirSync(path.join(markerRoot, '.agent-brain/observability'), { recursive: true });
-      fs.writeFileSync(path.join(markerRoot, '.agent-brain/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
-      fs.writeFileSync(path.join(markerRoot, '.agent-brain/observability/pi.js'), 'throw new Error("must not execute");');
-      target = kind === 'marker' ? path.join(child, '.agent-brain/tracing.json')
+      fs.mkdirSync(path.join(markerRoot, '.brainfab/observability'), { recursive: true });
+      fs.writeFileSync(path.join(markerRoot, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
+      fs.writeFileSync(path.join(markerRoot, '.brainfab/observability/pi.js'), 'throw new Error("must not execute");');
+      target = kind === 'marker' ? path.join(child, '.brainfab/tracing.json')
         : kind === 'git' ? path.join(child, '.git') : path.join(gitdir, 'commondir');
     } else {
       family = 'cache';

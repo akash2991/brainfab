@@ -28,7 +28,7 @@ const WRITE = {
 // Pi's tracing extension exposes this metadata-only bookkeeping tool. It is a
 // harness capability exception, not permission to read or write application
 // data or use a shell. Pi ignores the name when the extension is not loaded.
-const PI_CONTEXT = 'brain_context';
+const PI_CONTEXT = 'brainfab_context';
 
 // Linear's read tools, as its MCP server names them.
 const LINEAR_READ = [

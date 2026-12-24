@@ -17,7 +17,7 @@ const base = context => ({ id: '0123456789abcdef', traceId: '0123456789abcdef012
   sessionId: 'synthetic-session', nativeSessionId: crypto.randomUUID(), type: 'GENERATION',
   startTime: 1700000000000, endTime: 1700000001000, context });
 function sandbox(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-skill-budget-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-skill-budget-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
 }

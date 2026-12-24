@@ -14,12 +14,12 @@
 //   due [--cwd <dir>]                     print what `hook` would sync now, without starting anything
 //   context --path <repo-relative file> [--cwd <dir>]  JSON freshness for one mapped artifact or rendered output
 //   scope --pr <number>                   exit 0 when the PR is this clone's published sync commit on <base>-artifacts,
-//                                         from the same repository, and changes only the brain's flow map
+//                                         from the same repository, and changes only brainfab's flow map
 //   merge --pr <number>                   scope, run the flow map's check at the head, refuse any red GitHub check,
 //                                         scope again, then merge exactly that head
 //
 // Code decides everything but the edit: which artifacts are due, the worktree, the commit, the push, and the PR.
-// Only the edit itself is the agent's. BRAIN_ARTIFACT_SYNC=1 marks the sync agent, so its own finish starts nothing.
+// Only the edit itself is the agent's. BRAINFAB_ARTIFACT_SYNC=1 marks the sync agent, so its own finish starts nothing.
 
 const { execFileSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -28,7 +28,7 @@ const os = require('os');
 const path = require('path');
 
 const CONFIG = 'models.json';
-const ENV_FLAG = 'BRAIN_ARTIFACT_SYNC';
+const ENV_FLAG = 'BRAINFAB_ARTIFACT_SYNC';
 const SUFFIX = '-artifacts';
 const AGENT_TIMEOUT_MS = 30 * 60 * 1000;
 const STALE_START_MS = 60 * 1000;
@@ -51,9 +51,10 @@ const HARNESSES = {
   agy: (entry, prompt) => ['agy', ['-p', prompt, '--model', entry.model, '--effort', entry.effort, '--mode', 'accept-edits', '--settings', AGY_SYNC_SETTINGS]],
 };
 
-// Strip any PATH directory holding the brain's branch-guard shim (FAC-49), identified by its marker rather than
+// Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
-const SHIM_MARKER = '# agent-brain-guard-shim';
+const SHIM_MARKER = '# brainfab-guard-shim';
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in a major release after 7.x
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -63,7 +64,8 @@ function isGuardShimDir(dir) {
       try {
         const buf = Buffer.alloc(256);
         const n = fs.readSync(fd, buf, 0, buf.length, 0);
-        if (buf.subarray(0, n).toString('utf8').includes(SHIM_MARKER)) return true;
+        const head = buf.subarray(0, n).toString('utf8');
+        if (head.includes(SHIM_MARKER) || head.includes(LEGACY_SHIM_MARKER)) return true;
       } finally { fs.closeSync(fd); }
     } catch { /* absent or unreadable */ }
   }
@@ -107,7 +109,7 @@ function matchesAny(file, globs) {
   return globs.some(g => globToRegExp(g).test(file));
 }
 
-// The two keys this script reads. models.json's shape is checked by scripts/validate-models.js in the brain.
+// The two keys this script reads. models.json's shape is checked by scripts/validate-models.js in brainfab.
 function parseConfig(text) {
   let cfg;
   try { cfg = JSON.parse(text); } catch { return null; }
@@ -166,7 +168,10 @@ function safeName(branch) {
 
 function stateDir(root) {
   const common = path.resolve(root, git(['rev-parse', '--git-common-dir'], root));
-  return path.join(common, 'agent-brain', 'artifact-sync');
+  // migration (FAC-102): state an earlier sync wrote stays where it is while only that folder exists. Removed in a major release after 7.x.
+  const current = path.join(common, 'brainfab', 'artifact-sync');
+  const legacy = path.join(common, 'agent-brain', 'artifact-sync');
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
 }
 
 function readState(dir, branch) {
@@ -319,7 +324,7 @@ function currentScope(root, expected) {
 }
 
 function checkoutTarget(cwd, env, expected) {
-  if (env[ENV_FLAG]) return { skip: 'this is the sync agent' };
+  if (env[ENV_FLAG] || env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102): an earlier sync agent */) return { skip: 'this is the sync agent' };
   const root = tryGit(['rev-parse', '--show-toplevel'], cwd);
   if (!root) return { skip: 'not a git repository' };
   const branch = tryGit(['branch', '--show-current'], root);
@@ -946,7 +951,7 @@ function run({ root, branch, head, token, expectRepo }, deps = {}) {
   }
 }
 
-// What may skip review: the brain's flow map, and nothing else. Its own check (build-flow-map.js --check) validates the
+// What may skip review: brainfab's flow map, and nothing else. Its own check (build-flow-map.js --check) validates the
 // data and proves the page; merge runs it at the exact head before merging. Every other mapping, Markdown and HTML
 // pages included, is still synced but keeps the normal review.
 const EXEMPT = ['docs/flow-map.json', 'docs/flow-map.html'];

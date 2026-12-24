@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { types: { isProxy } } = require('node:util');
-const { ContextStore } = require('./context.cjs');
+const { ContextStore, defaultTracingState } = require('./context.cjs');
 const { sanitizeObservation, sanitizeMetadataObservation, projectContent, CONTEXT_FIELDS } = require('./privacy.cjs');
 const { findCapturePolicySync, METADATA_CAPTURE_POLICY: METADATA_POLICY,
   FULL_CAPTURE_POLICY: FULL_POLICY } = require('./bootstrap.js');
@@ -22,7 +22,7 @@ const ADAPTER_LIMITS = Object.freeze({ files: 2048, bytes: 32 * 1024 * 1024, ret
 const ACCOUNTING_KEYS = new Set(['input', 'output', 'total', 'input_tokens', 'output_tokens',
   'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_reasoning_tokens']);
 const FORBIDDEN = /^(input|output|prompt|content|command|args|arguments|env|environment|errorMessage|last_assistant_message|tool_response|tool_input|delta|reasoning|images?|attachments?|authorization|password|secret|token|cookie)$/i;
-const SENSITIVE = /(?:[sp]k-lf-|sk-proj-|BRAIN_SYNTHETIC_|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[A-Z0-9]{16}\b|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b\d{3}-\d{2}-\d{4}\b)/i;
+const SENSITIVE = /(?:[sp]k-lf-|sk-proj-|BRAINFAB_SYNTHETIC_|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[A-Z0-9]{16}\b|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b\d{3}-\d{2}-\d{4}\b)/i;
 
 function privateDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -95,7 +95,7 @@ const freeze = value => {
 
 function createFlow(options = {}) {
   const env = options.env || process.env;
-  const stateDir = privateDir(options.stateDir || env.BRAIN_TRACE_STATE_DIR || path.join(os.homedir(), '.cache', 'agent-brain', 'tracing-state'));
+  const stateDir = privateDir(options.stateDir || env.BRAINFAB_TRACE_STATE_DIR || env.BRAIN_TRACE_STATE_DIR /* migration (FAC-102) */ || defaultTracingState());
   const adapterDir = privateDir(path.join(stateDir, 'adapters'));
   const pendingDir = privateDir(path.join(adapterDir, 'pending'));
   const store = options.store || new ContextStore({ stateDir, ...(options.clock ? { now: options.clock } : {}) });
@@ -104,7 +104,7 @@ function createFlow(options = {}) {
   const deliver = options.flushOutbox || flushOutbox;
   const clock = options.clock || Date.now;
   const fileFor = key => path.join(adapterDir, `${hash(key)}.json`);
-  const killed = () => [env.BRAIN_TRACING_ENABLED, env.LANGFUSE_TRACING_ENABLED]
+  const killed = () => [env.BRAINFAB_TRACING_ENABLED, env.BRAIN_TRACING_ENABLED /* migration (FAC-102) */, env.LANGFUSE_TRACING_ENABLED]
     .some(value => ['false', '0'].includes(String(value || '').toLowerCase()));
   // Native adapters must still enforce native trust before calling the flow.
   // An injected policy is a complete versioned test seam, never a mode string.
@@ -496,7 +496,9 @@ function createFlow(options = {}) {
     reserve([[file, envelope]]);
     writeFile(file, envelope);
   });
-  const inboundIdentity = env.BRAIN_TRACE_LAUNCH_ID ? { nonce: env.BRAIN_TRACE_LAUNCH_ID }
+  // migration (FAC-102): a launcher still running pre-7.0.0 code passes BRAIN_TRACE_LAUNCH_ID.
+  const inboundLaunch = env.BRAINFAB_TRACE_LAUNCH_ID || env.BRAIN_TRACE_LAUNCH_ID;
+  const inboundIdentity = inboundLaunch ? { nonce: inboundLaunch }
     : env.PI_SUBAGENT_ID ? { launchId: env.PI_SUBAGENT_ID }
       : env.PI_SUBAGENT_SESSION ? { sessionFile: env.PI_SUBAGENT_SESSION } : null;
 
@@ -597,7 +599,7 @@ function createFlow(options = {}) {
     let identity = (typeof opts.pendingIdentity === 'string' ? { launchId: opts.pendingIdentity } : opts.pendingIdentity)
       || (!opts.parent ? (savedLaunch ? { nonce: savedLaunch.nonce } : inboundIdentity || savedIdentity) : savedIdentity);
     if (!identity && !opts.parent) {
-      const exact = { launchId: `brain:${harness}:${opts.nativeSessionId}` };
+      const exact = { launchId: /* Langfuse launch identity, deliberately unchanged (FAC-102) */ `brain:${harness}:${opts.nativeSessionId}` };
       // Exact identity exists even when its parent is still provisional.
       // Resolved-only lookup would misclassify recovery descendants as roots.
       if (store.inspectLaunch(exact)) identity = exact;
@@ -637,7 +639,7 @@ function createFlow(options = {}) {
   function acknowledgeSession(nativeSessionId) {
     nativeSessionId = nativeSessionId.toLowerCase();
     const savedLaunch = readState(`native-launch:${harness}:${nativeSessionId}`);
-    const identity = savedLaunch ? { nonce: savedLaunch.nonce } : inboundIdentity || { launchId: `brain:${harness}:${nativeSessionId}` };
+    const identity = savedLaunch ? { nonce: savedLaunch.nonce } : inboundIdentity || { launchId: /* Langfuse launch identity, deliberately unchanged (FAC-102) */ `brain:${harness}:${nativeSessionId}` };
     const binding = store.resolveLaunch(identity);
     const nonce = identity.nonce || binding?.nonce;
     if (!nonce) return false;
@@ -1046,10 +1048,10 @@ function createFlow(options = {}) {
     });
   }
 
-  function captureBrainCommand(run, event = {}) {
+  function captureBrainfabCommand(run, event = {}) {
     const text = typeof event.text === 'string' ? event.text : '';
-    const match = /^\s*\/brain(?:\s+([^\r\n]*))?\s*$/i.exec(text);
-    const args = event.commandName === 'brain' ? event.commandArgs || '' : match?.[1];
+    const match = /^\s*\/brainfab(?:\s+([^\r\n]*))?\s*$/i.exec(text);
+    const args = event.commandName === 'brainfab' ? event.commandArgs || '' : match?.[1];
     if (args === undefined) return run;
     const persona = /^\s*["']?([a-z][a-z0-9-]{0,79})(?:["']?)(?:\s|$)/.exec(args)?.[1];
     const cwd = event.cwd || options.cwd || process.cwd();
@@ -1086,7 +1088,7 @@ function createFlow(options = {}) {
   return { store, stateDir, harness, inboundIdentity, begin, acknowledgeSession, createToolLaunch, actorCapability, actorForTool, remember, resolve, session, update, submit, flush, id,
     readState, writeState, stateFile: fileFor, getCapturePolicy, captureMode, createContent,
     captureObservation, writeObservation, readObservation, submitCaptured, closeObservation, closeDispatchObservation,
-    knownPersona, knownSkill, captureBrainCommand, captureSkill, now: clock };
+    knownPersona, knownSkill, captureBrainfabCommand, captureSkill, now: clock };
 }
 
 module.exports = { createFlow, safeState, ADAPTER_LIMITS };

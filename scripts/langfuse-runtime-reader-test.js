@@ -151,7 +151,7 @@ if (process.argv[2] === '--probe') {
     if (reader === 'context') scenarios.push('pre:hardlink', 'pre:mode', 'pre:owner', 'pre:oversize',
       'fd:hardlink', 'fd:mode', 'fd:owner', 'fd:oversize');
     for (const scenario of scenarios) test(`${reader}: ${scenario} refuses without blocking, preserves artifacts and recovers`, t => {
-      const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-reader-'));
+      const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-reader-'));
       fs.chmodSync(root, 0o700);
       t.after(() => fs.rmSync(root, { recursive: true, force: true }));
       const child = spawnSync(process.execPath, [__filename, '--probe', root, reader, scenario], {
@@ -167,7 +167,7 @@ if (process.argv[2] === '--probe') {
   }
 
   test('native transcript retains its regular-file mode/link/size contract and bounded incremental scan', t => {
-    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-reader-contract-'));
+    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-reader-contract-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const file = path.join(root, 'transcript.jsonl');
     fs.writeFileSync(file, rowBytes, { mode: 0o644 });

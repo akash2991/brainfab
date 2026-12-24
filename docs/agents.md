@@ -18,7 +18,7 @@ A persona is the *who*: a role, high-level guidelines, and what it never does. T
 
 ## Claude Code interop
 
-Install the personas with `agent-brain pull`, then use the Agent tool with the persona name. The installer writes `.claude/agents/` with Claude tool names in place of the labels in `tools:`; a persona copied unchanged from `agents/` is refused by Claude Code, because none of its labels is a Claude tool ([harness layout](harness-layout.md#persona-tools-labels-in-the-source-native-names-in-harness-copies)).
+Install the personas with `brainfab pull`, then use the Agent tool with the persona name. The installer writes `.claude/agents/` with Claude tool names in place of the labels in `tools:`; a persona copied unchanged from `agents/` is refused by Claude Code, because none of its labels is a Claude tool ([harness layout](harness-layout.md#persona-tools-labels-in-the-source-native-names-in-harness-copies)).
 
 ## Adding a persona
 

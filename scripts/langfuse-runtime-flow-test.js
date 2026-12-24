@@ -11,7 +11,7 @@ const { createFlow, ADAPTER_LIMITS } = require('../runtime/langfuse/flow.cjs');
 const { OUTBOX_LIMITS, queueObservation } = require('../runtime/langfuse/export.cjs');
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-trace-flow-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-trace-flow-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'); fs.mkdirSync(cwd);
   const records = []; let deliveries = 0;
@@ -28,7 +28,7 @@ test('late native binding reparents both child and nested cross-harness descenda
   const child = nativeFlow.begin({ nativeSessionId: crypto.randomUUID(), cwd: f.cwd, parent, pendingIdentity: pending });
   assert.equal(nativeFlow.submit(child, [observation(nativeFlow, child)]).pending, 1);
   const binding = nativeFlow.store.createLaunch(child, { launchId: `brain:pi:${crypto.randomUUID()}`, multiUse: true });
-  const piFlow = f.flow('pi', { BRAIN_TRACE_LAUNCH_ID: binding.nonce });
+  const piFlow = f.flow('pi', { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce });
   const grandchild = piFlow.begin({ nativeSessionId: crypto.randomUUID(), cwd: f.cwd });
   assert.equal(piFlow.submit(grandchild, [observation(piFlow, grandchild)]).pending, 1);
   assert.equal(f.records.length, 0, 'no unresolved child may be exported as a guessed/orphan root');
@@ -74,11 +74,11 @@ test('pane handoff is scoped to exact native session and pane; acknowledgement i
   const parent = parentFlow.begin({ nativeSessionId: crypto.randomUUID(), cwd: f.cwd });
   const session = crypto.randomUUID(); const binding = parentFlow.store.createLaunch(parent, { launchId: `brain:claude:${session}` });
   parentFlow.writeState(`pane:${binding.nonce}`, { paneId: 'w1:p2', expiresAt: Date.now() + 60000 });
-  const wrongPane = f.flow('claude', { BRAIN_TRACE_LAUNCH_ID: binding.nonce, HERDR_PANE_ID: 'w1:p3' });
+  const wrongPane = f.flow('claude', { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce, HERDR_PANE_ID: 'w1:p3' });
   const impostor = crypto.randomUUID();
   assert.equal(wrongPane.acknowledgeSession(impostor), false);
   assert.throws(() => wrongPane.begin({ nativeSessionId: impostor, cwd: f.cwd }), /Scoped launch/);
-  const childFlow = f.flow('claude', { BRAIN_TRACE_LAUNCH_ID: binding.nonce, HERDR_PANE_ID: 'w1:p2' });
+  const childFlow = f.flow('claude', { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce, HERDR_PANE_ID: 'w1:p2' });
   assert.equal(childFlow.acknowledgeSession(session.toUpperCase()), true);
   const ack = childFlow.readState(`launch-ack:${binding.nonce}`);
   assert.equal(ack.phase, 'adapter-started'); assert.equal(ack.harness, 'claude');
@@ -89,7 +89,7 @@ test('pane handoff is scoped to exact native session and pane; acknowledgement i
 });
 
 function diskFixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-disk-flow-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-disk-flow-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'); fs.mkdirSync(cwd);
   const stateDir = path.join(root, 'state'); let now = Date.now();

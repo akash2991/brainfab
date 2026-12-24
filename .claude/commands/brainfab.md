@@ -16,13 +16,13 @@ Harness: <the tool running you>
 Effort: <thinking effort>
 ```
 
-When first-party brain tracing is enabled and this persona has Bash, record the adopted persona and established ticket ID through its context operation:
+When first-party brainfab tracing is enabled and this persona has Bash, record the adopted persona and established ticket ID through its context operation:
 
 ```bash
-node "$HOME/.cache/agent-brain/bootstrap/brain-trace.cjs" context --actor <current-hook-actor> set --persona <adopted-persona> --ticket <established-ticket-id>
+node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" context --actor <current-hook-actor> set --persona <adopted-persona> --ticket <established-ticket-id>
 ```
 
-Use the exact actor supplied by this actor's tracing hook context; never copy a parent's actor into a child or guess a session. If no actor was supplied, report tracing context unavailable instead of fabricating one. Ordinary Bash commands are not rewritten. Use `brain-trace.cjs exec --actor <current-hook-actor> --harness pi|claude -- <native-args>` for traced subprocess children, or `launch --actor <current-hook-actor> ...` for an owned pane.
+Use the exact actor supplied by this actor's tracing hook context; never copy a parent's actor into a child or guess a session. If no actor was supplied, report tracing context unavailable instead of fabricating one. Ordinary Bash commands are not rewritten. Use `brainfab-trace.cjs exec --actor <current-hook-actor> --harness pi|claude -- <native-args>` for traced subprocess children, or `launch --actor <current-hook-actor> ...` for an owned pane.
 
 Shell-less personas must not call this unavailable shell operation or gain Bash for bookkeeping. A known native `agent_type` can establish persona, and a known ticket can inherit through an exact parent/launch binding. If a new/different child ticket needs an unavailable update operation, report context-update unavailability and do not claim the structured state was updated. Known inherited context is not evidence that the new ticket was recorded; otherwise unsupported attribution stays `UNKNOWN`, never a guessed value or borrowed parent actor.
 
