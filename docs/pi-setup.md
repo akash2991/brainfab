@@ -7,7 +7,7 @@
 Run from the consuming project's root:
 
 ```bash
-npx --yes --package=github:akash2991/agent-skills#main agent-brain pull
+npx --yes --package=github:akash2991/brainfab#main agent-brain pull
 ```
 
 This installs the complete brain, including full personas in `.pi/agents/`, full skills in `.agents/skills/`, and commands in `.pi/prompts/`. Rerun to update, or add `--dry-run` to preview. See [Pull installation](pull-install.md) for prerequisites, pinning, and update behavior.
@@ -29,10 +29,10 @@ pi-herdr-agents tells the model to name each child `<task>-<role>[-n]` from a fi
 Opt in when importing the brain into each consuming repository:
 
 ```bash
-npx --yes --package=github:akash2991/agent-skills#main agent-brain pull --langfuse
+npx --yes --package=github:akash2991/brainfab#main agent-brain pull --langfuse
 ```
 
-This now registers **both Pi and Claude Code** through their native plugin managers. Requires both CLIs, a runtime for Claude's Python hook, per-developer credentials, and project approval. After setup, new sessions in each harness trace automatically. Ordinary imports without the flag do not enable telemetry.
+This registers a first-party Pi extension and Claude Code hooks for Langfuse tracing. It requires both CLIs, the pinned SDK dependencies installed by the flag, per-developer credentials, and project approval. Without the flag, a pull does not opt into Langfuse export. It still registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. Pi factory telemetry supports plain Node.js 22+ and skips recording on standalone/Bun Pi. The onboarding Node writer probe does not verify native Pi delivery. See the telemetry guide for the store path and `AGENT_BRAIN_TELEMETRY=off`.
 
 See [Langfuse setup](langfuse-setup.md) for the single shared installation contract, credential configuration, privacy/disable controls, verification, and upstream limitations. Pi's private credential file is not automatically shared with Claude.
 

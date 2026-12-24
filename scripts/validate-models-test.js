@@ -95,6 +95,27 @@ test('config shape errors are reported', () => {
   assert.match(validate(sandbox({ project: { 'code-reviewer': { ...PROJECT['code-reviewer'], harness: 'claude', model: 'claude-opus-5-5', effort: 'minimal' } } })).join('\n'), /code-reviewer\.effort: "minimal" is not one of claude's/);
 });
 
+test('the owner may skip one independent pass, standing, with the date and their words', () => {
+  const skipped = { by: 'owner', on: '2026-12-24', quote: 'now I am making it skippable' };
+  const sol = { ...GATE.independent[0], skipped };
+  assert.deepEqual(validate(sandbox({ gate: { ...GATE, independent: [sol, GATE.independent[1]] } })), []);
+  const cases = [
+    [[sol, { ...GATE.independent[1], skipped }], /at most one reviewer can be skipped/],
+    [[{ ...sol, skipped: { ...skipped, by: 'agent' } }, GATE.independent[1]], /skipped\.by: must be "owner"/],
+    [[{ ...sol, skipped: { ...skipped, on: '2026-02-30' } }, GATE.independent[1]], /skipped\.on: must be the date/],
+    [[{ ...sol, skipped: { ...skipped, on: '2026-13-01' } }, GATE.independent[1]], /skipped\.on: must be the date/],
+    [[{ ...sol, skipped: { ...skipped, on: '2026-00-10' } }, GATE.independent[1]], /skipped\.on: must be the date/],
+    [[{ ...sol, skipped: null }, GATE.independent[1]], /skipped: must be an object/],
+    [[{ ...sol, skipped: { ...skipped, quote: ' ' } }, GATE.independent[1]], /skipped\.quote: required/],
+    [[{ ...sol, skipped: { ...skipped, until: 'x' } }, GATE.independent[1]], /skipped: unknown field\(s\) until/],
+    [[{ ...sol, skipped: true }, GATE.independent[1]], /skipped: must be an object/],
+  ];
+  for (const [independent, re] of cases) assert.match(validate(sandbox({ gate: { ...GATE, independent } })).join('\n'), re);
+  assert.match(validate(sandbox({ gate: { ...GATE, synthesis: { ...GATE.synthesis, skipped } } })).join('\n'), /synthesis\.skipped: only an independent reviewer/);
+  assert.match(validate(sandbox({ gate: { ...GATE, 'artifact-sync': { ...SYNC, skipped } } })).join('\n'), /artifact-sync\.skipped: only an independent reviewer/);
+  assert.match(validate(sandbox({ project: { ...PROJECT, 'code-reviewer': { ...PROJECT['code-reviewer'], skipped } } })).join('\n'), /code-reviewer\.skipped: only an independent reviewer/);
+});
+
 test('an effort one harness accepts and another refuses is judged per harness', () => {
   assert.deepEqual(validate(sandbox({ project: { ...PROJECT, 'code-reviewer': { ...PROJECT['code-reviewer'], effort: 'minimal' } } })), []);
 });
@@ -135,16 +156,19 @@ test('Gemini models are declared through agy (Antigravity)', () => {
   assert.deepEqual(validate(sandbox({ gate: { ...GATE, synthesis: hydrogen } })), []);
 });
 
-test('the artifact sync runs only on a harness its runner can start', () => {
+test('the artifact sync runs on every harness its runner can start (claude, pi, agy)', () => {
   const hydrogen = { label: 'Gemini 4 Hydrogen', harness: 'agy', model: 'gemini-4-hydrogen-high', effort: 'high' };
-  assert.deepEqual(validate(sandbox({ gate: { ...GATE, 'artifact-sync': hydrogen } })),
-    ['models.json.artifact-sync.harness: "agy" cannot run the artifact sync; its runner starts claude, pi']);
-  assert.deepEqual(validate(sandbox({ project: { ...PROJECT, 'artifact-sync': hydrogen } })),
-    ['project/models.json.artifact-sync.harness: "agy" cannot run the artifact sync; its runner starts claude, pi']);
+  assert.deepEqual(validate(sandbox({ gate: { ...GATE, 'artifact-sync': hydrogen } })), []);
+  assert.deepEqual(validate(sandbox({ project: { ...PROJECT, 'artifact-sync': hydrogen } })), []);
   // Every harness the runner starts is one the config accepts.
-  const sync = harness => ({ ...GATE.independent.find(e => e.harness === harness), effort: 'medium' });
+  const entries = {
+    claude: { ...GATE.independent.find(e => e.harness === 'claude'), effort: 'medium' },
+    pi: { ...GATE.independent.find(e => e.harness === 'pi'), effort: 'medium' },
+    agy: hydrogen,
+  };
   for (const h of Object.keys(require('../skills/documentation/scripts/artifact-sync').HARNESSES)) {
-    assert.deepEqual(validate(sandbox({ gate: { ...GATE, 'artifact-sync': sync(h) } })), [], h);
+    assert.ok(entries[h], `missing test fixture for sync harness ${h}`);
+    assert.deepEqual(validate(sandbox({ gate: { ...GATE, 'artifact-sync': entries[h] } })), [], h);
   }
 });
 

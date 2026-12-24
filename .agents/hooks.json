@@ -1,16 +1,39 @@
 {
+  "agent-brain-branch-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|manage_task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../runtime/guard/agy-hook.cjs || printf '{\"decision\":\"deny\",\"reason\":\"Blocked by the branch guard (FAC-47): guard hook failed to run.\"}\\n'",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "agent-brain-artifact-sync": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ../skills/documentation/scripts/artifact-sync.js hook --json",
+        "timeout": 10
+      }
+    ]
+  },
   "agent-brain-telemetry": {
     "SessionStart": [
       {
         "type": "command",
-        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity; else printf '%s' '{}'; fi",
+        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
         "timeout": 5
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity; else printf '%s' '{}'; fi",
+        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
         "timeout": 5
       }
     ],
@@ -20,7 +43,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity; else printf '%s' '{}'; fi",
+            "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
             "timeout": 5
           }
         ]
@@ -29,7 +52,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity; else printf '%s' '{}'; fi",
+        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
         "timeout": 5
       }
     ]

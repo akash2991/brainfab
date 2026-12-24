@@ -91,8 +91,32 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
+// Strip any PATH directory holding the brain's branch-guard shim (FAC-49), identified by its marker rather than
+// directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
+const SHIM_MARKER = '# agent-brain-guard-shim';
+function isGuardShimDir(dir) {
+  for (const name of ['git', 'gh']) {
+    try {
+      const target = path.join(dir, name);
+      if (!fs.statSync(target).isFile()) continue;
+      const fd = fs.openSync(target, 'r');
+      try {
+        const buf = Buffer.alloc(256);
+        const n = fs.readSync(fd, buf, 0, buf.length, 0);
+        if (buf.subarray(0, n).toString('utf8').includes(SHIM_MARKER)) return true;
+      } finally { fs.closeSync(fd); }
+    } catch { /* absent or unreadable */ }
+  }
+  return false;
+}
+function unwrappedEnv(env = process.env) {
+  if (!env.PATH) return env;
+  const kept = env.PATH.split(path.delimiter).filter(dir => !dir || !isGuardShimDir(dir));
+  return { ...env, PATH: kept.join(path.delimiter) };
+}
+
 function git(args, cwd) {
-  return execFileSync('git', args, { encoding: 'utf8', cwd }).trim();
+  return execFileSync('git', args, { encoding: 'utf8', cwd, env: unwrappedEnv() }).trim();
 }
 
 // The first entry of `git worktree list` is the main checkout, also for separate-git-dir repos and submodules.

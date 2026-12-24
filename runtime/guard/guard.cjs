@@ -123,6 +123,10 @@ class Parser {
   word(stop) {
     const { src } = this;
     const w = { text: '', unknown: false, quoted: false, at: this.i };
+    const markUnknown = (splits = false) => {
+      if (!w.unknown) { w.unknown = true; w.firstUnknown = w.text.length; }
+      if (splits) w.splits = true;
+    };
     let brace = false;
     for (;;) {
       if (this.i >= src.length) break;
@@ -132,8 +136,7 @@ class Parser {
         if (stop === '`') break;
         this.i++;
         this.list('`');
-        w.unknown = true;
-        w.splits = true;
+        markUnknown(true);
         continue;
       }
       if (c === '\\') {
@@ -154,17 +157,20 @@ class Parser {
       if (c === '"') { this.i++; this.dquote(w, '"'); w.quoted = true; continue; }
       if (c === '$') {
         if (src[this.i + 1] === '"') { this.i += 2; this.dquote(w, '"'); w.quoted = true; continue; }
-        if (this.dollar()) { w.unknown = true; w.splits = true; continue; }
+        if (this.dollar()) { markUnknown(true); continue; }
         w.text += '$';
         this.i++;
         continue;
       }
-      if (!w.quoted && w.text === '' && '*?['.includes(c)) { w.unknown = true; w.splits = true; }
+      if (!w.quoted && w.text === '' && '*?['.includes(c)) markUnknown(true);
       if (c === '{') brace = true;
       w.text += c;
       this.i++;
     }
-    if (brace && w.text.length > 1 && /,|\.\./.test(w.text)) { w.unknown = true; w.splits = true; }
+    if (brace && w.text.length > 1 && /,|\.\./.test(w.text)) {
+      if (!w.unknown) { w.unknown = true; w.firstUnknown = w.text.indexOf('{'); }
+      w.splits = true;
+    }
     w.to = this.i;
     return w;
   }
@@ -188,18 +194,24 @@ class Parser {
         continue;
       }
       if (c === '$') {
-        if (this.dollar()) { w.unknown = true; continue; }
+        const kind = this.dollar();
+        if (kind) {
+          if (!w.unknown) { w.unknown = true; w.firstUnknown = w.text.length; }
+          if (kind === 'split') w.splits = true;
+          continue;
+        }
         w.text += '$';
         this.i++;
         continue;
       }
-      if (c === '`') { this.i++; this.list('`'); w.unknown = true; continue; }
+      if (c === '`') { this.i++; this.list('`'); if (!w.unknown) { w.unknown = true; w.firstUnknown = w.text.length; } continue; }
       w.text += c;
       this.i++;
     }
   }
 
-  // At a `$`: consume an expansion and return true, or return false for a literal `$`.
+  // At a `$`: consume an expansion and return 'split' (multiword even in double quotes: $@, ${@}, ${a[@]}),
+  // true (scalar expansion), or false (literal `$`).
   dollar() {
     const { src } = this;
     const n = src[this.i + 1];
@@ -212,9 +224,10 @@ class Parser {
           else if (src[j] === ')' && --depth === 0) break;
         }
         if (j >= src.length) throw new ParseError('unterminated arithmetic expansion');
-        new Parser(src.slice(this.i + 3, j - 1), this.out).dquote({ text: '', unknown: false }, null);
+        const nested = { text: '', unknown: false };
+        new Parser(src.slice(this.i + 3, j - 1), this.out).dquote(nested, null);
         this.i = j + 1;
-        return true;
+        return nested.splits ? 'split' : true;
       }
       this.i += 2;
       this.list(')');
@@ -228,8 +241,12 @@ class Parser {
         else if (src[j] === '}' && --depth === 0) break;
       }
       if (j >= src.length) throw new ParseError('unterminated parameter expansion');
-      new Parser(src.slice(this.i + 2, j), this.out).dquote({ text: '', unknown: false }, null);
+      const inner = src.slice(this.i + 2, j);
+      const nested = { text: '', unknown: false };
+      new Parser(inner, this.out).dquote(nested, null);
       this.i = j + 1;
+      // Positional/array multiword expansions (direct or nested, e.g. "${unset:-$@}") split even inside double quotes.
+      if (nested.splits || /^@(?![A-Za-z0-9_])|\[@\]/.test(inner)) return 'split';
       return true;
     }
     if (n === '\'') {
@@ -244,7 +261,8 @@ class Parser {
       while (this.i < src.length && /[A-Za-z0-9_]/.test(src[this.i])) this.i++;
       return true;
     }
-    if (n !== undefined && /[0-9@*#?$!-]/.test(n)) { this.i += 2; return true; }
+    if (n === '@') { this.i += 2; return 'split'; }
+    if (n !== undefined && /[0-9*#?$!-]/.test(n)) { this.i += 2; return true; }
     return false;
   }
 
@@ -335,22 +353,122 @@ function pushDelete(t) {
 function ghDelete(t) {
   if (t === '-d' || t === '--delete-branch') return true;
   if (t.startsWith('--delete-branch=')) return t !== '--delete-branch=false';
+  // Short boolean flag assignment (`-d=true`, `-sd=true`, `-d=1`) via pflag/cobra.
+  if (t.startsWith('-') && !t.startsWith('--') && t.includes('=')) {
+    const eq = t.indexOf('=');
+    const left = t.slice(0, eq);
+    const val = t.slice(eq + 1);
+    if (cluster(left, 'd', 'tbFAR')) return left.endsWith('d') ? val !== 'false' : true;
+    return false;
+  }
   return cluster(t, 'd', 'tbFAR');
 }
 
+// Keys Git never executes as a command or config include (strict allowlist for `-c`, `--config-env`, and `GIT_CONFIG_*`).
+const SAFE_DATA_CONFIG_KEY = /^(?:http(?:\.[^=]+)?\.extraheader|user\.(?:name|email|signingkey)|(?:commit|tag)\.gpgsign|push\.autosetupremote|pull\.rebase|fetch\.prune|(?:color|advice)\.[a-z0-9.-]+|init\.defaultbranch|safe\.directory|protocol\.version|gc\.auto|core\.(?:autocrlf|quotepath|filemode|longpaths|eol|safecrlf))$/i;
+const CREDENTIAL_HELPER_KEY = /^credential(?:\.[^=]+)?\.helper$/i;
+// Finite allowlist of standard Git credential helpers (unknown bare names resolve to external `git-credential-<name>`).
+const TRUSTED_CREDENTIAL_HELPERS = new Set([
+  '', 'store', 'cache', 'osxkeychain', 'manager', 'manager-core', 'libsecret', 'wincred', 'netrc',
+  '!gh auth git-credential',
+]);
+
+// Single execution-aware policy shared across `-c`, `--config-env`, and `GIT_CONFIG_*`:
+// - Known data-valued keys (`http.extraHeader`, `user.*`, `color.*`, ...) are allowed (including quoted dynamic
+//   values and `--config-env`), provided they carry no guarded-command mention or hidden mention.
+// - `credential.helper` / `credential.*.helper` is allowed ONLY for explicitly trusted literal forms in
+//   TRUSTED_CREDENTIAL_HELPERS.
+// - `core.pager=cat` is allowed as an exact literal value.
+// - Every other key (aliases, includes, fsmonitor, sshCommand, filter.*.process, hooksPath, unknown bare
+//   credential helpers, dynamic credential shells, unknown keys, or `--config-env` on non-data keys) fails closed.
+function configEntryUnsafe(key, val, { dynamic = false, fromEnv = false, hidden = null } = {}) {
+  if (!key) return true;
+  if (mentions(key) || mentions(val)) return true;
+  if (dynamic && hidden && hidden()) return true;
+  if (SAFE_DATA_CONFIG_KEY.test(key)) return false;
+  if (fromEnv || dynamic) return true;
+  if (/^core\.pager$/i.test(key) && val === 'cat') return false;
+  if (CREDENTIAL_HELPER_KEY.test(key)) return !TRUSTED_CREDENTIAL_HELPERS.has(val);
+  return true;
+}
+
+// Inline `-c` / `--config-env` word check using `configEntryUnsafe`.
+function inlineConfigUnsafe(w, prefixLen, hidden, fromEnv = false) {
+  if (!w) return false;
+  const body = w.text.slice(prefixLen);
+  if (mentions(body) || w.splits) return true;
+  const eq = body.indexOf('=');
+  const keyKnown = !w.unknown || (eq > 0 && w.firstUnknown > prefixLen + eq);
+  if (!keyKnown) return true;
+  const key = eq > 0 ? body.slice(0, eq) : body;
+  const val = eq > 0 ? body.slice(eq + 1) : '';
+  return configEntryUnsafe(key, val, { dynamic: w.unknown, fromEnv, hidden });
+}
+
+// Strict parser for Git's single-quoted `GIT_CONFIG_PARAMETERS` list (`'key=val'` or `'key'='val'`).
+// Requires matching closing quotes and returns null on any unsupported/malformed encoding so callers fail closed.
+function parseGitConfigParameters(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return [];
+  const out = [];
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i >= s.length) break;
+    let item = '';
+    let sawQuote = false;
+    while (i < s.length && !/\s/.test(s[i])) {
+      if (s[i] === '\'') {
+        sawQuote = true;
+        i++;
+        let closed = false;
+        while (i < s.length) {
+          if (s[i] === '\'') {
+            if (s.startsWith("'\\''", i)) { item += '\''; i += 4; continue; }
+            i++;
+            closed = true;
+            break;
+          }
+          item += s[i++];
+        }
+        if (!closed) return null;
+      } else if (s[i] === '=' && sawQuote && !item.includes('=')) {
+        item += '=';
+        i++;
+      } else {
+        return null;
+      }
+    }
+    if (!sawQuote) return null;
+    const eq = item.indexOf('=');
+    out.push({ key: eq > 0 ? item.slice(0, eq) : item, val: eq > 0 ? item.slice(eq + 1) : '' });
+  }
+  return out;
+}
+
 // `git <global options> <subcommand> <args>`; `args` starts after `git`.
-function gitRule(args, literalGit) {
+function gitRule(args, literalGit, hidden) {
   let j = 0;
   while (j < args.length) {
     const a = args[j];
     if (!a.text.startsWith('-') || a.splits) break;
     if (a.text === '-c' || a.text === '--config-env') {
+      if (a.unknown) return reason('an inline git alias or command (`-c alias.*`, or a `-c` value that names one of these commands) can hide a branch delete');
       const v = args[j + 1];
-      if (v && (v.unknown || /^alias\./i.test(v.text) || mentions(v.text))) return reason('an inline git alias or command (`-c alias.*`, or a `-c` value that names one of these commands) can hide a branch delete');
+      if (v && inlineConfigUnsafe(v, 0, hidden, a.text === '--config-env')) return reason('an inline git alias or command (`-c alias.*`, or a `-c` value that names one of these commands) can hide a branch delete');
       j += 2;
       continue;
     }
-    if (/^-c.|^--config-env=/i.test(a.text) && (/alias\./i.test(a.text) || mentions(a.text))) return reason('an inline git alias or command (`-c alias.*`, or a `-c` value that names one of these commands) can hide a branch delete');
+    if (/^-c./.test(a.text)) {
+      if (inlineConfigUnsafe(a, 2, hidden, false)) return reason('an inline git alias or command (`-c alias.*`, or a `-c` value that names one of these commands) can hide a branch delete');
+      j++;
+      continue;
+    }
+    if (/^--config-env=/.test(a.text)) {
+      if (inlineConfigUnsafe(a, '--config-env='.length, hidden, true)) return reason('an inline git alias or command (`-c alias.*`, or a `-c` value that names one of these commands) can hide a branch delete');
+      j++;
+      continue;
+    }
     j += GIT_VALUE_OPTIONS.has(a.text) ? 2 : 1;
   }
   const sub = args[j];
@@ -547,11 +665,11 @@ function checkWords(words, src, depth, hidden) {
     // xargs appends words read from stdin, which the guard cannot see.
     if (xargs) tail.push({ text: '', unknown: true, quoted: false });
     const position = programs.has(k);
-    if (w.unknown || name === 'git') { const r = gitRule(tail, name === 'git' && position); if (r) return r; }
+    if (w.unknown || name === 'git') { const r = gitRule(tail, name === 'git' && position, hidden); if (r) return r; }
     if (w.unknown || name === 'gh') { const r = ghRule(tail, name === 'gh' && position); if (r) return r; }
     // git's own programs: `git-branch -D x`, `"$(git --exec-path)/git-branch" -D x`.
     const dashed = /(?:^|\/)git-([a-z][a-z-]*)$/.exec(w.text);
-    if (dashed) { const r = gitRule([{ text: dashed[1], unknown: false, quoted: false }, ...tail], true); if (r) return r; }
+    if (dashed) { const r = gitRule([{ text: dashed[1], unknown: false, quoted: false }, ...tail], true, hidden); if (r) return r; }
   }
   return null;
 }
@@ -574,6 +692,45 @@ function analyze(src, depth = 0) {
   return null;
 }
 
+// Direct argv check for the PATH shims (exec-guard.cjs, FAC-49): exact words from execve, no shell parsing needed.
+// Environment git-config overrides are checked for aliases or mentions of guarded commands, allowing harmless flags
+// like `-c color.ui=auto` that git itself forwards in GIT_CONFIG_PARAMETERS.
+function checkArgv(program, argv, env = {}) {
+  if (!Array.isArray(argv)) return null;
+  const words = argv.map(text => ({ text: String(text), unknown: false, quoted: true }));
+  if (program === 'git') {
+    const cfgReason = reason('git config set through the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`) can define an alias, include, or executable command that hides a branch delete');
+    const envObj = env || {};
+    if (envObj.GIT_CONFIG_PARAMETERS) {
+      const parsed = parseGitConfigParameters(envObj.GIT_CONFIG_PARAMETERS);
+      if (!parsed) return cfgReason;
+      for (const { key, val } of parsed) {
+        if (configEntryUnsafe(key, val, { dynamic: false, fromEnv: false })) return cfgReason;
+      }
+    }
+    if (envObj.GIT_CONFIG_COUNT !== undefined && envObj.GIT_CONFIG_COUNT !== '') {
+      if (!/^\d+$/.test(String(envObj.GIT_CONFIG_COUNT))) return cfgReason;
+      const count = Number(envObj.GIT_CONFIG_COUNT);
+      for (let i = 0; i < count; i++) {
+        const cfgKey = envObj[`GIT_CONFIG_KEY_${i}`];
+        const cfgVal = String(envObj[`GIT_CONFIG_VALUE_${i}`] ?? '');
+        if (typeof cfgKey !== 'string' || configEntryUnsafe(cfgKey, cfgVal, { dynamic: false, fromEnv: false })) return cfgReason;
+      }
+    }
+    for (const [k, v] of Object.entries(envObj)) {
+      if (!v || !/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k)) continue;
+      if (k.startsWith('GIT_CONFIG_KEY_')) {
+        const idx = k.slice('GIT_CONFIG_KEY_'.length);
+        const cfgVal = String(envObj[`GIT_CONFIG_VALUE_${idx}`] ?? '');
+        if (configEntryUnsafe(String(v), cfgVal, { dynamic: false, fromEnv: false })) return cfgReason;
+      }
+    }
+    return gitRule(words, true);
+  }
+  if (program === 'gh') return ghRule(words, true);
+  return null;
+}
+
 // Returns null when the command may run, or the reason it is refused.
 function checkCommand(command) {
   if (typeof command !== 'string') return null;
@@ -582,4 +739,4 @@ function checkCommand(command) {
   return analyze(command);
 }
 
-module.exports = { checkCommand };
+module.exports = { checkCommand, checkArgv };

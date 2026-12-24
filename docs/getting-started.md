@@ -18,7 +18,7 @@ Each skill is a Markdown file (`SKILL.md`) that describes a specific engineering
 For this fork's selected skills, personas, organization, references, templates, and `/brain` commands, run **from the consuming repository root**:
 
 ```bash
-npx --yes --package=github:akash2991/agent-skills#main agent-brain pull
+npx --yes --package=github:akash2991/brainfab#main agent-brain pull
 ```
 
 Rerun to update; add `--dry-run` to preview. Brain-owned files are replaced from this repo; only the existing `## This project` section of `AGENTS.md` is preserved. Read [Pull installation](pull-install.md) for prerequisites, version pinning, and the complete layout. It installs `project/AGENTS.md`, rendered for the selected brain, never this repository's contributor-facing root instructions.
@@ -66,7 +66,7 @@ tasks; they do not require a new repository layout or a one-time conversion of
 existing code.
 
 Do not copy this repository's root `AGENTS.md` or `CLAUDE.md` into the project.
-Those files configure contributors to agent-skills itself. Add only the skills
+Those files configure contributors to brainfab itself. Add only the skills
 and any project-specific instructions your agent normally reads. For a gradual
 rollout in an established codebase, follow the [Adoption Guide](adoption-guide.md).
 

@@ -157,7 +157,7 @@ function buildBrain(options = {}) {
       copy(path.join(root, dir, f), path.join(out, dir, f));
     }
   }
-  fs.writeFileSync(path.join(out, 'README.md'), `# Brain ${version}\n\nBuilt from manifest.json: ${skills.length} skills, ${personas.length} personas.\n\nInstall into a project with:\n\n\`\`\`sh\nnpx --yes --package=github:akash2991/agent-skills#main agent-brain pull\n\`\`\`\n\nThis README describes the generated bundle and is not installed into consumer repositories.\n`);
+  fs.writeFileSync(path.join(out, 'README.md'), `# Brain ${version}\n\nBuilt from manifest.json: ${skills.length} skills, ${personas.length} personas.\n\nInstall into a project with:\n\n\`\`\`sh\nnpx --yes --package=github:akash2991/brainfab#main agent-brain pull\n\`\`\`\n\nThis README describes the generated bundle and is not installed into consumer repositories.\n`);
 
   return { out, version, skills: skills.length, personas: personas.length };
 }

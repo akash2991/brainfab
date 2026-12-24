@@ -5,9 +5,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { buildBrain } = require('./build-brain');
-const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath } = require('./install-paths');
+const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath,
+  TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery } = require('./install-paths');
 const { nativePersona } = require('./persona-tools');
 const { planArtifactSyncSettings, applyArtifactSyncSettings } = require('./artifact-sync-settings');
+const { assertInitialSettings, projectSettingsScope } = require('./native-settings');
 const { parseVersion, readBrainVersion, sectionsBetween, formatSections, describeDrift } = require('./brain-version');
 
 const STATE_DIR = '.agent-brain';
@@ -229,9 +231,11 @@ function assertExistingTarget(targetRoot) {
   if (!st.isDirectory()) throw new Error(`target is not a directory: ${targetRoot}`);
 }
 
-function assertNoSourceTargetOverlap(sourceRoot, targetRoot) {
-  const source = canonicalPath(sourceRoot);
-  const target = canonicalPath(targetRoot);
+function assertSafeSourceTarget(source, target, isBundledSource) {
+  // A normal npm install nests this package in the consumer. Managed paths
+  // (including paths read from state) cannot enter node_modules, and writes
+  // reject symlink path components. Only allow the exact canonical npm layout.
+  if (isBundledSource && source === path.join(target, 'node_modules', 'brainfab')) return;
   if (isWithin(source, target) || isWithin(target, source)) {
     throw new Error(`refusing to install with overlapping source and target: source=${source} target=${target}`);
   }
@@ -284,11 +288,11 @@ function mergeProjectModels(incoming, existing) {
   return `${JSON.stringify(models, null, 2)}\n`;
 }
 
-function planInstall(sourceRoot, targetRoot, buildRoot) {
+function planInstall(sourceRoot, targetRoot, buildRoot, installed, isBundledSource = false) {
   assertExistingTarget(targetRoot);
-  assertNoSourceTargetOverlap(sourceRoot, targetRoot);
+  assertSafeSourceTarget(canonicalPath(sourceRoot), canonicalPath(targetRoot), isBundledSource);
   const desired = collectBuildFiles(buildRoot);
-  const state = readState(targetRoot);
+  const state = installed ?? readState(targetRoot);
   const conflicts = [];
   const writes = [];
   const adopts = [];
@@ -344,7 +348,11 @@ function planInstall(sourceRoot, targetRoot, buildRoot) {
     }
     if (PROJECT_PARTS[rel]) nextState.get(rel).owned = brainOwnedHash(rel, desiredInfo.content);
     if (!sameInfo(existing, desiredInfo)) writes.push(rel);
-    else if (!state.files.has(rel)) adopts.push(rel);
+    else if (!state.files.has(rel)) {
+      // Adoption chmods in place; do not change an inode shared with another path.
+      if (fs.lstatSync(destAbs).nlink > 1) conflicts.push(`${rel}: cannot adopt a hard-linked file`);
+      else adopts.push(rel);
+    }
     else unchanged.push(rel);
   }
 
@@ -379,6 +387,36 @@ function chmodFromMode(abs, mode) {
   fs.chmodSync(abs, mode === '0755' ? 0o755 : 0o644);
 }
 
+// Mixed executable and non-executable assets cannot be installed on a fixed-mode mount.
+// Sample each destination filesystem before writes or prunes, without creating managed dirs.
+function preflightManagedModes(targetRoot, plan) {
+  if (process.platform === 'win32') return; // Preserve the existing bytes-only verification on Windows.
+  const checked = new Set();
+  for (const rel of [...plan.writes, ...plan.adopts]) {
+    let dir = path.dirname(path.join(targetRoot, rel));
+    let stat = lstatIfPresent(dir);
+    while (!stat && dir !== targetRoot) { dir = path.dirname(dir); stat = lstatIfPresent(dir); }
+    if (!stat?.isDirectory()) throw Object.assign(new Error(`Cannot verify the managed destination directory: ${dir}`), { code: 'PULL_CONFLICT' });
+    if (checked.has(stat.dev)) continue;
+    const probe = path.join(dir, `.agent-brain-mode-probe-${crypto.randomUUID()}.tmp`);
+    let fd;
+    try {
+      fd = fs.openSync(probe, 'wx', 0o600);
+      try {
+        for (const [bits, expected] of [[0o755, '0755'], [0o644, '0644']]) {
+          fs.fchmodSync(fd, bits);
+          if (modeOf(fs.fstatSync(fd)) !== expected) throw new Error('Executable-bit class did not round-trip');
+        }
+      } finally {
+        try { fs.closeSync(fd); } finally { fs.unlinkSync(probe); }
+      }
+      checked.add(stat.dev);
+    } catch (cause) {
+      throw Object.assign(new Error(`Cannot verify executable-bit support at ${dir}; use a checkout on a filesystem that preserves executable bits before retrying pull`, { cause }), { code: 'PULL_CONFLICT' });
+    }
+  }
+}
+
 function writeFileAtomic(destAbs, info) {
   fs.mkdirSync(path.dirname(destAbs), { recursive: true });
   const tmp = path.join(path.dirname(destAbs), `.${path.basename(destAbs)}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
@@ -388,14 +426,24 @@ function writeFileAtomic(destAbs, info) {
   chmodFromMode(destAbs, info.mode);
 }
 
-function applyPlan(targetRoot, plan) {
+function registryRecoveryBeforeStateWrite(targetRoot, installedFiles) {
+  if (!telemetryRegistryRecovery(installedFiles)) return null;
+  let observedHash;
+  try {
+    checkPathComponents(targetRoot, TELEMETRY_REGISTRY_PATH);
+    observedHash = fileInfo(path.join(targetRoot, TELEMETRY_REGISTRY_PATH)).sha256;
+  } catch { /* The recorded file could not be verified. */ }
+  return telemetryRegistryRecovery(installedFiles, observedHash);
+}
+
+function applyPlan(targetRoot, plan, settingsScope, installedFiles) {
   for (const rel of plan.prunes) {
     checkPathComponents(targetRoot, rel);
     fs.unlinkSync(path.join(targetRoot, rel));
     // Remove only empty directories left by previously managed files, never
     // recursively remove a consumer directory or sweep up untracked content.
     let dir = path.dirname(path.join(targetRoot, rel));
-    while (dir !== targetRoot) {
+    while (dir !== targetRoot && !settingsScope.tracksDirectory(dir)) {
       try { fs.rmdirSync(dir); }
       catch (err) { if (['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(err.code)) break; throw err; }
       dir = path.dirname(dir);
@@ -403,11 +451,31 @@ function applyPlan(targetRoot, plan) {
   }
   for (const rel of plan.writes) {
     checkPathComponents(targetRoot, rel);
-    writeFileAtomic(path.join(targetRoot, rel), plan.desired.get(rel));
+    const dest = path.join(targetRoot, rel);
+    settingsScope.ensureManagedParents(dest);
+    writeFileAtomic(dest, plan.desired.get(rel));
   }
   for (const rel of plan.adopts) {
     checkPathComponents(targetRoot, rel);
-    chmodFromMode(path.join(targetRoot, rel), plan.desired.get(rel).mode);
+    const destAbs = path.join(targetRoot, rel);
+    const st = fs.lstatSync(destAbs);
+    if (!st.isFile() || st.nlink > 1) throw new Error(`cannot adopt a non-regular or hard-linked file: ${rel}`);
+    chmodFromMode(destAbs, plan.desired.get(rel).mode);
+  }
+  settingsScope.ensureManagedParents(path.join(targetRoot, STATE_PATH));
+  // Record only bytes observed in the checkout, including files classified as unchanged.
+  for (const [rel, expected] of plan.nextState) {
+    try {
+      checkPathComponents(targetRoot, rel);
+      const actual = fileInfo(path.join(targetRoot, rel));
+      if (actual.sha256 === expected.sha256 && (process.platform === 'win32' || actual.mode === expected.mode)) continue;
+    } catch { /* Missing, unsafe, or unreadable files cannot be attested. */ }
+    // Any failed attestation could leave an already-written registry ahead of the old manifest.
+    const recovery = registryRecoveryBeforeStateWrite(targetRoot, installedFiles);
+    const action = recovery
+      ? `Install state was not updated; earlier managed writes may remain. ${recovery}`
+      : rel === TELEMETRY_REGISTRY_PATH ? 'Review the registry against the intended release before retrying pull.' : 'Retry pull.';
+    throw Object.assign(new Error(`${rel}: managed file changed or could not be verified before writing install state. ${action}`), { code: 'PULL_CONFLICT' });
   }
   writeStateAtomic(targetRoot, plan.nextState, plan.version);
 }
@@ -434,7 +502,7 @@ function formatConflicts(conflicts) {
     'agent-brain pull refused because these paths need reconciliation:',
     ...conflicts.map(c => `  - ${c}`),
     '',
-    'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then rerun agent-brain pull. No files were changed.'
+    'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then retry the pull. No files were changed.'
   ].join('\n');
 }
 
@@ -443,25 +511,49 @@ function pullInstall(options = {}) {
   const targetRoot = canonicalPath(options.target || process.cwd());
   const dryRun = !!options.dryRun;
   assertExistingTarget(targetRoot);
-  assertNoSourceTargetOverlap(sourceRoot, targetRoot);
+  assertSafeSourceTarget(sourceRoot, targetRoot, options.sourceRoot === undefined);
+  const settingsScope = projectSettingsScope(targetRoot);
+  options.checkSettings?.(targetRoot, settingsScope);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-brain-build-'));
   try {
     const buildDir = path.join(tmp, 'build');
     buildBrain({ root: sourceRoot, out: buildDir });
-    const plan = planInstall(sourceRoot, targetRoot, buildDir);
-    try { plan.settings = planArtifactSyncSettings(targetRoot); }
-    catch (err) { plan.conflicts.push(`artifact sync hook: ${err.message}`); }
+    let settings, settingsConflict;
+    try { settings = planArtifactSyncSettings(targetRoot, settingsScope); }
+    catch (err) {
+      if (err.code === 'NATIVE_SETTINGS_SIZE') throw err;
+      settingsConflict = `artifact sync hook: ${err.message}`;
+    }
+    // Finish settings preflight (including native version subprocesses) before observing the
+    // managed files. Version checks can overlap edits to previously unchanged files.
+    const additionalSettings = settingsConflict ? undefined : options.planAdditionalSettings?.(targetRoot, settings, settingsScope);
+    const installed = readState(targetRoot);
+    if (!settingsConflict) options.checkPriorInstall?.(targetRoot, installed, settingsScope);
+    const plan = planInstall(sourceRoot, targetRoot, buildDir, installed, options.sourceRoot === undefined);
+    plan.settings = settings;
+    if (settingsConflict) plan.conflicts.push(settingsConflict);
     if (plan.conflicts.length) {
       const err = new Error(formatConflicts(plan.conflicts));
       err.code = 'PULL_CONFLICT';
       throw err;
     }
-    if (!dryRun) {
-      applyPlan(targetRoot, plan);
-      applyArtifactSyncSettings(plan.settings);
+    options.checkStagedAssets?.(plan.desired, additionalSettings);
+    for (const rel of new Set([...plan.desired.keys(), ...plan.prunes, STATE_PATH])) {
+      settingsScope.checkManagedFile(path.join(targetRoot, rel));
     }
-    return { targetRoot, dryRun, plan, message: formatPlan(plan, dryRun) };
+    const initialSettings = settingsScope.settingsInputs();
+    assertInitialSettings(initialSettings);
+    if (!dryRun) {
+      preflightManagedModes(targetRoot, plan);
+      assertInitialSettings(initialSettings);
+      applyPlan(targetRoot, plan, settingsScope, installed.files);
+      assertInitialSettings(initialSettings);
+      applyArtifactSyncSettings(plan.settings);
+      const applied = new Map(plan.settings.map(write => [write.file, write]));
+      assertInitialSettings(settingsScope.settingsInputs(applied));
+    }
+    return { targetRoot, dryRun, plan, additionalSettings, settingsScope, message: formatPlan(plan, dryRun) };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -475,11 +567,12 @@ function installStatus(options = {}) {
   const available = readBrainVersion(sourceRoot);
   const state = readState(targetRoot);
   if (!state.present) {
-    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun: agent-brain pull` };
+    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun the same CLI with pull instead of status (omit --check)` };
   }
   const modified = [];
   const merged = [];
   const missing = [];
+  let observedRegistryHash;
   for (const [rel, recorded] of state.files) {
     const abs = path.join(targetRoot, rel);
     let current = null;
@@ -490,6 +583,7 @@ function installStatus(options = {}) {
       modified.push(rel);
       continue;
     }
+    if (rel === TELEMETRY_REGISTRY_PATH) observedRegistryHash = current?.sha256;
     if (!current) missing.push(rel);
     else if (!sameInfo(current, recorded)) {
       // A merged file passes only when the brain's part and the mode are exactly as installed.
@@ -503,21 +597,26 @@ function installStatus(options = {}) {
   const drift = describeDrift(state.version, available);
   const behind = ['unversioned', 'major', 'minor', 'patch'].includes(drift.kind);
   const changes = behind && state.version ? sectionsBetween(fs.readFileSync(path.join(sourceRoot, 'CHANGELOG.md'), 'utf8'), state.version, available) : [];
+  const registryRecovery = telemetryRegistryRecovery(state.files, observedRegistryHash);
   const lines = [
     `installed: ${state.version || 'unversioned (installed before the brain had versions)'}`,
     `available: ${available}`
   ];
-  if (drift.kind === 'same') lines.push('up to date');
-  else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from; a pull would downgrade it`);
-  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}; run agent-brain pull to update`);
+  if (drift.kind === 'same') lines.push(registryRecovery ? 'installed version matches, but telemetry registry needs recovery' : 'up to date');
+  else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from${registryRecovery ? '' : '; a pull would downgrade it'}`);
+  else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}${registryRecovery ? '' : '; run the same CLI with pull instead of status (omit --check) to update'}`);
   const dropped = drift.kind === 'downgrade' ? downgradeRange(targetRoot, state, available) : { sections: [], note: null };
   if (dropped.sections.length) lines.push(`\nthe downgrade would remove:\n\n${formatSections(dropped.sections)}`);
   if (dropped.note) lines.push(dropped.note);
   if (changes.length) lines.push(`\nchanges since ${state.version}:\n\n${formatSections(changes)}`);
-  if (modified.length) lines.push(`\nedited since install (a pull replaces these):\n${modified.map(p => `  ${p}`).join('\n')}`);
+  const automatic = paths => registryRecovery ? paths.filter(rel => rel !== TELEMETRY_REGISTRY_PATH) : paths;
+  const replaceable = automatic(modified), restorable = automatic(missing);
+  const repairFirst = registryRecovery ? 'restore the telemetry registry before pulling' : null;
+  if (replaceable.length) lines.push(`\nedited since install (${repairFirst || 'a pull replaces these'}):\n${replaceable.map(p => `  ${p}`).join('\n')}`);
   if (merged.length) lines.push(`\nthe project's own part changed since install (a pull keeps it):\n${merged.map(p => `  ${p}: ${PROJECT_PARTS[p]}`).join('\n')}`);
-  if (missing.length) lines.push(`\nmissing since install (a pull restores these):\n${missing.map(p => `  ${p}`).join('\n')}`);
-  return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, message: lines.join('\n') };
+  if (restorable.length) lines.push(`\nmissing since install (${repairFirst || 'a pull restores these'}):\n${restorable.map(p => `  ${p}`).join('\n')}`);
+  if (registryRecovery) lines.push(`\nThe telemetry registry does not match recorded install state. ${registryRecovery}`);
+  return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, registryRecovery, message: lines.join('\n') };
 }
 
 module.exports = {

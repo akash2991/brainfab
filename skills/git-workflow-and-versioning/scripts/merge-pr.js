@@ -10,14 +10,41 @@
 // A human approval the ticket asks for is not checked here: it is recorded on the ticket before anyone runs this.
 
 const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const { ticketSource, parseBlastRadius, headerFields } = require('./brain-git-check');
 
+// Strip any PATH directory holding the brain's branch-guard shim (FAC-49), identified by its marker rather than
+// directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
+const SHIM_MARKER = '# agent-brain-guard-shim';
+function isGuardShimDir(dir) {
+  for (const name of ['git', 'gh']) {
+    try {
+      const target = path.join(dir, name);
+      // Only open regular files: a FIFO/named pipe on PATH would block openSync indefinitely.
+      if (!fs.statSync(target).isFile()) continue;
+      const fd = fs.openSync(target, 'r');
+      try {
+        const buf = Buffer.alloc(256);
+        const n = fs.readSync(fd, buf, 0, buf.length, 0);
+        if (buf.subarray(0, n).toString('utf8').includes(SHIM_MARKER)) return true;
+      } finally { fs.closeSync(fd); }
+    } catch { /* absent or unreadable */ }
+  }
+  return false;
+}
+function unwrappedEnv(env = process.env) {
+  if (!env.PATH) return env;
+  const kept = env.PATH.split(path.delimiter).filter(dir => !dir || !isGuardShimDir(dir));
+  return { ...env, PATH: kept.join(path.delimiter) };
+}
+
 function gh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8' });
+  return execFileSync('gh', args, { encoding: 'utf8', env: unwrappedEnv() });
 }
 
 function git(args) {
-  return execFileSync('git', args, { encoding: 'utf8' });
+  return execFileSync('git', args, { encoding: 'utf8', env: unwrappedEnv() });
 }
 
 // owner/name of the GitHub repository behind origin. Works for SSH host aliases (git@github-work:org/app.git) and
@@ -267,7 +294,7 @@ function remoteFor(repo) {
 // re-listed: gone (removed by GitHub meanwhile) counts as done; at another commit it is kept; otherwise it throws.
 // Any other failure is thrown with git's own message. The pre-push hook is skipped: a deletion has nothing for it to check.
 function deleteRemoteBranch(branch, mergedSha, remote = 'origin') {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  const env = { ...unwrappedEnv(), GIT_TERMINAL_PROMPT: '0' };
   const ref = `refs/heads/${branch}`;
   const listedSha = () => {
     const out = execFileSync('git', ['ls-remote', '--heads', remote, ref], { encoding: 'utf8', env }).trim();
@@ -330,4 +357,4 @@ function pendingTeardown(branch, cwd, mergedHead) {
   } catch { return null; }
 }
 
-module.exports = { pendingTeardown, argvProblem, mergeBlockers, originRepo, isApproved, reviewState, parseVerdict, isPending, deleteRemoteBranch, remoteFor, localBranchOutcome };
+module.exports = { pendingTeardown, argvProblem, mergeBlockers, originRepo, isApproved, reviewState, parseVerdict, isPending, deleteRemoteBranch, remoteFor, localBranchOutcome, unwrappedEnv };

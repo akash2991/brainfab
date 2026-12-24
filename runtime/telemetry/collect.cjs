@@ -2,9 +2,8 @@
 'use strict';
 
 // The command every command-hook harness runs: `collect.cjs <harness>`, native hook payload on stdin.
-// It writes one event (core.cjs) and prints only what the harness requires of a hook that changes nothing: nothing
-// for Claude Code, an empty JSON object for the others. It always exits 0 and never waits long, so it cannot block,
-// slow or speak to the agent.
+// It writes one event (core.cjs). When run directly it prints the harness's empty response; the installed shell
+// launcher suppresses this process's output and owns the no-op reply even if Node or this file cannot load.
 
 const { REGISTRY, record } = require('./core.cjs');
 

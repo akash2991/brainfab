@@ -179,7 +179,7 @@
           "P10"
         ],
         [
-          "Size within 400 lines and 10 files",
+          "Size within 400 changed lines and 10 logical files; verified design siblings count together only for the file budget",
           "det",
           "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
           "P11"
@@ -297,7 +297,7 @@
       "summary": "P12, P15, P17: a merge commit with the ticket id, when green and, for a high blast radius, approved; the author or the reviewer merges.",
       "steps": [
         [
-          "A raw `gh pr merge --delete-branch` from an agent's shell is refused by the branch guard (Claude PreToolUse hook, Pi extension); the merge goes through merge-pr.js",
+          "A raw `gh pr merge --delete-branch` from an agent's shell is refused by the branch guard (Claude PreToolUse hook, Pi extension, Antigravity PreToolUse hook, and `.agent-brain/guard/bin/` PATH shims); the merge goes through merge-pr.js",
           "det",
           "runtime/guard/guard.cjs",
           "P7"
@@ -355,10 +355,26 @@
       ]
     },
     {
+      "id": "publish-brainfab-npm",
+      "name": "Publish the Brainfab CLI to npm",
+      "area": "Git and delivery",
+      "summary": "Release the reviewed brain version to the official public `brainfab` package, retaining the `agent-brain` bin and install state.",
+      "steps": [
+        ["Authorize the public release and confirm the registry and publisher", "human", null, null],
+        ["Choose the next brain version", "judgment", null, null],
+        ["Validate the new changelog section", "det", "scripts/validate-changelog.js", null],
+        ["Audit the tarball contents and lifecycle scripts", "judgment", null, null],
+        ["Test the fresh and project-local CLI from the tarball", "det", "scripts/agent-brain-pull-test.js", null],
+        ["Complete both independent reviews and synthesis on the final revision, merge, and tag the merge commit", "judgment", null, null],
+        ["Publish the audited tarball from the tagged tree to npm latest, with the maintainer approving auth or 2FA as needed", "human", null, null],
+        ["Verify npm latest then run a fresh registry-only `npx brainfab pull` and `status --check`", "det", "scripts/agent-brain.js", null]
+      ]
+    },
+    {
       "id": "linear-intake",
       "name": "Take in a request",
       "area": "Linear",
-      "summary": "M1–M2: the request lands in Triage verbatim, then is classified; every later prompt follows as a verbatim comment.",
+      "summary": "Delivery intake only (a report-only scout health check stays local). M1–M2: the request lands in Triage verbatim, then is classified; every later prompt follows as a verbatim comment.",
       "steps": [
         [
           "Record the prompt verbatim on a Triage issue",
@@ -559,37 +575,80 @@
       ]
     },
     {
+      "id": "research",
+      "name": "Research an outside question",
+      "area": "Planning and design",
+      "summary": "Researcher answers from outside sources with a dated citation behind every claim; edits nothing.",
+      "steps": [
+        ["Frame the question, its constraints and the date it must hold", "judgment"],
+        ["Search and read primary sources in public terms only", "judgment"],
+        ["Record what each source says apart from what is concluded", "judgment"],
+        ["Reopen every citation and confirm it says what the report claims", "judgment"],
+        ["Decide whether to act on the recommendation", "human"]
+      ]
+    },
+    {
       "id": "artifact-sync",
       "name": "Keep artifacts current",
       "area": "Planning and design",
-      "summary": "W12: when an agent finishes, a hook decides which mapped artifacts are stale; a cheaper model updates them in its own PR, asynchronously to the code.",
+      "summary": "W12 schedules updates to mapped artifacts in a separate PR. Readers check source coverage in their own checkout, independently of the job.",
       "steps": [
         [
-          "An agent finishes: compare the branch's pushed commits since the last sync with the artifact map in models.json",
+          "For PRs created outside the gh shim, run the local handoff with the PR’s base and head repositories, branch and pushed SHA. Verify the same-repository checkout before detaching the helper",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
-          "Start the artifact-sync model in the background, in a fresh worktree at the pushed tip",
+          "On a PR handoff or agent finish, compare pushed commits since the baseline with models.json. If an older sync holds the branch lock, only a detached PR helper retries, while its pinned checkout still matches; agent-finish hooks never wait",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
-          "Update the due artifacts to match the code",
+          "Partition due artifacts at the pushed tip. Record and carry mappings blocked by symlinks or opaque submodule descendants; a directly mapped gitlink covers only its pointer. Stop if none are eligible",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Materialize the private worktree without changing the caller’s sparse checkout. Verify mapped regular files against Git blobs, including unchanged inputs. Omit artifacts with compatible landed evidence and no source changes. Pass remaining scopes in a temporary manifest: changed sources, or the full mapping for retries and missing or unusable evidence",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Update only the eligible artifacts to match the code",
           "judgment",
           null,
           "W12"
         ],
         [
-          "Render with then, refuse edits outside the map, commit once on the tip, check that commit, push it without overwriting, and open the PR",
+          "Render only eligible artifacts, reject other edits, and verify the committed tree and unique inspection trailer before publishing the artifact PR. A partial run does not advance the branch-wide baseline",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
           "Merge the artifact PR into the code branch",
+          "judgment",
+          null,
+          "W12"
+        ],
+        [
+          "On a Claude Code Read or Pi read of a mapped document or rendered output, attach a warning if it is stale or unverified in the reader's checkout",
+          "det",
+          "skills/documentation/scripts/artifact-context.cjs",
+          "W12"
+        ],
+        [
+          "After a shell read or on another harness, before relying on the document, run `artifact-sync.js context` to compare its known source revision against the reader's checkout",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Read changed sources, or verify against scoped code if coverage is unknown",
           "judgment",
           null,
           "W12"
@@ -725,6 +784,19 @@
       ]
     },
     {
+      "id": "health-check",
+      "name": "Review codebase health",
+      "area": "Reviews and audits",
+      "summary": "Scout returns a bounded local report, not fixes or a PR verdict.",
+      "steps": [
+        ["Select the bounded inputs; verify and approve the external launcher and any recurring budget", "human"],
+        ["Verify manual and optional timer bindings use the same protected executable; the shipped example is inert", "human"],
+        ["Inspect contracts, tests, workflow decisions, performance evidence and bug paths", "judgment"],
+        ["Rank supported recommendations and distinguish keep decisions from unknowns", "judgment"],
+        ["Decide which findings warrant changes", "human"]
+      ]
+    },
+    {
       "id": "perf-audit",
       "name": "Audit web performance",
       "area": "Reviews and audits",
@@ -795,6 +867,18 @@
           ""
         ],
         [
+          "Check the shape of an owner's skip in models.json: by the owner, a real date, their words, on at most one independent entry and no other",
+          "det",
+          "scripts/validate-models.js",
+          ""
+        ],
+        [
+          "Leave a skipped independent pass unrun: the PR records it as skipped by the owner, quoting them, never as passed; the other pass and the synthesis still run",
+          "det",
+          null,
+          ""
+        ],
+        [
           "Synthesize both reviews",
           "judgment",
           null,
@@ -853,7 +937,7 @@
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
-          "Claim the project's one orchestrator in the record and reconcile it with live tabs",
+          "Create a distinct owner claim for the project's orchestrator and reconcile the record with live tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -877,10 +961,34 @@
           "M2"
         ],
         [
-          "Launch, resume, or restart the worker under its session id with hooks and held prompts; message a live one",
+          "Reject an explicitly different harness across placement and delivery checks, tracked startup, status probes and agent-list adoption. Match conversations by exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing native identity is compatible in the recorded pane but does not authorize adoption",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
+        ],
+        [
+          "Resume or relaunch checks earlier placements without closing them; compare the owner claim and routing snapshot before updating the placement",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Prepare Claude settings before staging. On a fresh same-ID Claude or Pi restart of a missing transcript, stage no path so startup can record the new one; retain the original snapshot for fencing and rollback. Record the new launch and any parent supersession on the same owner claim and route, then issue agent start outside the lock",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Name the recorded session and any unstarted pane on pre-start failure. On a tab-create error or incomplete reply, direct the current owner to check status and the worker's conversation before resubmitting. After an attempted start restore only on a matching pane get error naming the exact attempted pane as missing, and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Set a new worker tab's header from the confirmed ticket, short title and known role; preserve the separate DS2 runtime name and leave existing tabs alone",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          "DS2"
         ],
         [
           "Retry a failed resume or give the session a new conversation (relaunch)",
@@ -901,31 +1009,49 @@
           ""
         ],
         [
-          "Hold prompts until each is accepted, then deliver the rest",
+          "Before claiming the first Claude or Pi launch prompt, require pane get to verify the exact pane and expected harness without contradicting the current conversation. For Pi, accept the exact hook-recorded path and fill a missing path only from a supported ID filename. A missing native ID alone is compatible. On missing or unverified observations or a mismatch, keep the placement and exact queue and report the hold without submitting even persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Settle a prompt of unknown delivery after checking the worker (resend or drop)",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. Keep the latest work receipt when removing a submitted prompt, including one checked and dropped as delivered by the owner. Record delivery separately from completion. If a successful work wait names a different pane, harness, or conversation, pause before claiming the unsent tail. Settle only the submitted entry without replaying it or claiming verified delivery",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject an explicitly different harness or a known conversation mismatch in both preflight and the wait reply. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane. Clear only the probe on an exact-target refusal; retain unconfirmed probes on wrong-target refusals, timeout or stall, without changing work-prompt replay rules. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read status without asking while a probe is in progress; after an interrupted or unconfirmed probe's Herdr call ends, check the worker and drop only the probe. For user work of unknown delivery, check the worker before settling (resend or drop)",
           "judgment",
           null,
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear",
+          "Record every worker prompt, compaction, and /clear; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
         ],
         [
-          "Worker keeps its summary, ticket, worktree, and resolution current",
+          "Generate worker reporting instructions with the pinned Node command. On fresh resume of a never-started v3 session, refresh only its own held first brief's generated instructions, preserving the request, persona order and any quoted earlier briefs. Embed a claim receipt in the launched worker's routed work messages, without changing the held text or persona setup",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Worker verifies its assigned ticket and keeps the record current with the pinned report command",
           "judgment",
           null,
           ""
         ],
         [
-          "Close a settled worker's tab, keeping its record",
+          "Record reported metadata, including evidence of a confirmed ticket for a session seeded with --from, without mutating existing tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -935,7 +1061,51 @@
           "human",
           null,
           ""
+        ],
+        [
+          "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore probes, require no other held or uncertain work, and verify that the report covers the latest work turn even after its queue entry was removed. Defer completion for stale or ambiguous receipts, including legacy deliveries without usable receipts; still save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read the answer and verify the conversation before optionally closing only its pane in Herdr; do not use stop or --force to close it",
+          "human",
+          null,
+          ""
+        ],
+        [
+          "Report pane existence separately from worker liveness. Plain status returns the durable record, summary and probe recovery guidance when pane lookup fails, with unknown liveness, unverified pane and the lookup error; --ask refuses without sending. Only exact pane_not_found confirms absence; find treats agent-list omission as unverified",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved pane placement only on a matching pane get error naming the exact recorded pane as missing",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Recover a legacy tab-only placement with reconcile: require tab_not_found for the exact recorded tab and the same owner claim and route. Clear placement in SQLite without closing anything or changing status, conversation or held work",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
         ]
+      ]
+    },
+    {
+      "id": "orchestrate-updates",
+      "name": "Post scheduled orchestrator chat updates",
+      "area": "Brain upkeep",
+      "summary": "An approved Sheprd heartbeat gates the project's configurable interval (default 10m). It posts one bounded entry to the bound Pi conversation without starting a turn.",
+      "steps": [
+        ["Bind the exact Pi owner session and prepare its local Sheprd plan", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Review the checked plan, approve it on the intended host, and ask to resume", "human", null, ""],
+        ["Gate each pulse on pause, interval and one pending digest", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["When idle and still the same owner, claim the pulse and post one chat entry; only after it posts, offer one passive check-in per eligible worker", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Surface a request only on a worker's natural turn via the Pi recorder or Claude hook", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["Report progress and already received delegated updates; mark missing replies without polling", "judgment", null, ""]
       ]
     },
     {
@@ -1043,7 +1213,7 @@
           ""
         ],
         [
-          "Pull the brain into a repository, recording the version and printing the changes, and register the branch guard in .claude/settings.json and .pi/settings.json",
+          "Pull the brain into a repository, recording the version and printing the changes; register the branch guard (including PATH shims), artifact sync, mapped-read freshness notes (Claude Code and Pi), and factory telemetry. Telemetry also registers .codex/hooks.json",
           "det",
           "scripts/agent-brain.js",
           ""
@@ -1101,7 +1271,7 @@
           ""
         ],
         [
-          "Refuse a raw branch delete, worktree removal or `gh pr merge --delete-branch` before it runs (Claude PreToolUse on Bash and Monitor, Pi tool_call on bash)",
+          "Refuse a raw branch delete, worktree removal or `gh pr merge --delete-branch` before it runs (Claude PreToolUse on Bash and Monitor, Pi tool_call on bash, Antigravity PreToolUse on run_command and manage_task, and `.agent-brain/guard/bin/` PATH shims)",
           "det",
           "runtime/guard/guard.cjs",
           "P7"
@@ -1114,6 +1284,72 @@
       "area": "Brain upkeep",
       "summary": "Pi and Claude sessions in an opted-in project become Langfuse observations: bounded local state, then a flushed outbox.",
       "steps": [
+        [
+          "Resolve the Pi profile once (relative to the target, or expand tilde against the home directory); validate that profile and pass the same absolute path to all Pi subprocesses",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Refuse an apparently external Pi profile that aliases the target, even with an absent suffix; bind directly selected project-local parent directories for managed-file preflight",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Refuse plain tracing and dry-run when a known legacy Pi exporter remains in the effective personal profile; do not write an ineffective project package delta",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Reject equal, aliased or nested personal Pi and project settings roles in plain setup and bootstrap, including absent paths and unchanged custom files; bootstrap also checks the personal Claude input. Recheck consent and settings inputs after version checks and cache preparation",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Plan managed assets after native version checks, test executable-bit support before mutations on POSIX, and verify installed bytes and supported modes before recording install state",
+          "det",
+          "scripts/lib/pull-install.js",
+          ""
+        ],
+        [
+          "Prepare the private SDK and bootstrap cache from invoking release bytes without loading project modules; refuse readiness when the manifests drift",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Retain the selected Pi profile's resolved directory, ancestor identities, and absent suffix; verify placement before each package mutation and before accepting the refreshed snapshot",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Recheck the tracing marker and unaffected settings around each Pi removal or install; accept a fresh personal-profile snapshot without restoring stale bytes",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Choose the next Pi removal from the refreshed profile; proceed when no known legacy packages remain and refuse no-progress or over-limit removal attempts",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Register new project tracing hooks and write consent only after successful bootstrap reconciliation; recheck project and personal settings before each project write",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
         [
           "Admit a checkpoint within the 2,048-file / 32 MiB adapter cap, reclaiming expired unreferenced state first",
           "det",
@@ -1268,37 +1504,259 @@
       "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
       "steps": [
         [
-          "Register the hooks for every harness in the registry on each pull, keeping every other setting (Claude Code, Codex and Antigravity command hooks, a Pi extension)",
+          "Before planning a write, validate the hook format, event map, optional session-start and notes fields, and merged settings; require the native Pi settings path and shutdown mapping",
           "det",
           "scripts/lib/telemetry-install.js",
           ""
         ],
         [
-          "Normalize a harness's hook payload to one event, keeping no prompt, command or tool content",
+          "Reject registry keys outside Codex 0.172.0's native event set or using Antigravity's reserved enabled flag; leave unrelated project settings alone",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Validate Codex registry SessionEnd timeout and check the generated handler alongside existing handlers before planning registration",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Preserve project hooks and Antigravity's enabled flag, migrate Claude telemetry to PostCompact, keep Codex approval indices stable, and refuse ambiguous Windows command ownership",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Reject Claude local override paths and descendants regardless of case before authoring or loading any custom harness definition",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Reject duplicate members and decoded unpaired surrogates in Codex JSON; keep valid Unicode and exact native numeric spellings",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Set onFailure to continue only for the managed Claude telemetry PermissionRequest command; leave permission decisions and other handlers unchanged",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Verify candidate collector bytes for Codex and other installation-layout hooks against command pins before reading native input; decline if verification fails",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Normalize native events to metadata; classify Git from a verified subcommand slot, count dispatch attempts only, and keep Pi's final reported tool status",
           "det",
           "runtime/telemetry/core.cjs",
           ""
         ],
         [
-          "Derive project, branch, ticket, persona and Herdr pane from the checkout and the tab label",
+          "Derive checkout from session location; establish SHA-1 repository format before reading the bounded Git index for a positive main-checkout witness, retain the observed root otherwise, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
           "det",
           "runtime/telemetry/core.cjs",
           ""
         ],
         [
-          "Append the event as one line to a private local file, printing only what the harness requires",
+          "Use the home-directory store unless an absolute override is set; native hooks silently skip relative overrides",
           "det",
-          "runtime/telemetry/collect.cjs",
+          "runtime/telemetry/core.cjs",
           ""
         ],
         [
-          "Summarize sessions: waits on a person, interventions, acts, failures, and which session started which",
+          "Resolve and validate Pi's native event mapping before attaching any handler; silently skip optional telemetry if the registry is missing or invalid",
+          "det",
+          "runtime/telemetry/pi.cjs",
+          ""
+        ],
+        [
+          "Select the current plain Node.js 22+ executable for the Pi writer with no inherited Node flags or environment; standalone/Bun Pi skips recording without launching a worker",
+          "det",
+          "runtime/telemetry/pi-writer.cjs",
+          ""
+        ],
+        [
+          "Preserve validated native Pi session ID spelling and hand off the absolute store and minimized events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
+          "det",
+          "runtime/telemetry/pi-writer.cjs",
+          ""
+        ],
+        [
+          "Verify ownership, modes and current Darwin ACLs on the directory chain and opened shard; allow verified deny-only ACLs and refuse grants or inconclusive checks",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Reject unsupported stored versions and kinds before building summary rows or metrics; supported historical kinds keep their existing semantics",
           "det",
           "runtime/telemetry/read.cjs",
           ""
         ],
         [
-          "Onboard a harness: register, probe that one event arrives and nothing reaches the agent, report what it cannot report",
+          "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events and count continuations from native evidence and prefer canonical compaction completions over historical attempts",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Ignore malformed act and target lists in history without losing other event evidence or promoting partial lists to act counts or launch matches",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Group summaries by harness and native session ID; exclude shared-child activity from owner occupancy and launch evidence, and exclude child turn failures from the owner's failure count and idle boundary. Retain separate Codex child occupancy and discard ambiguous or cyclic links",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Use the inherited Claude or Codex compaction contract to preserve the process, pane occupancy and timing; discard open prompt and permission gaps on a restart without resetting measured totals",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Count Pi completions only from final settlement; report time gaps only with mapped input and settlement evidence. Successful, failed or aborted compaction drops the open gap without resetting totals or counting a failure as a completion",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Require usable native Stop mappings for continuation prompt proxies, prefer direct prompts, and start an Antigravity idle gap only when the latest Stop reports fullyIdle",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "On an owner process restart, discard open invocation and predecessor attempt evidence without resolving the old invocation or resetting measured activity",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Skip telemetry registration when safe reads or ownership checks are unsupported, while leaving base pull available",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Initialize telemetry only for commands that use it; read registries nonblocking through verified regular descriptors and read pins only when needed",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Use the recorded install manifest to require the exact bounded prior telemetry registry; refuse a missing or damaged registry, or a retired pinned declaration, before replacement. First installs and 2.x upgrades need no prior telemetry registry",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "When a registry no longer matches recorded install state, status and a pre-state-publication conflict direct the operator to restore the last good registry, not retry the pull blindly",
+          "det",
+          "scripts/lib/pull-install.js",
+          ""
+        ],
+        [
+          "Before target writes, compare the registry bytes and pinned collector and core digests used for registration with the staged managed-file plan; keep onboarding's release pins independent",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Preflight the serialized UTF-8 bytes of each successive settings write, including optional tracing, before mutating the target",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Keep the first bounded settings bytes and binding even for no-op stages, project only actual writes, and recheck expected settings before and after applying stages",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Use the same size limit for verified reads and writes; leave unchanged inputs untouched and refuse drift from the expected predecessor bytes or absence before replacement",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Reject conflicting spellings of settings parents; before dry-run success or writes, refuse managed file or install-state paths needed as settings directories, including case-folded collisions",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Bind project settings to the selected root and parent directory identities; check before creating directories, staging or replacing, allowing only installer-created directories to advance an absent binding",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Preflight settings and runtime pins; compare linked-worktree Codex declarations read-only, skip disabled or unconsented probes, and distinguish the Node-only Pi writer probe from native delivery",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Before defining a new harness, recheck the settings predecessors and the exact source-registry bytes read; refuse a concurrent edit instead of reserving the name or overwriting the registry",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Use a known adapter/native-event payload before checking whether a tool or tool-failure map normalizes to a test act; skip incompatible maps without claiming delivery",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Check probe records for retained command text while allowing only exact fixture location metadata to contain the same words",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Bind default probe tools before spawning with a minimal environment",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Stream bounded lines from each verified shard descriptor up to its observed size; skip oversized lines and distinguish absence from an unreadable shard",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Diagnose a relative store override instead of reporting no delivery; --target scopes the records, not the store location",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Stream only recognized stored versions and kinds, including supported historical kinds absent from today's registry; keep delivery separate from metric semantics",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Filter by selected harness and checkout while reading; retain only counts, session IDs, and the latest timestamp, and qualify incomplete history",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Check history without target execution; read the installed registry without needing the collector, report unattributed activity, and require an identified in-scope session for each selected harness",
           "det",
           "scripts/agent-brain.js",
           ""
@@ -1306,6 +1764,12 @@
         [
           "Trust a project's hooks in Codex, so its events start arriving",
           "human",
+          null,
+          ""
+        ],
+        [
+          "Update the shipped telemetry guide in its versioned code PR; W12 cannot edit it",
+          "judgment",
           null,
           ""
         ]

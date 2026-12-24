@@ -23,7 +23,7 @@ The scripts read their settings from the file named by `CLOUD_ENV_FILE`, else `.
 
 The user creates these once per AWS account; when one is missing, the script names it.
 
-The network, access, and deadline role are defined in the [brain source repository's Terraform directory](https://github.com/akash2991/agent-skills/tree/main/infra/dev-machines/terraform), applied once per AWS account and shared by every project in it: a dev VPC with public subnets and no NAT gateway, the `brain-dev` security group (no inbound rule: SSH runs inside Session Manager), the `brain-dev-machine` instance profile its SSM agent registers with, the `brain-dev` key pair, the `brain-dev-scheduler` role, a home volume per developer with daily snapshots (DM9), and a `brain-dev-operator` policy to attach to each developer's IAM user or role. State is in the S3 bucket `init.sh` creates.
+The network, access, and deadline role are defined in the [brain source repository's Terraform directory](https://github.com/akash2991/brainfab/tree/main/infra/dev-machines/terraform), applied once per AWS account and shared by every project in it: a dev VPC with public subnets and no NAT gateway, the `brain-dev` security group (no inbound rule: SSH runs inside Session Manager), the `brain-dev-machine` instance profile its SSM agent registers with, the `brain-dev` key pair, the `brain-dev-scheduler` role, a home volume per developer with daily snapshots (DM9), and a `brain-dev-operator` policy to attach to each developer's IAM user or role. State is in the S3 bucket `init.sh` creates.
 
 For initial setup or account-wide changes, run these from a checkout of this repository:
 

@@ -10,7 +10,10 @@
  *   - both files parse and have the expected shape
  *   - exactly two independent reviewers on different models (agy effort
  *     variants of one model are the same model), plus a synthesis
- *   - an artifact-sync entry on a harness the sync runner can start (artifact-sync.js: claude, pi; not agy),
+ *   - at most one independent reviewer carries `skipped`, the owner's standing
+ *     decision not to run its pass: { by: "owner", on: YYYY-MM-DD, quote }
+ *     (AGENTS.md); no other entry may carry it
+ *   - an artifact-sync entry on a harness the sync runner can start (artifact-sync.js: claude, pi, agy),
  *     and artifacts as { path, sources, then?, outputs? } (documentation W12); in this
  *     repository every artifact path and output exists
  *   - each model family runs on one harness: Codex models on pi, Claude
@@ -82,12 +85,29 @@ function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
-function checkEntry(entry, where, errors) {
+// The owner's standing skip of one independent pass: who decided, when, and their words, quoted on every PR it skips.
+function checkSkip(skip, where, errors) {
+  if (!isObject(skip)) { errors.push(`${where}: must be an object with by, on, quote`); return; }
+  const extra = Object.keys(skip).filter(k => !['by', 'on', 'quote'].includes(k));
+  if (extra.length) errors.push(`${where}: unknown field(s) ${extra.join(', ')}`);
+  if (skip.by !== 'owner') errors.push(`${where}.by: must be "owner"; only the owner skips a pass`);
+  const day = typeof skip.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(skip.on) ? new Date(`${skip.on}T00:00:00Z`) : null;
+  if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== skip.on) {
+    errors.push(`${where}.on: must be the date of the owner's decision, YYYY-MM-DD`);
+  }
+  if (typeof skip.quote !== 'string' || !skip.quote.trim()) errors.push(`${where}.quote: required: the owner's words, verbatim`);
+}
+
+function checkEntry(entry, where, errors, { skippable = false } = {}) {
   if (!isObject(entry)) {
     errors.push(`${where}: must be an object with ${ENTRY_KEYS.join(', ')}`);
     return;
   }
-  const extra = Object.keys(entry).filter(k => !ENTRY_KEYS.includes(k));
+  if ('skipped' in entry) {
+    if (skippable) checkSkip(entry.skipped, `${where}.skipped`, errors);
+    else errors.push(`${where}.skipped: only an independent reviewer can be skipped`);
+  }
+  const extra = Object.keys(entry).filter(k => !ENTRY_KEYS.includes(k) && k !== 'skipped');
   if (extra.length) errors.push(`${where}: unknown field(s) ${extra.join(', ')}`);
   for (const k of ENTRY_KEYS) {
     if (typeof entry[k] !== 'string' || !entry[k].trim()) errors.push(`${where}.${k}: required non-empty string`);
@@ -174,7 +194,8 @@ function checkGate(cfg, errors, root) {
     errors.push(`${rel}.independent: needs exactly two independent reviewers (AGENTS.md's double pass)`);
   }
   const independent = Array.isArray(cfg.independent) ? cfg.independent : [];
-  independent.forEach((e, i) => checkEntry(e, `${rel}.independent[${i}]`, errors));
+  independent.forEach((e, i) => checkEntry(e, `${rel}.independent[${i}]`, errors, { skippable: true }));
+  if (independent.filter(e => isObject(e) && 'skipped' in e).length > 1) errors.push(`${rel}.independent: at most one reviewer can be skipped; one independent pass always runs`);
   const models = independent.map(modelKey);
   if (new Set(models).size !== models.length) errors.push(`${rel}.independent: the reviewers must use different models`);
   checkEntry(cfg.synthesis, `${rel}.synthesis`, errors);

@@ -267,10 +267,10 @@ test('the script folders are CommonJS even inside an ESM project', () => {
 test('merge-pr derives the repository from origin, not the default repository', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'origin-'));
   execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:akash2991/agent-skills.git'], { cwd: dir });
+  execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:akash2991/brainfab.git'], { cwd: dir });
   const cwd = process.cwd();
   process.chdir(dir);
-  try { assert.strictEqual(originRepo(), 'akash2991/agent-skills'); }
+  try { assert.strictEqual(originRepo(), 'akash2991/brainfab'); }
   finally { process.chdir(cwd); fs.rmSync(dir, { recursive: true }); }
 });
 
