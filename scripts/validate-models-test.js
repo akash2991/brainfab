@@ -103,12 +103,16 @@ test('the owner may skip one independent pass, standing, with the date and their
     [[sol, { ...GATE.independent[1], skipped }], /at most one reviewer can be skipped/],
     [[{ ...sol, skipped: { ...skipped, by: 'agent' } }, GATE.independent[1]], /skipped\.by: must be "owner"/],
     [[{ ...sol, skipped: { ...skipped, on: '2026-02-30' } }, GATE.independent[1]], /skipped\.on: must be the date/],
+    [[{ ...sol, skipped: { ...skipped, on: '2026-13-01' } }, GATE.independent[1]], /skipped\.on: must be the date/],
+    [[{ ...sol, skipped: { ...skipped, on: '2026-00-10' } }, GATE.independent[1]], /skipped\.on: must be the date/],
+    [[{ ...sol, skipped: null }, GATE.independent[1]], /skipped: must be an object/],
     [[{ ...sol, skipped: { ...skipped, quote: ' ' } }, GATE.independent[1]], /skipped\.quote: required/],
     [[{ ...sol, skipped: { ...skipped, until: 'x' } }, GATE.independent[1]], /skipped: unknown field\(s\) until/],
     [[{ ...sol, skipped: true }, GATE.independent[1]], /skipped: must be an object/],
   ];
   for (const [independent, re] of cases) assert.match(validate(sandbox({ gate: { ...GATE, independent } })).join('\n'), re);
   assert.match(validate(sandbox({ gate: { ...GATE, synthesis: { ...GATE.synthesis, skipped } } })).join('\n'), /synthesis\.skipped: only an independent reviewer/);
+  assert.match(validate(sandbox({ gate: { ...GATE, 'artifact-sync': { ...SYNC, skipped } } })).join('\n'), /artifact-sync\.skipped: only an independent reviewer/);
   assert.match(validate(sandbox({ project: { ...PROJECT, 'code-reviewer': { ...PROJECT['code-reviewer'], skipped } } })).join('\n'), /code-reviewer\.skipped: only an independent reviewer/);
 });
 

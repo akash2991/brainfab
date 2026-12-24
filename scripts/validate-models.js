@@ -91,7 +91,8 @@ function checkSkip(skip, where, errors) {
   const extra = Object.keys(skip).filter(k => !['by', 'on', 'quote'].includes(k));
   if (extra.length) errors.push(`${where}: unknown field(s) ${extra.join(', ')}`);
   if (skip.by !== 'owner') errors.push(`${where}.by: must be "owner"; only the owner skips a pass`);
-  if (typeof skip.on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(skip.on) || new Date(`${skip.on}T00:00:00Z`).toISOString().slice(0, 10) !== skip.on) {
+  const day = typeof skip.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(skip.on) ? new Date(`${skip.on}T00:00:00Z`) : null;
+  if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== skip.on) {
     errors.push(`${where}.on: must be the date of the owner's decision, YYYY-MM-DD`);
   }
   if (typeof skip.quote !== 'string' || !skip.quote.trim()) errors.push(`${where}.quote: required: the owner's words, verbatim`);
