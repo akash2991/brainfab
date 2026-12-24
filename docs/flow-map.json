@@ -1108,10 +1108,11 @@
       "steps": [
         ["Start the watcher after start: a background orch watch --once (Claude, re-armed after each wake) or the orchestrator_watch tool (Pi)", "judgment", null, ""],
         ["Poll every 30s; diff against the snapshot kept beside the record; keep a failing source's last state", "det", "skills/orchestrator/scripts/watch.js", ""],
-        ["Report --waiting or --needs-owner before going idle on a review, another PR, or the owner", "judgment", null, ""],
+        ["Report --waiting or --needs-owner before going idle on a review, another PR, the merge of a bound PR, or the owner", "judgment", null, ""],
         ["Print PR opened/merged/closed (artifact PRs left out), resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
         ["Turn each Pi event into one message that starts a turn", "det", "skills/orchestrator/scripts/pi-watch.ts", ""],
-        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""]
+        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""],
+        ["On a PR merged wake, run orch reconcile: it resolves a session bound to that PR (merge_verified) or lists it as merge_deferred", "det", "skills/orchestrator/scripts/orchestrator.js", ""]
       ]
     },
     {

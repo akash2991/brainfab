@@ -5329,7 +5329,7 @@ test('a bound final PR resolves only once GitHub reports that exact PR merged af
     assert.notStrictEqual(t.row(3).completion_bound_at, boundA, 'binding another PR starts a new binding time');
     assert.deepStrictEqual(reconcile({ url: `${url}0`, state: 'MERGED', mergedAt: new Date(Date.parse(t.row(3).completion_bound_at) - 60_000).toISOString() }).merge_verified, ['S3'],
       'a merge within the clock tolerance of the binding counts');
-    assert.strictEqual(t.row(2).status, 'resolved');
+    assert.strictEqual(t.row(3).status, 'resolved');
   } finally { t.cleanup(); }
 });
 

@@ -5,7 +5,7 @@ Every version of the brain a project can install, newest first. The version is `
 ## 6.0.0 - 2026-12-24
 
 ### Changed
-- FAC-86 — **Upgrade (`/orchestrator` record v6 → v7):** the record migrates on its first open. A process still running an older copy refuses the newer record and fails closed: an old CLI, a worker's Pi recorder, a running `orch watch`, or a Pi orchestrator that loaded `pi-watch.ts`. After pulling, finish or pause the workers, then restart or resume them, and restart the watcher, so they load the new scripts. Summaries and held work are kept.
+- FAC-86 — **Upgrade (`/orchestrator` record v6 → v7):** the record migrates on its first open. A process still running an older copy refuses the newer record and fails closed: an old CLI, a worker's Pi recorder, a running `orch watch`, or a Pi orchestrator that loaded `pi-watch.ts`. After pulling, finish or pause the workers, then restart or resume them so they load the new scripts; summaries and held work are kept. Restart the watcher too: in Claude Code, stop the background `orch watch --once` task and start it again; in Pi, call `orchestrator_watch` again. An old watcher cannot read the v7 record: it goes silent and does not exit, even when a new one starts. On a `PR #N merged` wake, the orchestrator runs `orch reconcile` to resolve a session bound to it.
 - FAC-86 — The Pi recorder tags its events with a per-process recorder ID. The record applies a replayed event of the current launch once per recorder process and sequence; events without that ID are kept as before.
 
 ### Added

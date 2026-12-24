@@ -526,7 +526,7 @@ const COMPLETE = 'its ticket is Done, its PR is merged, or a ticketless assignme
   'Idle, blocked, or waiting for review is not finished.';
 const CURRENT_GUIDANCE = reportGuidance(WORKER_REPORT, COMPLETE);
 // Kept apart from CURRENT_GUIDANCE so held briefs still match it exactly.
-const WAIT_GUIDANCE = 'Before you go idle waiting on a background review or another PR, add `--waiting "<on what>"` to a report; ' +
+const WAIT_GUIDANCE = 'Before you go idle waiting on a background review, another PR, or the merge of the PR you bound with `--finish-on-merge`, add `--waiting "<on what>"` to a report; ' +
   'when you need the owner, add `--needs-owner "<the question>"`.';
 const V3_GUIDANCE = reportGuidance('node "$ORCHESTRATOR_CLI" report', 'its ticket is Done or its PR is merged.');
 

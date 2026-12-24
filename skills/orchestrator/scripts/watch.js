@@ -70,8 +70,9 @@ function readRecord(file) {
       const waitingId = last(r.id, ['waiting', 'needs-owner']);
       const waiting = waitingId > last(r.id, ['report']) && db.prepare('SELECT at FROM events WHERE id = ?').get(waitingId)?.at;
       const prompt = db.prepare('SELECT MAX(at) AS at FROM prompts WHERE session_id = ?').get(r.id).at;
-      // The orchestrator's own `resolve` logs 'resolved'; a worker's logs 'report'.
-      const byOrchestrator = last(r.id, ['resolved']) > last(r.id, ['report']);
+      // The orchestrator's own `resolve` logs 'resolved', and its start or
+      // reconcile resolving a bound merge logs 'merge-verified'; a worker's logs 'report'.
+      const byOrchestrator = last(r.id, ['resolved', 'merge-verified']) > last(r.id, ['report']);
       return { ...r, held: store.pendingOf(r).length, byOrchestrator, waiting: waiting && (!prompt || prompt < waiting) ? waiting : null };
     });
     const asks = db.prepare("SELECT id, session_id, detail FROM events WHERE kind = 'needs-owner' ORDER BY id").all();
