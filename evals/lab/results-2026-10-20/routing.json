@@ -4693,7 +4693,7 @@
   "routes": {
    "nine": {
     "persona": "ERR",
-    "raw": "{\"duration_api_ms\":969,\"stop_reason\":\"end_turn\",\"session_id\":\"fd987878-c9ce-4710-8649-bbfca7fdf739\",\"total_cost_usd\":0.0001978,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":923,\"cache_read_i"
+    "error": "unparsable CLI output"
    },
    "four": {
     "persona": "NONE",
@@ -4724,7 +4724,7 @@
   "routes": {
    "nine": {
     "persona": "ERR",
-    "raw": "{\"duration_api_ms\":843,\"stop_reason\":\"end_turn\",\"session_id\":\"42740100-262f-47cc-88a5-e563c0b02d9f\",\"total_cost_usd\":0.00020180000000000003,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":943,"
+    "error": "unparsable CLI output"
    },
    "four": {
     "persona": "scout",
@@ -5683,7 +5683,7 @@
   "routes": {
    "nine": {
     "persona": "ERR",
-    "raw": "{\"duration_api_ms\":1346,\"stop_reason\":\"end_turn\",\"session_id\":\"af179c4e-4eae-4107-bd23-072b757d1147\",\"total_cost_usd\":0.0001988,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":928,\"cache_read_"
+    "error": "unparsable CLI output"
    },
    "four": {
     "persona": "engineer",

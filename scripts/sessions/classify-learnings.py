@@ -3,9 +3,9 @@
 Usage: python3 classify-learnings.py <notes.json> [out.json]
 notes.json: list of {"project": "<name>", "text": "<one note, verbatim>"}; one note per entry of a project's docs/LEARNINGS.md.
 """
-import json,subprocess,re,collections,concurrent.futures as cf,sys
+import json,os,subprocess,re,collections,concurrent.futures as cf,sys
 notes=json.load(open(sys.argv[1]))
-OUT=sys.argv[2] if len(sys.argv)>2 else "notes_classified.json"
+OUT=sys.argv[2] if len(sys.argv)>2 else os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),"notes_classified.json")
 THEMES="""A coordination: the main/lead agent coordinating parallel subagents (briefs, shared files, merge conflicts, test-suite gating, worktrees, locks, stuck agents, destructive cleanup, approvals not reaching subagents, Linear hygiene when cutting breakdowns, invented vocabulary)
 B gate-override: the owner set aside a process gate (per-PR review, full suite per PR, PR size, approval, verification before Done, security work, delete-never) in favour of speed
 C mechanics-gap: a skill was silent or wrong on a specific mechanical procedure (gh merge from a worktree, stacked PRs, contract/consumer/generated-client ordering, additive fields vs closed decoders, migration renumbering, mocks, docker/network/ports, simulator driving, PR template missing)

@@ -23,3 +23,6 @@ evals/lab/fixture-brain/
 evals/lab/fixture2-brain/
 evals/lab/venv/
 evals/lab/prompts.json
+evals/lab/notes*.json
+/prompts.json
+/notes*.json

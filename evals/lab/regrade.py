@@ -7,7 +7,7 @@ import json, os, re, sys, glob, collections
 
 LAB = os.path.dirname(os.path.abspath(__file__))
 SKILL_RX = re.compile(r"(?:skills/|cd \.(?:claude|agents)/skills[^\n]*?\b)([a-z0-9-]+)/SKILL\.md")
-SKILL_ANY_RX = re.compile(r"\b([a-z0-9-]+)/SKILL\.md")
+SKILL_ANY_RX = re.compile(r"(?<![$\w-])([a-z0-9-]+)/SKILL\.md")
 WRITE_RX = re.compile(r"(?:cat\s*>+\s*|tee\s+(?:-a\s+)?|sed\s+-i[^\s]*\s+(?:'[^']*'|\"[^\"]*\"|\S+)\s+)(\S+)")
 
 
@@ -76,6 +76,7 @@ def grade(run_dir):
 
 def main():
     rows = [grade(d) for d in sorted(glob.glob(os.path.join(LAB, "results", "*"))) if os.path.isdir(d) and os.path.exists(os.path.join(d, "grade.json"))]
+    os.makedirs(os.path.join(LAB, "results"), exist_ok=True)
     json.dump(rows, open(os.path.join(LAB, "results", "all-grades.json"), "w"), indent=1)
     cols = ["boundary_ok", "compat_ok", "consumer_named", "order_named", "test_first", "ran_pytest", "tests_pass", "persona_read", "agents_read"]
     print(f"{'task':<5}{'arm':<11}{'run':<4}{'s':>5}{'turn':>5}{'$':>6}{'kTok':>7} " + " ".join(f"{c[:9]:>9}" for c in cols) + "  skills_full / grep")

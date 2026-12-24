@@ -9,7 +9,7 @@ import json, re, sys, os, glob, collections
 CORRECTION_RX = re.compile(
     r"\b(why (are|did|were|aren'?t|didn'?t|is|do|don'?t)|not following|you did not|you didn'?t|contrary to|"
     r"not acceptable|again,? you|i (already )?told you|wrong|incorrect|instructed|explicit(ly)? instruct|"
-    r"what are you waiting|should not be reminding|what is this new terminology|aren'?t you)\b", re.I)
+    r"aren'?t you)\b", re.I)
 SKILL_RX = re.compile(r"skills/([a-z0-9-]+)/SKILL\.md")
 AGENT_RX = re.compile(r"agents/([a-z0-9-]+)\.md")
 PERSONA_RX = re.compile(r"\*{0,2}Persona\*{0,2}:\*{0,2}\s*`?([a-z][a-z-]+)`?", re.I)
