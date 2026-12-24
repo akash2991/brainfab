@@ -69,6 +69,9 @@ function capture(config, scopedRoot, intake) {
       if(submitted&&!note&&projection.visibility==='pending'&&!inhibited.has(hash)){
         const safe=require('./submitted-prose').submittedProse(text,m.role,m.content);if(safe)Object.assign(projection,safe);
       }
+      if(intake?.ownerParent===header.id&&!note&&!inhibited.has(hash)&&projection.visibility==='pending'&&(m.role==='user'||owningUser)&&!m.content.some(p=>p.type==='toolCall')){
+        const display=require('./owner-display').ownerDisplay(text);if(display){projection.text=display;projection.visibility='private-owner';}
+      }
       if(eligiblePolicy&&e.id===policy.after&&m.role==='user'&&projection.visibility==='reviewed'&&note?.digest===policy.digest)submitted=true;
       if(intake?.observe)intake.observe({id:e.id,role:m.role,at:e.timestamp,digest:hash,visibility:projection.visibility,copyMatches:intake.proposal?.id===e.id&&onlyRedacts(text,intake.proposal.text)});
       turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,...projection,topics:projection.text?(note?.topics||[]):[]});
