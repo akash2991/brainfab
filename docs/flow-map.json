@@ -179,7 +179,7 @@
           "P10"
         ],
         [
-          "Size within 400 lines and 10 files",
+          "Size within 400 changed lines and 10 logical files; verified design siblings count together only for the file budget",
           "det",
           "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
           "P11"
