@@ -1,0 +1,205 @@
+'use strict';
+
+// The quiet watcher (`orchestrator.js watch`): silent when nothing changed,
+// a few lines when something did, and it stops when the project is released.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { spawn, execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const SCRIPTS = path.join(__dirname, '..', 'skills', 'orchestrator', 'scripts');
+const CLI = path.join(SCRIPTS, 'orchestrator.js');
+const store = require(path.join(SCRIPTS, 'store.js'));
+const { diff } = require(path.join(SCRIPTS, 'watch.js'));
+
+const MIN = 60_000;
+const NOW = Date.parse('2026-12-24T12:00:00Z');
+const ago = m => new Date(NOW - m * MIN).toISOString();
+const session = (id, extra = {}) => ({ id, status: 'open', title: `work ${id}`, ticket: `FAC-${id}`, pane_id: `p${id}`,
+  held: 0, waiting: null, last_active_at: ago(1), ...extra });
+const seen = ({ sessions = [], asks = [], prs = {}, agents = {} } = {}) =>
+  ({ record: { sessions, asks }, repo: 'o/r', prs, agents });
+const step = (prev, s, now = NOW) => diff(prev, s, now, { stallMs: 20 * MIN });
+
+test('the first poll takes a baseline and says nothing', () => {
+  const { lines } = step({}, seen({ sessions: [session(1, { held: 2 })], asks: [{ id: 5, session_id: 1, detail: 'old ask' }],
+    prs: { 7: { state: 'OPEN', title: 'x' } }, agents: { p1: 'blocked' } }));
+  assert.deepStrictEqual(lines, []);
+});
+
+test('nothing changed: no lines', () => {
+  const s = seen({ sessions: [session(1)], prs: { 7: { state: 'OPEN', title: 'x' } }, agents: { p1: 'working' } });
+  const { next } = step({}, s);
+  assert.deepStrictEqual(step(next, s).lines, []);
+  assert.deepStrictEqual(step(step(next, s).next, s).lines, []);
+});
+
+test('PR opened, merged, closed', () => {
+  const base = step({}, seen({ prs: { 7: { state: 'OPEN', title: 'seven' }, 6: { state: 'OPEN', title: 'six' } } })).next;
+  const { lines } = step(base, seen({ prs: {
+    8: { state: 'OPEN', title: 'eight' }, 7: { state: 'MERGED', title: 'seven' }, 6: { state: 'CLOSED', title: 'six' },
+    3: { state: 'MERGED', title: 'old one that scrolled into the window' },
+  } }));
+  assert.deepStrictEqual(lines.sort(), ['PR #6 closed: six', 'PR #7 merged: seven', 'PR #8 open: eight']);
+});
+
+test('resolved, blocked, needs the owner', () => {
+  const base = step({}, seen({ sessions: [session(1), session(2)], agents: { p1: 'working', p2: 'working' } })).next;
+  const { lines, next } = step(base, seen({
+    sessions: [session(1, { status: 'resolved' }), session(2)], agents: { p1: 'idle', p2: 'blocked' },
+    asks: [{ id: 9, session_id: 2, detail: 'merge now or after #60?' }],
+  }));
+  assert.deepStrictEqual(lines, ['S1 FAC-1 resolved: work 1', 'S2 FAC-2 is blocked on a prompt in its tab',
+    'S2 FAC-2 needs the owner: merge now or after #60?']);
+  // Each said once.
+  assert.deepStrictEqual(step(next, seen({ sessions: [session(1, { status: 'resolved' }), session(2)], agents: { p1: 'idle', p2: 'blocked' },
+    asks: [{ id: 9, session_id: 2, detail: 'merge now or after #60?' }] })).lines, []);
+});
+
+test('a held prompt is reported once it is still held on the next poll', () => {
+  let { next } = step({}, seen({ sessions: [session(1)], agents: { p1: 'idle' } }));
+  const held = seen({ sessions: [session(1, { held: 1 })], agents: { p1: 'idle' } });
+  ({ next } = step(next, held));
+  const second = step(next, held);
+  assert.deepStrictEqual(second.lines, ['S1 FAC-1 holds 1 undelivered prompt(s): see status S1']);
+  assert.deepStrictEqual(step(second.next, held).lines, []);
+});
+
+test('stalled: idle past the window with no report; waiting is not a stall', () => {
+  const base = step({}, seen({ sessions: [session(1), session(2), session(3)], agents: { p1: 'idle', p2: 'idle', p3: 'working' } })).next;
+  const later = seen({ agents: { p1: 'idle', p2: 'idle', p3: 'working' }, sessions: [
+    session(1, { last_active_at: ago(25) }),
+    session(2, { last_active_at: ago(25), waiting: ago(24) }),
+    session(3, { last_active_at: ago(25) }),
+  ] });
+  const { lines, next } = step(base, later);
+  assert.deepStrictEqual(lines, ['S1 FAC-1 stalled: idle 25m']);
+  assert.deepStrictEqual(step(next, later).lines, []);
+  // A wait that has lasted six windows is a stall after all.
+  const long = seen({ agents: { p2: 'idle' }, sessions: [session(2, { last_active_at: ago(130), waiting: ago(125) })] });
+  assert.deepStrictEqual(step(next, long).lines, ['S2 FAC-2 stalled: idle 130m']);
+});
+
+test('a source that fails keeps its last snapshot and is reported once after 10 minutes', () => {
+  const base = step({}, seen({ sessions: [session(1)], prs: { 7: { state: 'OPEN', title: 'seven' } }, agents: { p1: 'working' } })).next;
+  let { lines, next } = step(base, { ...seen({ sessions: [session(1)], agents: { p1: 'working' } }), prs: null });
+  assert.deepStrictEqual(lines, []);
+  assert.deepStrictEqual(next.prs, base.prs);
+  ({ lines, next } = step(next, { ...seen({ sessions: [session(1)], agents: { p1: 'working' } }), prs: null }, NOW + 11 * MIN));
+  assert.deepStrictEqual(lines, ['watch: GitHub unreachable for 10m; its events resume when it answers']);
+  ({ lines } = step(next, { ...seen({ sessions: [session(1)], agents: { p1: 'working' } }), prs: null }, NOW + 12 * MIN));
+  assert.deepStrictEqual(lines, []);
+  // Back: the change made during the outage is reported.
+  ({ lines } = step(next, seen({ sessions: [session(1)], prs: { 7: { state: 'MERGED', title: 'seven' } }, agents: { p1: 'working' } }), NOW + 13 * MIN));
+  assert.deepStrictEqual(lines, ['PR #7 merged: seven']);
+});
+
+test('many changes are capped to a few lines', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1);
+  const base = step({}, seen({ sessions: ids.map(i => session(i)) })).next;
+  const { lines } = step(base, seen({ sessions: ids.map(i => session(i, { status: 'resolved' })) }));
+  assert.strictEqual(lines.length, 8);
+  assert.strictEqual(lines[7], '…and 5 more: orch find');
+});
+
+// ─── The command, end to end, against a real record and fake gh/herdr ────────
+
+function fixture() {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-watch-')));
+  const file = path.join(dir, 'orchestrator.db');
+  const state = path.join(dir, 'fake.json');
+  fs.writeFileSync(state, JSON.stringify({ prs: [{ number: 1, state: 'OPEN', title: 'one' }], agents: [], ghFails: false, ghArgs: [] }));
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  const fake = body => `#!/usr/bin/env node\nconst fs = require('fs'); const f = ${JSON.stringify(state)}; const s = JSON.parse(fs.readFileSync(f, 'utf8'));\n${body}\n`;
+  fs.writeFileSync(path.join(bin, 'gh'), fake(`s.ghArgs.push(process.argv.slice(2)); fs.writeFileSync(f, JSON.stringify(s));
+if (s.ghFails) { process.stderr.write('HTTP 502'); process.exit(1); }
+process.stdout.write(JSON.stringify(s.prs));`), { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'herdr'), fake(`const [g, v, id] = process.argv.slice(2);
+if (g === 'agent' && v === 'list') process.stdout.write(JSON.stringify({ result: { agents: s.agents } }));
+else if (g === 'pane' && v === 'get') process.stdout.write(JSON.stringify({ result: { pane: { pane_id: id, agent: 'claude' } } }));
+else process.exit(1);`), { mode: 0o755 });
+  const db = store.open(file);
+  store.claimOwner(db, { pane_id: 'w1:p0', tab_id: 'w1:t0', workspace_id: 'w1', agent_session: null }, () => false);
+  store.setProjectRoot(db, dir);
+  const id = store.createSession(db, { title: 'watched', intent: 'i', harness: 'claude', cwd: dir, ticket: 'FAC-9' });
+  store.updateSession(db, id, { pane_id: 'w1:p1' });
+  db.close();
+  const env = {
+    PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p0', HERDR_WORKSPACE_ID: 'w1',
+    ORCHESTRATOR_GH: path.join(bin, 'gh'), ORCHESTRATOR_HERDR: path.join(bin, 'herdr'),
+  };
+  const set = patch => fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), ...patch }));
+  const read = () => JSON.parse(fs.readFileSync(state, 'utf8'));
+  const orch = args => execFileSync(process.execPath, [CLI, ...args, '--db', file], { env, encoding: 'utf8' });
+  return { dir, file, id, env, set, read, orch };
+}
+
+function start(fx, args) {
+  const child = spawn(process.execPath, [CLI, 'watch', '--db', fx.file, '--interval', '0.1', ...args], { env: fx.env });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  child.stderr.on('data', d => { out += `[stderr] ${d}`; });
+  const exited = new Promise(resolve => child.on('exit', code => resolve(code)));
+  return { child, exited, out: () => out };
+}
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('watch --once: silent until a change, then a few lines and exit; names the repository for gh', async () => {
+  const fx = fixture();
+  fx.set({ agents: [{ pane_id: 'w1:p1', agent_status: 'working' }] });
+  const w = start(fx, ['--once', '--repo', 'owner/name']);
+  await pause(700);
+  assert.strictEqual(w.out(), '', 'nothing changed, nothing printed');
+  assert.strictEqual(w.child.exitCode, null, 'still watching');
+  fx.orch(['report', `S${fx.id}`, '--needs-owner', 'which branch?']);
+  assert.strictEqual(await w.exited, 0);
+  assert.strictEqual(w.out().trim(), 'S1 FAC-9 needs the owner: which branch?');
+  // A transient gh failure is silent; the change made meanwhile is reported once it answers.
+  const pr = start(fx, ['--once', '--repo', 'owner/name']);
+  fx.set({ ghFails: true });
+  await pause(400);
+  fx.set({ ghFails: false, prs: [{ number: 2, state: 'OPEN', title: 'two' }, { number: 1, state: 'MERGED', title: 'one' }] });
+  assert.strictEqual(await pr.exited, 0);
+  assert.deepStrictEqual(pr.out().trim().split('\n').sort(), ['PR #1 merged: one', 'PR #2 open: two']);
+  assert.ok(fx.read().ghArgs.every(a => a.includes('--repo') && a[a.indexOf('--repo') + 1] === 'owner/name'));
+  // Re-armed, it continues from the kept snapshot: no repeat.
+  const again = start(fx, ['--once', '--repo', 'owner/name']);
+  await pause(500);
+  assert.strictEqual(again.out(), '');
+  fx.orch(['report', `S${fx.id}`, '--resolved']);
+  assert.strictEqual(await again.exited, 0);
+  assert.strictEqual(again.out().trim(), 'S1 FAC-9 resolved: watched');
+});
+
+test('watch stops silently when the orchestrator releases the project; a newer watcher replaces an older one', async () => {
+  const fx = fixture();
+  const older = start(fx, []);
+  await pause(300);
+  const newer = start(fx, []);
+  assert.strictEqual(await older.exited, 0);
+  assert.strictEqual(older.out(), '');
+  fx.orch(['release']);
+  assert.strictEqual(await newer.exited, 0);
+  assert.strictEqual(newer.out(), '');
+});
+
+test('watch refuses outside the owner pane, and report --waiting needs a reason', () => {
+  const fx = fixture();
+  assert.throws(() => execFileSync(process.execPath, [CLI, 'watch', '--db', fx.file], { env: { ...fx.env, HERDR_PANE_ID: 'w1:p9' }, stdio: 'pipe' }),
+    /not the orchestrator/);
+  assert.throws(() => execFileSync(process.execPath, [CLI, 'report', `S${fx.id}`, '--waiting', ' ', '--db', fx.file], { env: fx.env, stdio: 'pipe' }),
+    /--waiting needs a short reason/);
+});
+
+test('report --waiting suppresses the stall until a later report without it', () => {
+  const fx = fixture();
+  const { readRecord } = require(path.join(SCRIPTS, 'watch.js'));
+  fx.orch(['report', `S${fx.id}`, '--summary', 'review running', '--waiting', 'background review']);
+  assert.ok(readRecord(fx.file).sessions[0].waiting);
+  fx.orch(['report', `S${fx.id}`, '--summary', 'review done']);
+  assert.strictEqual(readRecord(fx.file).sessions[0].waiting, null);
+});
