@@ -1069,7 +1069,7 @@
           ""
         ],
         [
-          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR merged after the binding, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Only reopen and report --open clear the binding",
+          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR merged no more than ten minutes before the first binding or later, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Only reopen and report --open clear the binding",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

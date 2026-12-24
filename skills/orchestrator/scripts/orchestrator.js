@@ -1093,7 +1093,7 @@ function reconcileTabOnly(db, row, owner) {
 // present. Reconcile placements; never close a resolved pane or replace its
 // recorded placement with one the user opened by hand.
 // An explicitly bound final deliverable, not a branch name or the latest PR.
-// Only an explicit reopen drops it; restoring a parent after a failed launch keeps it.
+// Only reopen and report --open drop it; restoring a parent after a failed launch keeps it.
 const NO_BINDING = { completion_pr: null, completion_claim: null, completion_bound_at: null };
 // The binding time is this machine's clock, mergedAt is GitHub's (to the
 // second): a merge just after binding must not look earlier. The guard is
@@ -1115,8 +1115,8 @@ function prMergedAt(url) {
 
 // GitHub is asked outside the write lock; the completion fence runs inside it.
 // A merge finishes the assignment only if nothing routed since the bound
-// receipt is outstanding, as for report --resolved. A merge from before the
-// binding is some other work's and never counts.
+// receipt is outstanding, as for report --resolved. A merge more than the clock
+// tolerance before the first binding is some other work's and never counts.
 function verifyCompletion(db, row, owner) {
   if (row.status !== 'open' || !row.completion_pr) return null;
   const mergedAt = prMergedAt(row.completion_pr);

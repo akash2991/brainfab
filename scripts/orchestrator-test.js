@@ -5314,8 +5314,21 @@ test('a bound final PR resolves only once GitHub reports that exact PR merged af
     sleep(1100);
     ok(t.run(['report', '--finish-on-merge', url.replace('example/project', 'Example/Project'), '--prompt-claim', promptReceipt(b)], t.worker(2)));
     assert.strictEqual(t.row(2).completion_bound_at, firstBound, 'binding the same PR again keeps the first binding time');
-    assert.deepStrictEqual(reconcile({ ...mergedOnce, mergedAt: new Date(Date.parse(firstBound) - 60_000).toISOString() }).merge_verified, ['S2'],
-      'a merge within the clock tolerance of the first binding counts');
+    const mergedAt = ms => ({ ...mergedOnce, mergedAt: new Date(Date.parse(firstBound) + ms).toISOString() });
+    assert.strictEqual(reconcile(mergedAt(-11 * 60_000)).merge_verified, undefined, 'a merge beyond the clock tolerance does not count');
+    assert.strictEqual(t.row(2).status, 'open');
+    assert.deepStrictEqual(reconcile(mergedOnce).merge_verified, ['S2'], 'the merge between the two bindings counts');
+    assert.strictEqual(t.row(2).status, 'resolved');
+
+    // A different PR is a new binding with its own time; within the tolerance it still counts.
+    ok(t.run(['new', '--title', 'Changed PR', '--request', 'deliver C', '--reason', 'r']));
+    ok(t.run(['report', '--finish-on-merge', url], t.worker(3)));
+    const boundA = t.row(3).completion_bound_at;
+    sleep(1100);
+    ok(t.run(['report', '--finish-on-merge', `${url}0`], t.worker(3)));
+    assert.notStrictEqual(t.row(3).completion_bound_at, boundA, 'binding another PR starts a new binding time');
+    assert.deepStrictEqual(reconcile({ url: `${url}0`, state: 'MERGED', mergedAt: new Date(Date.parse(t.row(3).completion_bound_at) - 60_000).toISOString() }).merge_verified, ['S3'],
+      'a merge within the clock tolerance of the binding counts');
     assert.strictEqual(t.row(2).status, 'resolved');
   } finally { t.cleanup(); }
 });
