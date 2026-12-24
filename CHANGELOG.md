@@ -2,16 +2,10 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 5.0.0 - 2026-12-24
+## 6.0.0 - 2026-12-24
 
 ### Changed
-- FAC-86 — **Upgrade (`/orchestrator` record v6 → v7):** the record migrates on its first open. Any process still running an older copy refuses the newer record and fails closed: an old CLI, a worker's Pi recorder, or a Pi owner that loaded `pi-updates.ts`. After pulling:
-  1. Finish or pause workers, then restart or resume them so they load the new scripts. Their summaries and held work are kept.
-  2. If the project uses scheduled updates, rebuild the plan. Its approved heartbeat pins hashes of `orchestrator.js`, `updates.js` and `store.js`, and this release changes two of them, so its ticks fail and digests stop until then.
-     1. Before the cutover, run `orch updates pause`.
-     2. After it, quit and restart the Pi owner (`pi --session <file> -e <skill>/scripts/pi-updates.ts`). Run `orch start` if it no longer owns the project, then `/orchestrator-updates-bind`.
-     3. Delete `.herdr/automations/orchestrator-updates.luau` and run `orch updates plan` and `sheprd-automate check`.
-     4. Have the human approve the new plan, then run `orch updates resume`.
+- FAC-86 — **Upgrade (`/orchestrator` record v6 → v7):** the record migrates on its first open. A process still running an older copy refuses the newer record and fails closed: an old CLI, a worker's Pi recorder, a running `orch watch`, or a Pi orchestrator that loaded `pi-watch.ts`. After pulling, finish or pause the workers, then restart or resume them, and restart the watcher, so they load the new scripts. Summaries and held work are kept.
 - FAC-86 — The Pi recorder tags its events with a per-process recorder ID. The record applies a replayed event of the current launch once per recorder process and sequence; events without that ID are kept as before.
 
 ### Added
@@ -22,6 +16,14 @@ Every version of the brain a project can install, newest first. The version is `
   - A merge more than ten minutes before the first binding never counts: report `--resolved` instead. Binding the same PR again with a newer receipt keeps the first binding time.
   - Only `reopen` and `report --open` clear the binding.
   - The check needs `gh` authenticated on the orchestrator's machine; without it, bound sessions stay open.
+
+## 5.0.0 - 2026-12-24
+
+### Added
+- FAC-111 — `/orchestrator` has a quiet watcher, `orch watch`. It stays silent and makes no model call while nothing changes, and wakes the orchestrator with a few lines when a PR opens, merges or closes, a worker resolves, is blocked on a prompt, needs the owner, holds an undelivered prompt, or stalls. A Claude Code orchestrator runs `orch watch --once` in the background and re-arms it after each event (exit 4, released, and 5, replaced, mean do not re-arm); a Pi one loads `scripts/pi-watch.ts` and calls `orchestrator_watch`. Workers report `--waiting "<on what>"` (a background review, another PR) so a wait is not taken for a stall, and `--needs-owner "<question>"` to reach the owner.
+
+### Removed
+- FAC-111 — The scheduled chat digest from 2.4.0 (`orch updates plan|status|pause|resume|interval`, `scripts/updates.js`, `scripts/pi-updates.ts`, and the passive worker check-ins with `report --check-in`). The watcher replaces it. A project that set up the digest must pause it before pulling, then remove `.herdr/automations/orchestrator-updates.luau` from its checkout and its approval from Sheprd (`sheprd-automate`); the `<record>.updates.db` sidecar can be deleted.
 
 ## 4.0.0 - 2026-12-24
 

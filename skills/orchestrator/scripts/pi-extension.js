@@ -6,13 +6,11 @@
 // nothing.
 //
 // Recording events goes to a detached writer (`orchestrator.js hook pi`),
-// without waiting or printing. On a natural user turn, the separate check-in
-// mailbox has a short lock budget and fails open so the worker can continue.
+// without waiting or printing.
 
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
-const updates = require('./updates.js');
 
 module.exports = function orchestratorRecorder(pi) {
   const env = process.env;
@@ -53,16 +51,6 @@ module.exports = function orchestratorRecorder(pi) {
     if (event && event.source !== 'extension' && typeof event.text === 'string' && event.text.trim()) {
       record({ kind: 'prompt', text: event.text });
     }
-  });
-  pi.on('before_agent_start', (event, ctx) => {
-    if (event.messageType !== 'user') return;
-    try {
-      const content = updates.worker(env.ORCHESTRATOR_DB, {
-        id: env.ORCHESTRATOR_SESSION, launch, native: ctx.sessionManager.getSessionId(),
-      });
-      // A custom message (even display:false) would be replayed on later turns.
-      if (content) return { systemPrompt: `${event.systemPrompt}\n\n${content}` };
-    } catch { /* an optional check-in must not block a worker turn */ }
   });
   pi.on('session_compact', (event) => record({ kind: 'compact', detail: event && event.reason }));
   pi.on('agent_settled', () => record({ kind: 'stop' }));
