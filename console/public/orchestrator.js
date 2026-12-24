@@ -4,7 +4,13 @@ const brainfabTimeline=(()=>{
   const states=new WeakMap(),titles=['ID','Prompt','Status','Response','Intent ID'];
   function add(p,tag,text='',cls=''){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;p.append(e);return e;}
   function excerpt(text,max){const flat=text.replace(/\s+/g,' ').trim();return flat.length>max?(flat.slice(0,max).replace(/\s+\S*$/,'')||flat.slice(0,max))+'…':flat;}
-  function display(t){return t.text??({pending:t.role==='user'?'No approved display text for this message.':'This reply has no approved display copy.',changed:'Source changed; the previous display copy is no longer valid.',withheld:'Text withheld by the local privacy review.','incomplete-review':'The saved local review contains no usable text.','no-public-text':'No public text in this message (attachments are not displayed).'})[t.visibility]??'Source text unavailable.';}
+  const display=t=>typeof t.text==='string'&&t.text?t.text:'(no text)';
+  const KINDS={scheduled:['scheduled check','scheduled checks'],notification:['notification','notifications']};
+  const automatic=t=>t.kind&&t.kind!=='owner';
+  // Scheduled checks and notifications arrive far more often than the owner's own
+  // prompts, so each run of them between two owner prompts becomes one row.
+  function grouped(list){const out=[];for(const t of list){const last=out.at(-1);if(automatic(t)&&last?.group)last.group.push(t);else out.push(automatic(t)?{group:[t]}:t);}return out;}
+  function groupSummary(g){const n={};for(const t of g)n[t.kind]=(n[t.kind]||0)+1;return Object.entries(n).map(([k,c])=>`${c} ${(KINDS[k]||[k,k+'s'])[c===1?0:1]}`).join(' · ');}
   function openReader(s,key){const entry=s.readers.get(key);if(!entry)return;const x=scrollX,y=scrollY,dialog=add(s.host,'dialog','','ledger-dialog');dialog.setAttribute('aria-labelledby','ledger-reader-title');
     const head=add(dialog,'div','','reader-head'),title=add(head,'h3',entry.title);title.id='ledger-reader-title';const close=add(head,'button','Close');close.type='button';close.autofocus=true;
     const body=add(dialog,'div','','reader-content');body.tabIndex=0;body.setAttribute('role','region');body.setAttribute('aria-label',entry.title+' text');
@@ -23,27 +29,32 @@ const brainfabTimeline=(()=>{
     const intent=intentFromHash(),base=`#/${scope}/orchestrator`;
     select('Intent',[['','All intents'],...Object.entries(topics).map(([k,v])=>[k,v[0]])],intent,v=>{location.hash=base+(v?'/ask-'+encodeURIComponent(v):'');});
     select('Visibility',[['active','Active prompts'],['archived','Archived prompts']],s.visibility,v=>{s.visibility=v;rows();});
-    // Private reading is per tab: the grant lives in page memory only and every
-    // read re-sends explicit consent for this parent. Lock or reload ends it.
-    const own=add(bar,'button',s.owner?'Lock private text':'Show my private text','owner-read');own.type='button';own.setAttribute('aria-pressed',String(!!s.owner));
-    const ownNote=add(host,'p',s.owner?'Private reading is on in this tab only. Credentials, links, local paths, addresses, long values and code stay withheld. Reload or lock to stop.':s.ownerError||'','note owner-note');ownNote.setAttribute('role','status');if(!ownNote.textContent)ownNote.hidden=true;
-    own.onclick=()=>{if(s.owner){s.owner=false;s.ownerError='';promptActions.lock();s.stamp=null;refresh(s.host,scope);return;}
-      const go=()=>{s.owner=true;s.ownerError='';s.stamp=null;refresh(s.host,scope);};if(promptActions.paired()){go();return;}
-      if(s.pairing?.isConnected){s.pairing.querySelector('input').focus();return;}s.pairing=promptActions.pairForm(ownNote.parentNode.insertBefore(document.createElement('div'),ownNote),scope,'Show private text',go,m=>{ownNote.hidden=false;ownNote.textContent=m;});};
-    if(intent){add(host,'h3',topics[intent]?.[0]||'Unknown intent');add(host,'p',`Parent goal · intent:${intent}. These prompts share a reviewed goal, not necessarily a ticket or worker.`,'note');}
-    if(d.gaps?.some(g=>g.includes('expected public turn missing')||g.includes('Incomplete transcript')))add(host,'p','Some original messages are missing from the pinned conversation. Their saved text is not a substitute. Check the local source.','note');
+    select('Show',[['','Your prompts, automatic ones grouped'],['owner','Your prompts only'],['all','Every prompt']],s.show,v=>{s.show=v;rows();});
+    if(intent){add(host,'h3',topics[intent]?.[0]||'Unknown intent');add(host,'p',`Parent goal · intent:${intent}. These prompts share a goal, not necessarily a ticket or worker.`,'note');}
+    if(d.gaps?.some(g=>/incomplete transcript|identity mismatch|unavailable/.test(g)))add(host,'p','Part of an orchestrator transcript could not be read. Check the local source.','note');
     const msg=add(host,'p','','note');msg.setAttribute('role','status');const table=add(host,'table','','prompt-ledger');table.setAttribute('aria-label','Prompts');const head=add(add(table,'thead'),'tr');for(const title of titles)add(head,'th',title).scope='col';const body=add(table,'tbody');
+    function row(t,muted){const tr=add(body,'tr');tr.dataset.turn=t.id;if(muted)tr.className='auto-row';const cells=titles.map(title=>{const td=add(tr,'td');td.dataset.column=title;return td;});
+      const id=add(cells[0],'button','prompt:'+t.id,'ledger-id');id.type='button';id.title='Copy full prompt ID';id.onclick=async()=>{try{await navigator.clipboard.writeText(t.promptId);msg.textContent='Prompt ID copied.';}catch{msg.textContent=`Full prompt ID: ${t.promptId}`;}};
+      if(automatic(t))add(cells[1],'span',(KINDS[t.kind]||[t.kind])[0],'tag');
+      expandable(s,cells[1],[display(t)],175,'prompt-'+t.id,`full prompt · prompt:${t.id}`);
+      promptActions.controls(cells[2],t,scope,rows);
+      expandable(s,cells[3],replies.get(t.id)||['No reply yet.'],115,'response-'+t.id,`orchestrator response · prompt:${t.id}`);
+      const intents=t.topics.filter(k=>Object.hasOwn(topics,k));if(!intents.length)add(cells[4],'span','Not linked','note');for(const k of intents){const a=add(cells[4],'a','intent:'+k);a.href=base+'/ask-'+encodeURIComponent(k);a.title=topics[k][0];}
+      return tr;}
+    function groupRow(g){const latest=g[0],key=g.at(-1).id,open=s.expanded.has(key),tr=add(body,'tr');tr.className='auto-group';tr.dataset.turn=latest.id;tr.dataset.group=key;const cells=titles.map(title=>{const td=add(tr,'td');td.dataset.column=title;return td;});
+      add(cells[0],'span','prompt:'+latest.id,'ledger-id note');
+      const sum=add(cells[1],'div','','auto-summary');add(sum,'span',groupSummary(g),'tag');add(sum,'span',' latest: '+excerpt(display(latest),120),'ledger-preview');
+      const toggle=add(cells[1],'button',open?'Hide them':'Show each','ledger-more');toggle.type='button';toggle.setAttribute('aria-expanded',String(open));toggle.onclick=()=>{if(open)s.expanded.delete(key);else s.expanded.add(key);rows();};
+      add(cells[2],'span','Automatic','note');const r=replies.get(latest.id);add(cells[3],'span',r?excerpt(r.at(-1),115):'No reply yet.',r?'ledger-preview':'note');
+      if(open)for(const t of g)row(t,true);}
     function rows(){s.readers=new Map();const open=new Set([...body.querySelectorAll('details[open]')].map(n=>n.dataset.key));body.replaceChildren();const q=s.query.trim().toLowerCase(),fullId=/^(bf:|prompt:)/.test(q);const out=all.filter(t=>{
       if((s.visibility==='archived')!==!!t.state?.archived||s.status&&promptActions.label(t)!==s.status||intent&&!t.topics.includes(intent))return false;
+      if(s.show==='owner'&&automatic(t))return false;
       if(!q)return true;if([t.id,'prompt:'+t.id,t.promptId].some(id=>id?.toLowerCase()===q))return true;return !fullId&&typeof t.text==='string'&&t.text.toLowerCase().includes(q);
-    });msg.textContent=out.length?`${out.length} ${out.length===1?'prompt':'prompts'}${out.some(t=>promptActions.label(t)==='Not assessed')?' · Not assessed means no decision has been recorded.':''}`:!all.length?'No prompt history is available for this private conversation. Check the local parent configuration.':s.query.trim()?'No matching prompts. Clear the search or change the filters.':'No prompts match these filters.';
-      for(const t of out){const tr=add(body,'tr');tr.dataset.turn=t.id;const cells=titles.map(title=>{const td=add(tr,'td');td.dataset.column=title;return td;});
-        const id=add(cells[0],'button','prompt:'+t.id,'ledger-id');id.type='button';id.title='Copy full prompt ID';id.onclick=async()=>{try{await navigator.clipboard.writeText(t.promptId);msg.textContent='Prompt ID copied.';}catch{msg.textContent=`Full prompt ID: ${t.promptId}`;}};
-        expandable(s,cells[1],[display(t)],175,'prompt-'+t.id,`full prompt · prompt:${t.id}`);
-        promptActions.controls(cells[2],t,scope,rows);
-        expandable(s,cells[3],replies.get(t.id)||['No verified public response for this prompt.'],115,'response-'+t.id,`orchestrator response · prompt:${t.id}`);
-        const intents=t.topics.filter(k=>Object.hasOwn(topics,k));if(!intents.length)add(cells[4],'span','Not linked','note');for(const k of intents){const a=add(cells[4],'a','intent:'+k);a.href=base+'/ask-'+encodeURIComponent(k);a.title=topics[k][0];}
-      }
+    });const own=out.filter(t=>!automatic(t)).length,auto=out.length-own;
+      msg.textContent=out.length?`${own} ${own===1?'prompt':'prompts'} from you${auto?` · ${auto} automatic (${groupSummary(out.filter(automatic))})`:''}${out.some(t=>!automatic(t)&&promptActions.label(t)==='Not assessed')?' · Not assessed means no decision has been recorded.':''}`:!all.length?'No orchestrator prompts found for this project yet.':s.query.trim()?'No matching prompts. Clear the search or change the filters.':'No prompts match these filters.';
+      const shown=s.show===''&&!q?grouped(out):out;
+      for(const t of shown){if(t.group)groupRow(t.group);else row(t,automatic(t));}
       for(const detail of body.querySelectorAll('details'))if(open.has(detail.dataset.key))detail.open=true;
       s.reader?.sync();
     }
@@ -54,11 +65,9 @@ const brainfabTimeline=(()=>{
   function listen(s){if(active!==s)disconnect();if(document.hidden||!s.host.isConnected||!window.EventSource)return;active=s;if(s.stream&&s.stream.readyState!==EventSource.CLOSED)return;
     const es=new EventSource('/api/orchestrator/changes?scope='+encodeURIComponent(s.scope));s.stream=es;es.onmessage=()=>{if(active!==s)return;if(!s.host.isConnected||document.hidden){disconnect();return;}refresh(s.host,s.scope,true);};}
   addEventListener('pagehide',disconnect);addEventListener('hashchange',()=>queueMicrotask(()=>{if(active&&!active.host.isConnected)disconnect();}));document.addEventListener('visibilitychange',()=>{if(document.hidden)disconnect();else{const h=document.getElementById('prompt-stream');if(h?.dataset.scope)refresh(h,h.dataset.scope);}});
-  async function refresh(host,scope,fromStream=false){host.dataset.scope=scope;let s=states.get(host);if(!s){s={host,scope,query:'',visibility:'active',status:''};states.set(host,s);add(host,'p','Loading reviewed prompts…','note');}if(s.d&&s.hash!==location.hash){draw(s);s.hash=location.hash;}listen(s);if(s.busy){if(fromStream)s.again=true;return;}s.busy=true;
-    try{const r=await fetch('/api/orchestrator?scope='+encodeURIComponent(scope),{cache:'no-store'});if(!r.ok)throw Error();let d=await r.json();
-      if(s.owner&&promptActions.paired()&&d.parent){try{d=await promptActions.post(scope,'owner-read',{parent:d.parent,mode:'private-history-and-future'});}catch(e){s.owner=false;s.ownerError=e.status===401?'Owner pairing expired. Showing reviewed text only.':'Private reading was refused. Showing reviewed text only.';}}
-      else if(s.owner){s.owner=false;s.ownerError='Owner pairing expired. Showing reviewed text only.';}
-      const stamp=JSON.stringify([s.owner,s.ownerError,d]);if(host.isConnected&&(s.stamp!==stamp||s.hash!==location.hash)){const focused=host.querySelector('input[type=search]')===document.activeElement,open=[...host.querySelectorAll('details[open]')].map(n=>n.dataset.key);s.d=d;s.stamp=stamp;s.hash=location.hash;draw(s);for(const n of host.querySelectorAll('details'))if(open.includes(n.dataset.key))n.open=true;if(focused)host.querySelector('input[type=search]').focus({preventScroll:true});}}
+  async function refresh(host,scope,fromStream=false){host.dataset.scope=scope;let s=states.get(host);if(!s){s={host,scope,query:'',visibility:'active',status:'',show:'',expanded:new Set()};states.set(host,s);add(host,'p','Loading prompts…','note');}if(s.d&&s.hash!==location.hash){draw(s);s.hash=location.hash;}listen(s);if(s.busy){if(fromStream)s.again=true;return;}s.busy=true;
+    try{const r=await fetch('/api/orchestrator?scope='+encodeURIComponent(scope),{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
+      const stamp=JSON.stringify(d);if(host.isConnected&&(s.stamp!==stamp||s.hash!==location.hash)){const focused=host.querySelector('input[type=search]')===document.activeElement,open=[...host.querySelectorAll('details[open]')].map(n=>n.dataset.key);s.d=d;s.stamp=stamp;s.hash=location.hash;draw(s);for(const n of host.querySelectorAll('details'))if(open.includes(n.dataset.key))n.open=true;if(focused)host.querySelector('input[type=search]').focus({preventScroll:true});}}
     catch{if(host.isConnected){s.stamp=null;s.d={};draw(s);}}finally{s.busy=false;if(s.again&&host.isConnected&&!document.hidden){s.again=false;queueMicrotask(()=>refresh(host,scope));}}}
   return refresh;
 })();

@@ -1,0 +1,74 @@
+'use strict';
+// The orchestrator conversation is read from every orchestrator session's own
+// transcript and shown as written: no review copy, no pairing, credentials masked.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),{EventEmitter}=require('node:events'),{DatabaseSync}=require('node:sqlite');
+const {capture,ownerText,maskCredentials}=require('../lib/orchestrator'),{subscribe}=require('../lib/prompt-changes');
+
+function fixture(t){
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'bf-orch-'))),old=process.env.HOME;process.env.HOME=home;t.after(()=>{process.env.HOME=old;fs.rmSync(home,{recursive:true,force:true});});
+  const root=path.join(home,'project'),pi='00000000-0000-4000-9000-000000000001',piDir=path.join(home,'.pi/agent/sessions','--'+root.split('/').filter(Boolean).join('-')+'--'),cDir=path.join(home,'.claude/projects',root.replace(/[^A-Za-z0-9]/g,'-'));
+  for(const d of [piDir,cDir,path.join(root,'.agent-brain')])fs.mkdirSync(d,{recursive:true});
+  const piFile=path.join(piDir,'2026-12-13_'+pi+'.jsonl');let piLast=null;fs.writeFileSync(piFile,JSON.stringify({type:'session',id:pi,cwd:root})+'\n');
+  const piAdd=(role,content,at)=>{const id=crypto.randomBytes(4).toString('hex');fs.appendFileSync(piFile,JSON.stringify({type:'message',id,parentId:piLast,timestamp:at,message:{role,content}})+'\n');piLast=id;return id;};
+  const db=new DatabaseSync(path.join(root,'.agent-brain/orchestrator.db'));db.exec('create table project(root);create table owner(agent_session);create table decisions(id);');db.prepare('insert into project values(?)').run(root);db.prepare('insert into owner values(?)').run(piFile);db.close();
+  const config=path.join(home,'manifest.json');fs.writeFileSync(config,JSON.stringify({root,parent:pi,turns:{},routes:{},topics:{}}),{mode:0o600});
+  const claude=(id)=>{const file=path.join(cDir,id+'.jsonl');let last=null;fs.writeFileSync(file,'');return {file,add:(type,content,extra={})=>{const uuid=crypto.randomUUID();fs.appendFileSync(file,JSON.stringify({type,uuid,parentUuid:last,sessionId:id,cwd:root,timestamp:extra.at||new Date().toISOString(),message:{role:type,content},...extra})+'\n');last=uuid;return uuid;},raw:r=>fs.appendFileSync(file,JSON.stringify(r)+'\n')};};
+  const setOwner=v=>{const d=new DatabaseSync(path.join(root,'.agent-brain/orchestrator.db'));d.prepare('update owner set agent_session=?').run(v);d.close();};
+  return {root,config,pi,piAdd,claude,setOwner};
+}
+const FAKE_KEY='sk-ant-'+'x1'.repeat(14);
+const users=d=>d.turns.filter(t=>t.role==='user');
+const repliesOf=(d,t)=>d.turns.filter(r=>r.role==='assistant'&&r.replyTo===t.id).map(r=>r.text);
+
+test('every prompt and reply shows its real text across the Pi history and later Claude Code sessions',t=>{
+  const f=fixture(t);
+  const p1=f.piAdd('user',[{type:'text',text:'ship the console'}],'2026-12-14T00:00:00Z');f.piAdd('assistant',[{type:'toolCall',name:'bash',arguments:{command:'ls'}}],'2026-12-14T00:00:01Z');f.piAdd('toolResult',[{type:'text',text:'out'}],'2026-12-14T00:00:02Z');f.piAdd('assistant',[{type:'text',text:'Shipping it.'}],'2026-12-14T00:00:03Z');
+  // A Claude Code session that claimed orchestration is found without any config naming it.
+  const old=f.claude('00000000-0000-4000-9000-0000000000a1');old.add('user','<command-message>orchestrator</command-message>\n<command-name>/orchestrator</command-name>',{at:'2026-12-23T20:35:00Z',origin:{kind:'human'}});
+  old.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}],{at:'2026-12-23T20:35:01Z'});old.add('assistant',[{type:'text',text:'I own orchestration now.'}],{at:'2026-12-23T20:35:02Z'});
+  // An unrelated session in the same project is not an orchestrator.
+  const other=f.claude('00000000-0000-4000-9000-0000000000b2');other.add('user','unrelated work',{at:'2026-12-23T21:00:00Z'});other.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js report --summary x'}}]);
+  // The current owner, named only by orchestrator.db.
+  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');
+  cur.raw({type:'permission-mode',sessionId:'00000000-0000-4000-9000-0000000000c3'});
+  const ask=cur.add('user','<system-reminder>harness note</system-reminder>fix the page, my password: hunter2-9x stays private',{at:'2026-12-24T10:00:00Z',origin:{kind:'human'}});
+  cur.add('user','Expanded skill body the harness inserted',{isMeta:true,at:'2026-12-24T10:00:01Z'});cur.add('assistant',[{type:'thinking',thinking:'x'}]);cur.add('assistant',[{type:'tool_use',name:'Bash',input:{}}]);cur.add('user',[{type:'tool_result',content:'out'}]);
+  cur.add('assistant',[{type:'text',text:`Fixed. Token ${FAKE_KEY} is masked.`}],{at:'2026-12-24T10:00:05Z'});
+  const check=cur.add('user','Orchestrator check (scheduled). Run status.',{isMeta:true,turnOrigin:'scheduled',at:'2026-12-24T10:10:00Z'});cur.add('assistant',[{type:'text',text:'All quiet.'}],{at:'2026-12-24T10:10:05Z'});
+  const note=cur.add('user','<task-notification><task-id>b1</task-id><status>completed</status><summary>Background build finished</summary></task-notification>',{at:'2026-12-24T10:12:00Z'});
+
+  const d=capture(f.config,f.root);
+  assert.deepEqual(d.sources.map(s=>s.id.slice(-2)),['01','a1','c3']);
+  assert.deepEqual(users(d).map(u=>[u.kind,u.text]),[['owner','ship the console'],['owner','/orchestrator'],['owner','fix the page, my password: [masked] stays private'],['scheduled','Orchestrator check (scheduled). Run status.'],['notification','Background build finished']]);
+  assert.ok(!JSON.stringify(d).includes('hunter2')&&!JSON.stringify(d).includes(FAKE_KEY),'credentials are masked, nothing else');
+  assert.deepEqual(repliesOf(d,users(d)[0]),['Shipping it.']);assert.deepEqual(repliesOf(d,users(d).find(u=>u.id===ask)),['Fixed. Token [masked] is masked.']);assert.deepEqual(repliesOf(d,users(d).find(u=>u.id===check)),['All quiet.']);
+  assert.ok(users(d).every(u=>typeof u.text==='string'&&u.text&&!('visibility' in u)),'no review placeholders');
+  assert.equal(users(d).find(u=>u.id===note).promptId,'BF:00000000-0000-4000-9000-0000000000c3:'+note);
+  assert.equal(p1.length,8);
+});
+
+test('a record from another session or directory refuses that transcript, not the others',t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'kept'}],'2026-12-14T00:00:00Z');
+  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');cur.add('user','mine',{origin:{kind:'human'}});
+  cur.raw({type:'user',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000ff',cwd:f.root,message:{role:'user',content:'foreign'}});
+  const d=capture(f.config,f.root);assert.deepEqual(users(d).map(u=>u.text),['kept']);assert.ok(d.gaps.some(g=>g.includes('identity mismatch')));
+});
+
+test('a prompt arriving in the live session, or a new orchestrator session taking over, refreshes an open page',async t=>{
+  const f=fixture(t);f.piAdd('user',[{type:'text',text:'history'}],'2026-12-14T00:00:00Z');
+  const cur=f.claude('00000000-0000-4000-9000-0000000000c3');f.setOwner('00000000-0000-4000-9000-0000000000c3');cur.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node skills/orchestrator/scripts/orchestrator.js start'}}]);cur.add('user','first',{origin:{kind:'human'}});
+  const res=new EventEmitter();let events=0,ended=false,notified;res.writeHead=()=>res;res.write=x=>{if(x.startsWith('data:')){events++;notified?.();}};res.end=()=>{ended=true;};subscribe(f.config,f.root,res,capture);t.after(()=>res.emit('close'));
+  await new Promise(r=>setTimeout(r,120));
+  const next=()=>new Promise((resolve,reject)=>{const tm=setTimeout(()=>reject(Error('no refresh event')),2000);notified=()=>{clearTimeout(tm);notified=null;resolve();};});
+  let arrived=next(),started=performance.now();cur.add('user','Orchestrator check (scheduled).',{isMeta:true,turnOrigin:'scheduled'});await arrived;assert.ok(performance.now()-started<1000);
+  assert.equal(users(capture(f.config,f.root)).at(-1).kind,'scheduled');
+  arrived=next();const later=f.claude('00000000-0000-4000-9000-0000000000d4');later.add('assistant',[{type:'tool_use',name:'Bash',input:{command:'node "$ORCHESTRATOR_CLI" start'}}]);f.setOwner('00000000-0000-4000-9000-0000000000d4');await arrived;assert.ok(ended,'the stream ends so the page reconnects to the new set of transcripts');
+  assert.deepEqual(capture(f.config,f.root).sources.map(s=>s.id.slice(-2)),['01','c3','d4']);
+});
+
+test('the owner text drops harness wrappers, and masking touches only the credential',()=>{
+  assert.equal(ownerText('<command-message>brain</command-message>\n<command-name>/brain</command-name>\n<command-args>web-engineer go</command-args>'),'/brain web-engineer go');
+  assert.equal(ownerText('<pasted_content id="1">the brief</pasted_content id="1">\n<system-reminder>x</system-reminder>'),'the brief');
+  assert.equal(maskCredentials('use Bearer abcdefghijklmnopqrstuvwx then continue'),'use Bearer [masked] then continue');
+  assert.equal(maskCredentials('see https://example.invalid/a and /opt/app/.env'),'see https://example.invalid/a and /opt/app/.env');
+});
