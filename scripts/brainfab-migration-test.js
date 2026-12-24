@@ -1,6 +1,6 @@
 'use strict';
 
-// FAC-102: a project installed by a release named agent-brain (4.0.0 and 5.0.0, whose state is in .agent-brain/) is
+// FAC-102: a project installed by a release named agent-brain (4.0.0 to 6.0.0, whose state is in .agent-brain/) is
 // moved by the next pull and ends up as a fresh install would be. Needs the pinned commits: run in a full checkout.
 
 const assert = require('assert/strict');
@@ -11,7 +11,8 @@ const path = require('path');
 const test = require('node:test');
 
 const ROOT = path.resolve(__dirname, '..');
-const PINS = [['4.0.0', 'a1fa68104851ecf43f82adaa44ce1da5e1e562d5'], ['5.0.0', 'daa72bbeed3fdc14afa7b7110ba4a42723d6d624']];
+const PINS = [['4.0.0', 'a1fa68104851ecf43f82adaa44ce1da5e1e562d5'], ['5.0.0', 'daa72bbeed3fdc14afa7b7110ba4a42723d6d624'],
+  ['6.0.0', '6b8e7067cb3352cf029f24df47c4fcd32d078436']];
 const SETTINGS = ['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json'];
 const temps = [];
 test.after(() => { for (const dir of temps) fs.rmSync(dir, { recursive: true, force: true }); });
