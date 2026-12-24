@@ -1033,7 +1033,7 @@
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear once per launch, recorder process and sequence; fill a missing Pi path from Herdr only for the matching launch and conversation",
+          "Record every worker prompt, compaction, and /clear; apply a Pi event replayed by the same recorder process for the current launch once; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""

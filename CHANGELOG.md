@@ -19,7 +19,7 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-86 — `report --finish-on-merge <PR URL> --prompt-claim <receipt>` binds the one GitHub PR whose merge finishes an assignment. Only the current worker launch can bind.
   - `orch start` and `orch reconcile` ask `gh` whether that exact PR merged after the binding. They resolve the session only if no work routed after the bound receipt is outstanding, and list it under `merge_verified`; otherwise they list it under `merge_deferred`.
   - Binding with an outstanding receipt says so at once (`completion: deferred`).
-  - A merge from before the binding never counts: report `--resolved` instead.
+  - A merge more than ten minutes before the first binding never counts: report `--resolved` instead. Binding the same PR again with a newer receipt keeps the first binding time.
   - Only `reopen` and `report --open` clear the binding.
   - The check needs `gh` authenticated on the orchestrator's machine; without it, bound sessions stay open.
 

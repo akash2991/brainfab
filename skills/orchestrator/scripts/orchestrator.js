@@ -1095,6 +1095,10 @@ function reconcileTabOnly(db, row, owner) {
 // An explicitly bound final deliverable, not a branch name or the latest PR.
 // Only an explicit reopen drops it; restoring a parent after a failed launch keeps it.
 const NO_BINDING = { completion_pr: null, completion_claim: null, completion_bound_at: null };
+// The binding time is this machine's clock, mergedAt is GitHub's (to the
+// second): a merge just after binding must not look earlier. The guard is
+// against binding some long-merged PR by mistake.
+const BIND_CLOCK_SKEW_MS = 10 * 60 * 1000;
 const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/;
 
 // When GitHub says that exact PR merged, or null. GitHub's owner and repository
@@ -1116,7 +1120,7 @@ function prMergedAt(url) {
 function verifyCompletion(db, row, owner) {
   if (row.status !== 'open' || !row.completion_pr) return null;
   const mergedAt = prMergedAt(row.completion_pr);
-  if (mergedAt === null || !(mergedAt >= Date.parse(row.completion_bound_at))) return null;
+  if (mergedAt === null || !(mergedAt >= Date.parse(row.completion_bound_at) - BIND_CLOCK_SKEW_MS)) return null;
   return store.transaction(db, () => {
     if (!store.sameOwner(store.getOwner(db), owner)) return null;
     const current = store.getSession(db, row.id);
@@ -1773,6 +1777,11 @@ const commands = {
         const row = getRow(db, id);
         if (opts.resolved || opts.open || finish !== undefined) requireReportingLaunch(row);
         if (finish !== undefined && row.status !== 'open') throw new CliError(`S${id} is ${row.status}: only an open assignment binds a final PR`);
+        // Binding the same PR again (with a newer receipt) keeps the original
+        // binding time, so a merge in between still counts.
+        if (finish !== undefined && row.completion_bound_at && row.completion_pr?.toLowerCase() === finish.toLowerCase()) {
+          fields.completion_bound_at = row.completion_bound_at;
+        }
         const deferred = (!!opts.resolved || finish !== undefined) && store.hasAdditionalWork(row, opts['prompt-claim']);
         if (opts.resolved && !deferred) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
         if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null, ...NO_BINDING });

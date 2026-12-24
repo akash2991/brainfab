@@ -5305,11 +5305,17 @@ test('a bound final PR resolves only once GitHub reports that exact PR merged af
     const stale = json(t.run(['report', '--finish-on-merge', url, '--prompt-claim', promptReceipt(a), '--json'], t.worker(2)));
     assert.strictEqual(stale.completion, 'deferred', 'the worker is told at once that the binding cannot resolve yet');
     assert.match(stale.note, /The binding is saved, but its merge would not resolve the session yet/);
-    assert.deepStrictEqual(reconcile(mergedNow()).merge_deferred, ['S2']);
-    assert.strictEqual(json(t.run(['start', '--json'], gh(mergedNow()))).merge_deferred, 'S2');
+    // The PR merges once, at a fixed time, while B is still outstanding.
+    const mergedOnce = mergedNow();
+    assert.deepStrictEqual(reconcile(mergedOnce).merge_deferred, ['S2']);
+    assert.strictEqual(json(t.run(['start', '--json'], gh(mergedOnce))).merge_deferred, 'S2');
     assert.strictEqual(t.row(2).status, 'open');
-    ok(t.run(['report', '--finish-on-merge', url, '--prompt-claim', promptReceipt(b)], t.worker(2)));
-    assert.deepStrictEqual(reconcile(mergedNow()).merge_verified, ['S2']);
+    const firstBound = t.row(2).completion_bound_at;
+    sleep(1100);
+    ok(t.run(['report', '--finish-on-merge', url.replace('example/project', 'Example/Project'), '--prompt-claim', promptReceipt(b)], t.worker(2)));
+    assert.strictEqual(t.row(2).completion_bound_at, firstBound, 'binding the same PR again keeps the first binding time');
+    assert.deepStrictEqual(reconcile({ ...mergedOnce, mergedAt: new Date(Date.parse(firstBound) - 60_000).toISOString() }).merge_verified, ['S2'],
+      'a merge within the clock tolerance of the first binding counts');
     assert.strictEqual(t.row(2).status, 'resolved');
   } finally { t.cleanup(); }
 });
