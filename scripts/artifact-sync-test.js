@@ -1583,7 +1583,11 @@ test('scope: only the flow map is exempt; Markdown, HTML, models.json and both e
 test('the brain repository maps its artifacts, and the hook is wired for Claude, Pi, and Antigravity', () => {
   const ROOT = path.resolve(__dirname, '..');
   const models = JSON.parse(fs.readFileSync(path.join(ROOT, 'models.json'), 'utf8'));
-  assert.ok(models.artifacts.some(a => a.path === 'docs/flow-map.json' && a.outputs.includes('docs/flow-map.html')));
+  const flow = models.artifacts.find(a => a.path === 'docs/flow-map.json');
+  assert.ok(flow.outputs.includes('docs/flow-map.html') && flow.sources.includes('.codex/hooks.json'));
+  const telemetryGuide = 'runtime/telemetry/README.md';
+  assert.equal(sync.ownedPaths(models.artifacts).has(telemetryGuide), false, 'W12 must not edit the shipped guide');
+  assert.ok(require('../package.json').files.includes(telemetryGuide), 'the guide is part of the versioned package');
   const claude = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8'));
   for (const event of ['Stop', 'SubagentStop']) {
     assert.ok(claude.hooks[event].some(e => e.hooks.some(h => h.command.includes('skills/documentation/scripts/artifact-sync.js'))), event);

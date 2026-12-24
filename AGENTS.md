@@ -38,6 +38,7 @@ docs/            anatomies and per-tool setup guides
 | Trigger and routing evals | `node scripts/run-evals.js --min-rank1 80` |
 | Brain version and changelog | `node scripts/validate-changelog.js --base origin/main` |
 | Assemble the brain from `manifest.json` | `node scripts/build-brain.js` → `build/` |
+| Register and prove the telemetry hooks for an agent harness (`runtime/telemetry/README.md`) | `node scripts/agent-brain.js onboard [<harness>]` |
 | Flow map (which flows are code, agent, or mixed): edit `docs/flow-map.json`, then | `node scripts/build-flow-map.js` → `docs/flow-map.html` |
 
 When gathering context from a document that describes code, check this checkout first: `node skills/documentation/scripts/artifact-sync.js context --path <document>`. Follow `references/context-scope.md` for changed sources or unknown coverage. `due` plans background work against the pushed branch; it is not a freshness check for the document you are reading.
