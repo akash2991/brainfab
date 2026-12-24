@@ -156,6 +156,9 @@ async function run(file, { pane, repo, once = false, intervalMs = 30_000, stallM
   const token = randomUUID();
   save(file, { ...load(file), token });
   for (;;) {
+    // Herdr before the record: a `stop` between the two reads then shows its
+    // cleared placement, never a placed session whose agent vanished.
+    const agents = sources.agents();
     let record;
     try { record = readRecord(file); } catch { record = undefined; }
     // Released or taken over: stop without a word.
@@ -165,7 +168,7 @@ async function run(file, { pane, repo, once = false, intervalMs = 30_000, stallM
       const r = repo || (state.repo ??= repoOf(record.root));
       const prev = state.snapshot ?? {};
       const prs = sources.prs(r, Object.keys(prev.prs?.open ?? {}));
-      const { lines, next } = diff(prev, { record, repo: r, prs, agents: sources.agents() }, Date.now(), { stallMs });
+      const { lines, next } = diff(prev, { record, repo: r, prs, agents }, Date.now(), { stallMs });
       if (load(file).token !== token) return 'replaced';
       save(file, { token, repo: state.repo, snapshot: next });
       if (lines.length) {
