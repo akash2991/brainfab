@@ -1,6 +1,7 @@
 {
   "independent": [
-    { "label": "GPT-6.2 Sol", "harness": "pi", "model": "openai-codex/gpt-6.2-sol", "effort": "high" },
+    { "label": "GPT-6.2 Sol", "harness": "pi", "model": "openai-codex/gpt-6.2-sol", "effort": "high",
+      "skipped": { "by": "owner", "on": "2026-12-24", "quote": "i made GPT review mandatory and now I am making it skippable." } },
     { "label": "Opus 5.5", "harness": "claude", "model": "claude-opus-5-5", "effort": "high" }
   ],
   "synthesis": { "label": "Fable 5.2", "harness": "claude", "model": "claude-fable-5-2", "effort": "high" },
