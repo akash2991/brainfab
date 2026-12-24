@@ -22,7 +22,9 @@ test.after(() => {
 });
 
 function tmpDir(name) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `agent-brain-${name}-`));
+  // Resolve the temp root: on macOS os.tmpdir() can be the /tmp symlink, which buildBrain
+  // rightly refuses as an output before the overlap check these tests exercise.
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `agent-brain-${name}-`));
   temporaryDirs.push(dir);
   return dir;
 }
