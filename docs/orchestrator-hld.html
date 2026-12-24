@@ -164,10 +164,10 @@
       <span class="chip">State <b>merged to main</b> <span class="mono">16fff02</span></span>
       <span class="chip">Tickets <b>FAC-29 to FAC-33</b></span>
       <span class="chip">Source <b class="mono">skills/orchestrator/</b></span>
-      <span class="chip">Schema <b>v3</b></span>
+      <span class="chip">Schema <b>v6</b></span>
     </div>
     <div class="panel lead" id="lead">
-      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 1,700 lines when the pattern it follows is simple?</p>
+      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 2,500 lines when the pattern it follows is simple?</p>
       <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702.</p>
     </div>
   </header>
@@ -314,7 +314,7 @@
 
 <section id="data">
   <h2>Data model</h2>
-  <p class="sub">One SQLite file per project, in WAL mode, gitignored. Migrations run in one transaction under the write lock: v1 is the original schema, v2 adds outcomes, prompt order and supersession generations, v3 adds the worktree and project root, v4 adds the original launch pane and routing revision, and v5 adds the owner claim ID and queue revision. An existing owner receives a claim ID; the upgrade preserves held and interrupted prompts.</p>
+  <p class="sub">One SQLite file per project, in WAL mode, gitignored. Migrations run in one transaction under the write lock: v1 is the original schema, v2 adds outcomes, prompt order and supersession generations, v3 adds the worktree and project root, v4 adds the original launch pane and routing revision, and v5 adds the owner claim ID and queue revision, and v6 adds the latest submitted work receipt and whether a completion must match it. An existing owner receives a claim ID; the upgrade preserves held and interrupted prompts.</p>
   <div id="tables"></div>
 </section>
 
@@ -430,7 +430,7 @@
         <tr><td><code>skills/orchestrator/scripts/orchestrator.js</code></td><td>Every command. <code>launch()</code> holds the rollback, and <code>deliverPending()</code> the prompt states</td></tr>
         <tr><td><code>skills/orchestrator/scripts/store.js</code></td><td>Schema, migrations, transactions and ownership</td></tr>
         <tr><td><code>skills/orchestrator/scripts/pi-extension.js</code></td><td>The Pi recorder</td></tr>
-        <tr><td><code>scripts/orchestrator-test.js</code></td><td>77 tests against a fake Herdr and real git, plus forced lock races</td></tr>
+        <tr><td><code>scripts/orchestrator-test.js</code></td><td>233 tests against a fake Herdr and real git, plus forced lock races</td></tr>
         <tr><td>PRs #38 to #42</td><td>Review rounds, the decision on each finding, and the syntheses behind the contracts</td></tr>
       </tbody>
     </table>
