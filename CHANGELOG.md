@@ -1,6 +1,41 @@
 # Changelog
 
-Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
+Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
+
+## 7.0.0 - 2026-12-25
+
+### Changed
+- FAC-102 — **The product is brainfab everywhere.** The `agent-brain` command, the `.agent-brain/` folder, the `/brain` and `/brain-status` commands, the `BRAIN_*` and `AGENT_BRAIN_*` variables, the `agent-skills` plugin and marketplace names, and the `using-agent-skills` skill are now `brainfab`, `.brainfab/`, `/brainfab`, `/brainfab-status`, `BRAINFAB_*`, `brainfab` and `using-brainfab`. New release tags are `brainfab-vX.Y.Z`; past `brain-v*` tags stay.
+- FAC-102 — **Upgrade:** run `npx brainfab pull` once. It moves `.agent-brain/` to `.brainfab/`. It rewrites in place the hooks, Pi extensions, guard shims and Antigravity keys it registered in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` and `.pi/settings.json`, and a project's own hooks keep their places. It removes the old `/brain` command files and updates the template's line naming them in `## This project`. `--dry-run` shows the move without making it, and a pull that refuses puts the folder back. Then:
+  - restart agent sessions in the project, which hold the old hook paths;
+  - approve the rewritten telemetry hooks when Codex asks;
+  - if Langfuse tracing is on, run `npx brainfab pull --langfuse` once;
+  - pin CI's `status --check` to this release, since an older CLI reports the moved install as missing.
+  
+  Commit the move on its own: `git revert` of that commit restores `.agent-brain/`.
+- FAC-102 — `brain-git-check.js` is now `brainfab-git-check.js`. Git hooks and copies of `templates/pr-rules.yml` made earlier still run the old name, which forwards to the new one with a warning until 8.0.0. Rerun `install-hooks.js` (it replaces its old hooks) and recopy the workflow.
+- FAC-102 — **Orchestrator record:** a pull leaves `.agent-brain/orchestrator.db` (and its companions) where it is, because running sessions hold it open; the orchestrator keeps reading it there. When no orchestrator, worker tab or status probe is live, `orch migrate-db` moves it to `.brainfab/`.
+
+### Deprecated
+- FAC-102 — The `agent-brain` command, the `BRAIN_*` and `AGENT_BRAIN_*` variables, and the console's `--brain` flag still work, each with a warning, and are removed in 8.0.0 (FAC-128). Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved, because projects on earlier versions share them; brainfab keeps using them where they exist.
+
+### Added
+- FAC-102 — `node scripts/validate-names.js` fails a change that uses another name for brainfab outside its listed exceptions (the upstream credit, released changelog sections, the Langfuse tracer names and launch ids kept on the owner's hold, `infra/` until FAC-127, and migration code citing FAC-102).
+
+## 6.0.0 - 2026-12-24
+
+### Changed
+- FAC-86 — **Upgrade (`/orchestrator` record v6 → v7):** the record migrates on its first open. A process still running an older copy refuses the newer record and fails closed: an old CLI, a worker's Pi recorder, a running `orch watch`, or a Pi orchestrator that loaded `pi-watch.ts`. After pulling, finish or pause the workers, then restart or resume them so they load the new scripts; summaries and held work are kept. Restart the watcher too: in Claude Code, stop the background `orch watch --once` task and start it again; in Pi, call `orchestrator_watch` again. An old watcher cannot read the v7 record: it goes silent and does not exit, even when a new one starts. On a `PR #N merged` wake, the orchestrator runs `orch reconcile` to resolve a session bound to it.
+- FAC-86 — The Pi recorder tags its events with a per-process recorder ID. The record applies a replayed event of the current launch once per recorder process and sequence; events without that ID are kept as before.
+
+### Added
+- FAC-86 — `/orchestrator new --worktree DIR` assigns an existing linked checkout of the project's repository. The CLI starts the worker there and records the worktree with the ticket before launch. It refuses the project checkout, a worktree of another repository, a checkout already assigned to another open session (except the `--from` parent), and `--cwd` together with `--worktree`.
+- FAC-86 — `report --finish-on-merge <PR URL> --prompt-claim <receipt>` binds the one GitHub PR whose merge finishes an assignment. Only the current worker launch can bind.
+  - `orch start` and `orch reconcile` ask `gh` whether that exact PR merged after the binding. They resolve the session only if no work routed after the bound receipt is outstanding, and list it under `merge_verified`; otherwise they list it under `merge_deferred`.
+  - Binding with an outstanding receipt says so at once (`completion: deferred`).
+  - A merge more than ten minutes before the first binding never counts: report `--resolved` instead. Binding the same PR again with a newer receipt keeps the first binding time.
+  - Only `reopen` and `report --open` clear the binding.
+  - The check needs `gh` authenticated on the orchestrator's machine; without it, bound sessions stay open.
 
 ## 5.0.0 - 2026-12-24
 

@@ -5268,3 +5268,140 @@ test('a queued pre-rename launch command is sent as /brainfab; other text is unc
   assert.strictEqual(claimedPromptText({ id: 1, text: current, queue }), current);
   assert.match(claimedPromptText({ id: 2, text: 'about /brain in prose', queue }), /^about \/brain in prose\n/); // FAC-102: prose is left alone
 });
+
+test('new --worktree records an assigned linked checkout before launch; other checkouts, a held one and --cwd with it are refused', () => {
+  const t = setup();
+  try {
+    const { main, linked } = gitWorktree(t, 'FAC-12-demo');
+    const other = path.join(fs.realpathSync(t.dir), 'other');
+    fs.mkdirSync(other);
+    const g = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'ignore' });
+    g(other, 'init', '-q');
+    g(other, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+    const foreign = path.join(fs.realpathSync(t.dir), 'other-linked');
+    g(other, 'worktree', 'add', '-q', '-b', 'x', foreign);
+    ok(t.run(['start'], {}, undefined, { cwd: main }));
+    const assign = (dir, ...extra) => t.run(['new', '--worktree', dir, ...extra, '--title', 'demo', '--request', 'demo', '--reason', 'r'], {}, undefined, { cwd: main });
+    assert.match(assign(main).stderr, /is the project checkout, not a worktree: assign a linked worktree/);
+    assert.match(assign(path.join(t.dir, 'nowhere')).stderr, /--worktree needs the path of your git worktree/);
+    assert.match(assign(foreign).stderr, /is a worktree of another repository/);
+    assert.match(assign(linked, '--cwd', t.dir).stderr, /pass --worktree or --cwd, not both/);
+    assert.strictEqual(t.row(1), null, 'a refused assignment creates no session');
+    ok(t.run(['new', '--ticket', 'FAC-12', '--worktree', path.join(linked, '.'), '--title', 'demo', '--request', 'demo', '--reason', 'r'], {}, undefined, { cwd: main }));
+    const r = t.row(1);
+    assert.strictEqual(r.worktree, fs.realpathSync(linked));
+    assert.strictEqual(r.cwd, fs.realpathSync(linked));
+    assert.strictEqual(r.ticket, 'FAC-12');
+    const held = assign(linked);
+    assert.strictEqual(held.status, 2);
+    assert.match(held.stderr, /already assigned to open session S1/);
+    ok(t.run(['new', '--from', 'S1', '--worktree', linked, '--title', 'next', '--request', 'continue', '--reason', 'r'], {}, undefined, { cwd: main }));
+    assert.strictEqual(t.row(2).worktree, fs.realpathSync(linked), 'a successor may take over its parent\'s checkout');
+  } finally { t.cleanup(); }
+});
+
+test('a bound final PR resolves only once GitHub reports that exact PR merged after binding, with no later routed work outstanding', () => {
+  const t = setup();
+  try {
+    const url = 'https://github.com/example/project/pull/19';
+    const asked = path.join(t.dir, 'gh-args');
+    fs.writeFileSync(path.join(t.dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${asked}'\nprintf "%s" "$GH_RESULT"\n`, { mode: 0o755 });
+    const gh = result => ({ PATH: `${t.dir}:${process.env.PATH}`, GH_RESULT: result === undefined ? '' : JSON.stringify(result) });
+    const reconcile = result => json(t.run(['reconcile', '--json'], gh(result)));
+    const mergedNow = (over = {}) => ({ url, state: 'MERGED', mergedAt: new Date(Date.now() + 1000).toISOString(), ...over });
+    ok(t.run(['start']));
+    ok(t.run(['new', '--title', 'Final PR', '--request', 'deliver A', '--reason', 'r']));
+
+    // Only the current worker launch binds, only an open assignment, only a PR URL.
+    assert.strictEqual(t.run(['report', '--finish-on-merge', url], { ORCHESTRATOR_SESSION: '1' }).status, 3);
+    for (const bad of ['https://github.com/example/project/issues/19', `${url}/files`, 'example/project#19']) {
+      assert.strictEqual(t.run(['report', '--finish-on-merge', bad], t.worker(1)).status, 2, bad);
+    }
+    assert.strictEqual(t.run(['report', '--finish-on-merge', url, '--resolved'], t.worker(1)).status, 2);
+    const bound = json(t.run(['report', '--finish-on-merge', url, '--summary', 'PR open', '--json'], t.worker(1)));
+    assert.strictEqual(bound.completion, undefined, 'nothing outstanding: the merge will resolve it');
+    assert.strictEqual(t.row(1).completion_pr, url);
+
+    for (const unverified of [undefined, mergedNow({ state: 'OPEN' }), mergedNow({ url: `${url}0` }), mergedNow({ mergedAt: null }),
+      mergedNow({ mergedAt: '2020-01-01T00:00:00Z' })]) {
+      assert.strictEqual(reconcile(unverified).merge_verified, undefined, JSON.stringify(unverified));
+      assert.strictEqual(t.row(1).status, 'open');
+    }
+    assert.ok(fs.readFileSync(asked, 'utf8').trim().split('\n').every(line => line === `pr view ${url} --json url,state,mergedAt`));
+
+    // Keeping the binding across a status round trip that is not a reopen.
+    t.patchRow(1, { status: 'superseded' }); t.patchRow(1, { status: 'open' });
+    assert.strictEqual(t.row(1).completion_pr, url);
+
+    // start reports what it resolved; GitHub's canonical spelling may differ in case.
+    const started = json(t.run(['start', '--json'], gh(mergedNow({ url: url.replace('example/project', 'Example/Project') }))));
+    assert.strictEqual(started.merge_verified, 'S1');
+    assert.strictEqual(t.row(1).status, 'resolved');
+    reconcile(mergedNow());
+    assert.strictEqual(t.events(1).filter(k => k === 'merge-verified').length, 1, 'one verified transition per binding');
+    assert.notStrictEqual(t.run(['report', '--finish-on-merge', url], t.worker(1)).status, 0, 'a resolved assignment binds nothing');
+
+    // Reopening clears the binding.
+    ok(t.run(['reopen', 'S1']));
+    assert.strictEqual(t.row(1).completion_pr, null);
+    assert.strictEqual(reconcile(mergedNow()).merge_verified, undefined);
+    assert.strictEqual(t.row(1).status, 'open');
+
+    // Work routed after the bound receipt keeps the assignment open until a binding covers it.
+    ok(t.run(['new', '--title', 'Two turns', '--request', 'Answer A', '--reason', 'r']));
+    const a = promptCalls(t).at(-1)[3];
+    ok(t.run(['report', '--finish-on-merge', url, '--prompt-claim', promptReceipt(a)], t.worker(2)));
+    assert.strictEqual(json(t.run(['send', 'S2', '--request', 'Answer follow-up B', '--reason', 'r', '--json'])).action, 'sent');
+    const b = promptCalls(t).at(-1)[3];
+    const stale = json(t.run(['report', '--finish-on-merge', url, '--prompt-claim', promptReceipt(a), '--json'], t.worker(2)));
+    assert.strictEqual(stale.completion, 'deferred', 'the worker is told at once that the binding cannot resolve yet');
+    assert.match(stale.note, /The binding is saved, but its merge would not resolve the session yet/);
+    // The PR merges once, at a fixed time, while B is still outstanding.
+    const mergedOnce = mergedNow();
+    assert.deepStrictEqual(reconcile(mergedOnce).merge_deferred, ['S2']);
+    assert.strictEqual(json(t.run(['start', '--json'], gh(mergedOnce))).merge_deferred, 'S2');
+    assert.strictEqual(t.row(2).status, 'open');
+    const firstBound = t.row(2).completion_bound_at;
+    sleep(1100);
+    ok(t.run(['report', '--finish-on-merge', url.replace('example/project', 'Example/Project'), '--prompt-claim', promptReceipt(b)], t.worker(2)));
+    assert.strictEqual(t.row(2).completion_bound_at, firstBound, 'binding the same PR again keeps the first binding time');
+    const mergedAt = ms => ({ ...mergedOnce, mergedAt: new Date(Date.parse(firstBound) + ms).toISOString() });
+    assert.strictEqual(reconcile(mergedAt(-11 * 60_000)).merge_verified, undefined, 'a merge beyond the clock tolerance does not count');
+    assert.strictEqual(t.row(2).status, 'open');
+    assert.deepStrictEqual(reconcile(mergedOnce).merge_verified, ['S2'], 'the merge between the two bindings counts');
+    assert.strictEqual(t.row(2).status, 'resolved');
+
+    // A different PR is a new binding with its own time; within the tolerance it still counts.
+    ok(t.run(['new', '--title', 'Changed PR', '--request', 'deliver C', '--reason', 'r']));
+    ok(t.run(['report', '--finish-on-merge', url], t.worker(3)));
+    const boundA = t.row(3).completion_bound_at;
+    sleep(1100);
+    ok(t.run(['report', '--finish-on-merge', `${url}0`], t.worker(3)));
+    assert.notStrictEqual(t.row(3).completion_bound_at, boundA, 'binding another PR starts a new binding time');
+    assert.deepStrictEqual(reconcile({ url: `${url}0`, state: 'MERGED', mergedAt: new Date(Date.parse(t.row(3).completion_bound_at) - 60_000).toISOString() }).merge_verified, ['S3'],
+      'a merge within the clock tolerance of the binding counts');
+    assert.strictEqual(t.row(3).status, 'resolved');
+  } finally { t.cleanup(); }
+});
+
+test('a replayed recorder event of the same launch and recorder is recorded once; other recorders and events without one are kept', () => {
+  const t = setup();
+  try {
+    ok(t.run(['start']));
+    ok(t.run(['new', '--harness', 'pi', '--title', 'Pi work', '--request', 'work', '--reason', 'r']));
+    const launch = t.row(1).launch_token;
+    const hook = event => ok(t.run(['hook', 'pi'], { ORCHESTRATOR_SESSION: '1', ORCHESTRATOR_LAUNCH: launch }, JSON.stringify({ kind: 'compact', launch, ...event })));
+    const prompts = () => { const d = t.open(); try { return store.promptCount(d, 1); } finally { d.close(); } };
+    hook({ recorder: 'r1', seq: 7 }); hook({ recorder: 'r1', seq: 7 });
+    assert.strictEqual(t.row(1).compactions, 1);
+    hook({ recorder: 'r1', seq: 8 }); hook({ recorder: 'r2', seq: 7 });
+    assert.strictEqual(t.row(1).compactions, 3, 'another recorder process numbers from 1 again');
+    hook({ seq: 9 }); hook({ seq: 9 }); hook({}); hook({});
+    assert.strictEqual(t.row(1).compactions, 7, 'events without a recorder id are each kept');
+    const before = prompts();
+    hook({ kind: 'prompt', text: 'typed once', recorder: 'r1', seq: 10 }); hook({ kind: 'prompt', text: 'typed once', recorder: 'r1', seq: 10 });
+    assert.strictEqual(prompts(), before + 1);
+    hook({ kind: 'prompt', text: 'from an old launch', launch: 'older', recorder: 'r1', seq: 10 });
+    assert.strictEqual(prompts(), before + 2, 'another launch neither collides nor is deduplicated');
+  } finally { t.cleanup(); }
+});

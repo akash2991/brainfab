@@ -30,7 +30,7 @@ const PI_SETTINGS_PATH = '.pi/settings.json';
 const PINNED_RUNTIME_FILES = ['collect.cjs', 'core.cjs'];
 // Antigravity runs tool events under a matcher and the rest as a flat list.
 const ANTIGRAVITY_TOOL_EVENTS = ['PreToolUse', 'PostToolUse'];
-// FAC-102: and the extension a pre-@@RENAME@@ pull registered.
+// FAC-102: and the extension a pre-7.0.0 pull registered.
 const OWNED_EXTENSIONS = new Set([`../${SOURCE_PATH}/pi.cjs`, `../${TELEMETRY_PATH}/pi.cjs`, LEGACY.piTelemetryExtension]);
 const LAYOUTS = new Set(['claude-project', 'config-dir', 'installation']);
 const SOURCE_GIT_ROOT = '"$(git rev-parse --show-toplevel 2>/dev/null)"';
@@ -391,7 +391,7 @@ function hookCommand(name, entry, dir, target) {
 
 function ownsHook(hook, name, entry, target) {
   if (hook?.type !== 'command' || typeof hook.command !== 'string') return false;
-  // FAC-102: a launcher a pre-@@RENAME@@ pull wrote is owned too, and replaced where it stands.
+  // FAC-102: a launcher a pre-7.0.0 pull wrote is owned too, and replaced where it stands.
   const current = upgradeTelemetryCommand(hook.command);
   const command = usesPinnedLauncher(name, entry) ? stripCodexPin(current, name, entry) : current;
   for (const dir of [SOURCE_PATH, TELEMETRY_PATH]) {
@@ -571,7 +571,7 @@ function antigravityDefinition(settings, entry) {
   return definition || {};
 }
 
-// FAC-102: a pre-@@RENAME@@ pull registered Antigravity telemetry under another key. Its hooks join this key's, where
+// FAC-102: a pre-7.0.0 pull registered Antigravity telemetry under another key. Its hooks join this key's, where
 // the installer finds its own and replaces them; an enabled setting carries over unless this key has one.
 function adoptLegacyAntigravity(settings, entry) {
   const legacy = settings[LEGACY.agyTelemetryHook];
@@ -641,7 +641,7 @@ function assertSettingsParents(root, file) {
 // The pinned launcher supplies its own registry entry. Replacing the installed registry
 // does not retire an old declaration if its runtime pins still match. For a placement the
 // incoming plan no longer owns, refuse rather than removing a handler or shifting its neighbors.
-// `stateDir` is the pre-@@RENAME@@ folder only for a dry run that has not moved it yet (FAC-102).
+// `stateDir` is the pre-7.0.0 folder only for a dry run that has not moved it yet (FAC-102).
 function assertNoRetiredPinnedHooks(target, incoming, scope, installedFiles, stateDir) {
   const registryDir = stateDir ? `${stateDir}/telemetry` : TELEMETRY_PATH;
   const file = path.join(target, registryDir, 'harnesses.json');

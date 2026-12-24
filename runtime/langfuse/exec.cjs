@@ -88,7 +88,7 @@ function validateNativeArgs(harness, args) {
 }
 
 function assertTarget(cwd, env) {
-  if (['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-@@RENAME@@ name */, 'LANGFUSE_TRACING_ENABLED'].some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()))) throw new Error('Tracing disabled.');
+  if (['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-7.0.0 name */, 'LANGFUSE_TRACING_ENABLED'].some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()))) throw new Error('Tracing disabled.');
   if (!fs.statSync(cwd).isDirectory() || findPolicySync(cwd) === null) throw new Error('Target tracing policy refused.');
   // Absence is deliberate per-run consent, not persistent opt-in. Native
   // project trust still governs project resources; no approval flag is added.
@@ -125,7 +125,7 @@ async function exec(argv, options = {}) {
   const childEnv = { ...env };
   // A startup nonce/stock subagent identity from the caller is not the new
   // actor's identity. The durable exact native-session mapping wins instead.
-  // FAC-102: BRAIN_TRACE_LAUNCH_ID is the pre-@@RENAME@@ name of the nonce.
+  // FAC-102: BRAIN_TRACE_LAUNCH_ID is the pre-7.0.0 name of the nonce.
   for (const key of ['BRAINFAB_TRACE_LAUNCH_ID', 'BRAIN_TRACE_LAUNCH_ID', 'PI_SUBAGENT_ID', 'PI_SUBAGENT_SESSION', 'PI_SUBAGENT_AGENT', 'PI_SUBAGENT_NAME']) delete childEnv[key];
   return new Promise((resolve, reject) => {
     let child;

@@ -1,14 +1,14 @@
 'use strict';
 
-// Migration code (FAC-102): the product was called agent-brain before @@RENAME@@ and is now brainfab.
+// Migration code (FAC-102): the product was called agent-brain before 7.0.0 and is now brainfab.
 // This is the only module that may spell the old names. Every old name below exists to find and move what an
-// earlier install left behind, never to write it again. The whole module is removed in 6.0.0.
+// earlier install left behind, never to write it again. The whole module is removed in 8.0.0.
 
 const fs = require('fs');
 const path = require('path');
 
 const STATE_DIR = '.brainfab';
-const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-@@RENAME@@ project state folder
+const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-7.0.0 project state folder
 // The orchestrator's record can be open in live sessions. A pull never moves it; `orchestrator.js migrate-db` does,
 // when no session is live. These are the record's files: the database, its WAL and shared-memory files, and the
 // Claude settings the orchestrator writes beside it.
@@ -43,7 +43,7 @@ const LEGACY_COMMAND_FILES = Object.freeze([
   'commands/brain.toml', 'commands/brain-status.toml',
 ]);
 
-// Installed files whose names changed: a pre-@@RENAME@@ state lists them (under the moved folder), and a pull prunes them.
+// Installed files whose names changed: a pre-7.0.0 state lists them (under the moved folder), and a pull prunes them.
 const LEGACY_INSTALLED_FILES = Object.freeze(['.brainfab/observability/brain-trace.cjs']);
 
 function lstatIfPresent(file) {
@@ -80,7 +80,7 @@ function upgradeState(state) {
   };
 }
 
-// A telemetry hook command a pre-@@RENAME@@ pull wrote, spelled as this release writes it, so that the installer
+// A telemetry hook command a pre-7.0.0 pull wrote, spelled as this release writes it, so that the installer
 // recognizes it as its own and replaces it in place (Codex keys its approvals by position).
 function upgradeTelemetryCommand(command) {
   if (typeof command !== 'string') return command;
@@ -104,7 +104,7 @@ function upgradeProjectSection(text) {
   }).join('');
 }
 
-// Langfuse tracing registered before @@RENAME@@ points at the old folder and the old user-level bootstrap. Only a pull
+// Langfuse tracing registered before 7.0.0 points at the old folder and the old user-level bootstrap. Only a pull
 // with --langfuse rewrites those registrations; until then nothing is traced.
 function legacyTracingRegistered(targetRoot) {
   const needles = [LEGACY.claudeTracingHook, ...LEGACY.piObservabilityPackages, ...LEGACY.piObservabilityExtensions];
@@ -193,13 +193,13 @@ function orchestratorNote(kept) {
 // it, because runtime/ and skills/ files run without scripts/lib. This is the shared form for scripts/.
 function userPath(current, legacy) {
   if (lstatIfPresent(current)) return current;
-  if (legacy && lstatIfPresent(legacy)) return legacy; // migration: pre-@@RENAME@@ location
+  if (legacy && lstatIfPresent(legacy)) return legacy; // migration: pre-7.0.0 location
   return current;
 }
 
 // The BRAIN_* variables became BRAINFAB_*. The new name wins; the old one is read, with one warning per name, until
 // 6.0.0. `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
-// User-settable variables whose old names still work through 5.x. AGENT_BRAIN_TELEMETRY* were the telemetry names.
+// User-settable variables whose old names still work through 7.x. AGENT_BRAIN_TELEMETRY* were the telemetry names.
 const LEGACY_ENV_NAMES = Object.freeze({
   BRAIN_TRACING_ENABLED: 'BRAINFAB_TRACING_ENABLED', BRAIN_TRACE_STATE_DIR: 'BRAINFAB_TRACE_STATE_DIR',
   BRAIN_TRACE_HOOK_INLINE_MS: 'BRAINFAB_TRACE_HOOK_INLINE_MS', BRAIN_TRACE_HOOK_LIFETIME_MS: 'BRAINFAB_TRACE_HOOK_LIFETIME_MS',
@@ -210,17 +210,17 @@ const LEGACY_ENV_NAMES = Object.freeze({
 // One line per old name that is set, for the CLI to print.
 function legacyEnvWarnings(env = process.env) {
   return Object.entries(LEGACY_ENV_NAMES).filter(([old]) => env[old] !== undefined)
-    .map(([old, now]) => `${old} is now ${now}; the old name stops working in brainfab @@REMOVE@@`);
+    .map(([old, now]) => `${old} is now ${now}; the old name stops working in brainfab 8.0.0`);
 }
 
 const warned = new Set();
 function envValue(suffix, env = process.env, warn = message => process.stderr.write(`${message}\n`)) {
   const current = env[`BRAINFAB_${suffix}`];
   if (current !== undefined) return current;
-  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-@@RENAME@@ name
+  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-7.0.0 name
   if (legacy !== undefined && !warned.has(suffix)) {
     warned.add(suffix);
-    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab @@REMOVE@@`);
+    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab 8.0.0`);
   }
   return legacy;
 }

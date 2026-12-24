@@ -13,7 +13,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--brainfab') opts.brainfab = true;
-    // migration (FAC-102): --brain was this flag's name before @@RENAME@@; it still works, with a warning, until @@REMOVE@@.
+    // migration (FAC-102): --brain was this flag's name before 7.0.0; it still works, with a warning, until 8.0.0.
     else if (a === '--brain') { opts.brainfab = true; process.stderr.write('console: --brain is now --brainfab\n'); }
     else if (a.startsWith('--')) { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); opts[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = argv[++i]; }
     else pos.push(a);

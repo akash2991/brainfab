@@ -10,7 +10,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const PROMPT_LIMIT = 4000;
 const ORCHESTRATOR_MARK = /\[orchestrator S\d+\]/;
 const NODE_REQUIREMENT = 'Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+ with node:sqlite enabled';
@@ -139,12 +139,24 @@ ALTER TABLE sessions ADD COLUMN last_work_claim TEXT;
 ALTER TABLE sessions ADD COLUMN work_receipt_required INTEGER NOT NULL DEFAULT 0;
 -- A drained legacy queue tells us nothing about work already submitted.
 UPDATE sessions SET work_receipt_required = 1 WHERE launches > 0 OR launch_token IS NOT NULL;
+`, `
+-- The one GitHub merge that finishes an assignment, the work receipt the
+-- worker gave when it bound it, and when it bound it: an earlier merge never
+-- counts. Reopening clears all three.
+ALTER TABLE sessions ADD COLUMN completion_pr TEXT;
+ALTER TABLE sessions ADD COLUMN completion_claim TEXT;
+ALTER TABLE sessions ADD COLUMN completion_bound_at TEXT;
+-- Each recorder event once: Pi numbers its events per recorder process, and
+-- several processes can share one launch's tab.
+CREATE TABLE recorder_receipts (session_id INTEGER NOT NULL, launch TEXT NOT NULL, recorder TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY (session_id, launch, recorder, seq));
 `];
 
 const UPDATABLE = new Set([
   'title', 'intent', 'summary', 'status', 'model', 'effort', 'persona', 'ticket', 'native_session_id',
   'transcript_path', 'cwd', 'tab_id', 'pane_id', 'agent_name', 'last_active_at', 'resolved_at',
   'last_compacted_at', 'launches', 'identity_seq', 'launch_token', 'launch_pane_id', 'summary_at', 'pending', 'parent_generation', 'worktree',
+  'completion_pr', 'completion_claim', 'completion_bound_at',
 ]);
 
 const ROUTING_FIELDS = [
@@ -225,11 +237,11 @@ function transaction(db, fn, site = null) {
 function createSession(db, fields) {
   const at = now();
   const row = db.prepare(`INSERT INTO sessions
-    (title, intent, summary, status, harness, model, effort, persona, ticket, native_session_id, cwd, parent_id, started_at, last_active_at)
-    VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    (title, intent, summary, status, harness, model, effort, persona, ticket, native_session_id, cwd, parent_id, started_at, last_active_at, worktree)
+    VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     fields.title, fields.intent, fields.summary ?? null, fields.harness, fields.model ?? null,
     fields.effort ?? null, fields.persona ?? null, fields.ticket ?? null, fields.native_session_id ?? null,
-    fields.cwd, fields.parent_id ?? null, at, at);
+    fields.cwd, fields.parent_id ?? null, at, at, fields.worktree ?? null);
   return Number(row.lastInsertRowid);
 }
 
@@ -431,7 +443,7 @@ function pendingOf(row) {
 
 // Persona setup stays in the queue until settlement, but it is not an
 // assignment and has no receipt in the worker's prompt, just like a probe.
-// The launch command a worker opens with. FAC-102: a record written before @@RENAME@@ holds it as /brain.
+// The launch command a worker opens with. FAC-102: a record written before 7.0.0 holds it as /brain.
 const isLaunchCommand = text => /^\/brain(?:fab)? /.test(text);
 const isWorkTurn = entry => !entry.probe && !isLaunchCommand(entry.text);
 
@@ -577,13 +589,22 @@ function releaseOwner(db, owner) {
 // session's current one (`launch`, a token never reused, so a failed launch's
 // late writer cannot pass for its retry), or a start older than the last one
 // applied (`seq`, from Pi's independent writers), does not change them. Prompts are
-// always kept; they are what the user said.
+// kept, as what the user said; an event a recorder process sends again for the
+// current launch (same recorder id and sequence) is applied once.
 function recordHookEvent(db, sessionId, event) {
   return transaction(db, () => {
     const row = getSession(db, sessionId);
     if (!row) return false;
     const at = now();
     const current = event.launch == null || String(event.launch) === String(row.launch_token);
+    // A replayed event of this launch and recorder process is recorded once.
+    // Events without a launch, recorder id and sequence cannot be told apart by
+    // text or time, so they are kept.
+    const seq = Number(event.seq);
+    if (event.launch != null && current && typeof event.recorder === 'string' && event.recorder && Number.isSafeInteger(seq) && seq > 0 &&
+        !db.prepare('INSERT OR IGNORE INTO recorder_receipts VALUES (?, ?, ?, ?)').run(row.id, String(event.launch), event.recorder, seq).changes) {
+      return false;
+    }
     switch (event.kind) {
       case 'start': {
         const seq = event.seq == null ? null : Number(event.seq);

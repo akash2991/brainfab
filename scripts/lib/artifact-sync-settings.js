@@ -54,7 +54,7 @@ function mergePi(settings) {
 }
 
 function mergeAgy(input) {
-  // migration (FAC-102): the pre-@@RENAME@@ hook name. Its Stop entries move under the new name and the old key goes.
+  // migration (FAC-102): the pre-7.0.0 hook name. Its Stop entries move under the new name and the old key goes.
   let settings = input;
   const legacy = input[LEGACY.agyArtifactSyncHook];
   if (legacy !== undefined) {

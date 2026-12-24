@@ -1033,7 +1033,7 @@
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear; fill a missing Pi path from Herdr only for the matching launch and conversation",
+          "Record every worker prompt, compaction, and /clear; apply a Pi event replayed by the same recorder process for the current launch once; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
@@ -1064,6 +1064,12 @@
         ],
         [
           "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore probes, require no other held or uncertain work, and verify that the report covers the latest work turn even after its queue entry was removed. Defer completion for stale or ambiguous receipts, including legacy deliveries without usable receipts; still save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR merged no more than ten minutes before the first binding or later, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Only reopen and report --open clear the binding",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -1103,10 +1109,11 @@
       "steps": [
         ["Start the watcher after start: a background orch watch --once (Claude, re-armed after each wake) or the orchestrator_watch tool (Pi)", "judgment", null, ""],
         ["Poll every 30s; diff against the snapshot kept beside the record; keep a failing source's last state", "det", "skills/orchestrator/scripts/watch.js", ""],
-        ["Report --waiting or --needs-owner before going idle on a review, another PR, or the owner", "judgment", null, ""],
+        ["Report --waiting or --needs-owner before going idle on a review, another PR, the merge of a bound PR, or the owner", "judgment", null, ""],
         ["Print PR opened/merged/closed (artifact PRs left out), resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
         ["Turn each Pi event into one message that starts a turn", "det", "skills/orchestrator/scripts/pi-watch.ts", ""],
-        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""]
+        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""],
+        ["On a PR merged wake, run orch reconcile: it resolves a session bound to that PR (merge_verified) or lists it as merge_deferred", "judgment", null, ""]
       ]
     },
     {

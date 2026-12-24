@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MARKER = '# brainfab-git-check hook';
-// FAC-102: the marker hooks written before @@RENAME@@ carry; they are this script's own and are replaced.
+// FAC-102: the marker hooks written before 7.0.0 carry; they are this script's own and are replaced.
 const LEGACY_MARKER = '# brain-git-check hook';
 const CHECK = path.join(__dirname, 'brainfab-git-check.js');
 

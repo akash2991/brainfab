@@ -10,7 +10,7 @@ const { userPath } = require('../../../scripts/lib/legacy-names');
 const WINDOW_DAYS = 14;
 
 function config() {
-  // FAC-102: a factory or console set up before @@RENAME@@ keeps the old location until it moves.
+  // FAC-102: a factory or console set up before 7.0.0 keeps the old location until it moves.
   const file = process.env.CONSOLE_LANGFUSE_CONFIG || userPath(path.join(os.homedir(), '.config', 'brainfab', 'langfuse.json'), path.join(os.homedir(), '.config', 'agent-brain', 'langfuse.json'));
   let c;
   try { c = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error(`no Langfuse credentials at ${file}`); }

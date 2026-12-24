@@ -44,7 +44,7 @@ function isGuardShim(file) {
       const buf = Buffer.alloc(256);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
       const head = buf.subarray(0, n).toString('utf8');
-      // migration (FAC-102): an earlier shim still on PATH carries the pre-@@RENAME@@ marker; removed in @@REMOVE@@.
+      // migration (FAC-102): an earlier shim still on PATH carries the pre-7.0.0 marker; removed in 8.0.0.
       return head.includes(SHIM_MARKER) || head.includes('# agent-brain-guard-shim');
     } finally { fs.closeSync(fd); }
   } catch { return false; }

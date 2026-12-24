@@ -549,10 +549,10 @@ function normalize(harness, payload, entry = nativeRegistry().harnesses[harness]
 }
 
 function storeDir(env = process.env) {
-  // migration (FAC-102): AGENT_BRAIN_TELEMETRY_DIR was the pre-@@RENAME@@ name, read until @@REMOVE@@.
+  // migration (FAC-102): AGENT_BRAIN_TELEMETRY_DIR was the pre-7.0.0 name, read until 8.0.0.
   const override = env.BRAINFAB_TELEMETRY_DIR ?? env.AGENT_BRAIN_TELEMETRY_DIR;
   if (!override) {
-    // FAC-102: shared with projects still on an earlier version, so never moved: the new store when it exists, otherwise the pre-@@RENAME@@ one when
+    // FAC-102: shared with projects still on an earlier version, so never moved: the new store when it exists, otherwise the pre-7.0.0 one when
     // that exists (migration), otherwise the new one.
     const home = env.HOME || os.homedir();
     const current = path.resolve(home, '.local', 'state', 'brainfab', 'telemetry');
