@@ -5257,3 +5257,14 @@ test('a record left in .agent-brain/ is used where it is, and migrate-db moves i
     assert.notEqual(spawnSync(process.execPath, [CLI, 'migrate-db'], { cwd: dir, env: { ...env, ORCHESTRATOR_DB: current }, encoding: 'utf8' }).status, 0);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// FAC-102: a launch queued as /brain before the rename goes out under the current command name.
+test('a queued pre-rename launch command is sent as /brainfab; other text is unchanged', () => {
+  const { claimedPromptText } = require(CLI);
+  const queue = { id: 7, pane_id: 'w1:p1', launch_pane_id: 'w1:p1' };
+  const old = '/brain backend-engineer [orchestrator S7] Adopt this persona and declare; the brief follows in the next message.';
+  assert.strictEqual(claimedPromptText({ id: 1, text: old, queue }), old.replace('/brain ', '/brainfab '));
+  const current = old.replace('/brain ', '/brainfab '); // FAC-102
+  assert.strictEqual(claimedPromptText({ id: 1, text: current, queue }), current);
+  assert.match(claimedPromptText({ id: 2, text: 'about /brain in prose', queue }), /^about \/brain in prose\n/); // FAC-102: prose is left alone
+});

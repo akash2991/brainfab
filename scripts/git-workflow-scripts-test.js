@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const os = require('os');
 const path = require('path');
 const check = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');
@@ -187,6 +187,40 @@ test('hooks install once and never overwrite a foreign hook', () => {
   assert.match(install(dir, 'skills/x/brainfab-git-check.js')[0], /installed/);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'pre-push'), 'utf8'), '#!/bin/sh\necho mine\n');
   fs.rmSync(dir, { recursive: true });
+});
+
+// FAC-102: hooks and workflows from before the rename run brain-git-check.js.
+test('a hook written before the rename is replaced, and the old script name still runs the check', () => {
+  const OLD = 'brain-git-check.js'; // FAC-102: the pre-rename name
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooks-legacy-'));
+  fs.writeFileSync(path.join(dir, 'commit-msg'), '#!/bin/sh\n# brain-git-check hook\nexit 0\n');
+  assert.match(install(dir, 'skills/x/brainfab-git-check.js')[0], /commit-msg: installed/);
+  assert.ok(fs.readFileSync(path.join(dir, 'commit-msg'), 'utf8').includes(MARKER));
+  fs.rmSync(dir, { recursive: true });
+
+  const scripts = path.join(__dirname, '..', 'skills', 'git-workflow-and-versioning', 'scripts');
+  const run = (script, args, options = {}) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', ...options });
+  const direct = run(path.join(scripts, 'brainfab-git-check.js'), ['branch', 'FAC-1/ok-name']);
+  const viaOld = run(path.join(scripts, OLD), ['branch', 'FAC-1/ok-name']);
+  assert.strictEqual(viaOld.status, direct.status);
+  assert.match(viaOld.stderr, /now brainfab-git-check\.js/);
+  assert.notStrictEqual(run(path.join(scripts, OLD), ['branch', 'not a branch name']).status, 0);
+
+  // The old workflow copies the script alone into a temp folder and runs it in a checkout of the base branch.
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-legacy-'));
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  const rel = '.agents/skills/git-workflow-and-versioning/scripts';
+  fs.mkdirSync(path.join(repo, rel), { recursive: true });
+  fs.copyFileSync(path.join(scripts, 'brainfab-git-check.js'), path.join(repo, rel, 'brainfab-git-check.js'));
+  git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-temp-'));
+  fs.copyFileSync(path.join(scripts, OLD), path.join(temp, OLD));
+  const copied = run(path.join(temp, OLD), ['branch', 'FAC-1/ok-name'], { cwd: repo, env: { ...process.env, BASE_REF: 'main' } });
+  assert.strictEqual(copied.status, direct.status, copied.stderr);
+  assert.ok(fs.existsSync(path.join(temp, 'brainfab-git-check.js')));
+  fs.rmSync(repo, { recursive: true }); fs.rmSync(temp, { recursive: true });
 });
 
 const { checkPushedRefs, checkChangelog, parseNumstat: numstat, ticketSource } = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');

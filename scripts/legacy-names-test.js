@@ -75,12 +75,14 @@ test('migrateProjectState renames the folder and rewrites what it records', () =
 test('migrateProjectState leaves the orchestrator record behind and says how to move it', () => {
   const root = tmp();
   write(root, '.agent-brain/install-state.json', SCHEMA_1);
-  for (const name of ['orchestrator.db', 'orchestrator.db-wal', 'orchestrator.db-shm', 'orchestrator.db.claude-settings.json']) {
+  for (const name of ['orchestrator.db', 'orchestrator.db-wal', 'orchestrator.db-shm', 'orchestrator.db.claude-settings.json',
+    'orchestrator.db.watch.json', 'orchestrator.db.hook.log', 'orchestrator.db.probe-0f1e', 'orchestrator.db.probe-0f1e-journal']) {
     write(root, `.agent-brain/${name}`, name);
   }
   const result = migrateProjectState(root);
   assert.equal(result.action, 'moved');
-  assert.deepEqual(result.kept, ['orchestrator.db', 'orchestrator.db-shm', 'orchestrator.db-wal', 'orchestrator.db.claude-settings.json']);
+  assert.deepEqual(result.kept, ['orchestrator.db', 'orchestrator.db-shm', 'orchestrator.db-wal', 'orchestrator.db.claude-settings.json',
+    'orchestrator.db.hook.log', 'orchestrator.db.probe-0f1e', 'orchestrator.db.probe-0f1e-journal', 'orchestrator.db.watch.json'].sort());
   assert.match(result.message, /migrate-db/);
   assert.deepEqual(fs.readdirSync(path.join(root, '.agent-brain')).sort(), result.kept);
   assert.equal(read(root, '.brainfab/install-state.json').schema, 2);

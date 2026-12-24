@@ -10,6 +10,8 @@ const fs = require('fs');
 const path = require('path');
 
 const MARKER = '# brainfab-git-check hook';
+// FAC-102: the marker hooks written before @@RENAME@@ carry; they are this script's own and are replaced.
+const LEGACY_MARKER = '# brain-git-check hook';
 const CHECK = path.join(__dirname, 'brainfab-git-check.js');
 
 // Single-quote a value for the POSIX shell so nothing in a path is executed.
@@ -38,7 +40,8 @@ function install(hooksDir, checkPathFromRoot) {
   fs.mkdirSync(hooksDir, { recursive: true });
   for (const name of ['commit-msg', 'pre-push']) {
     const file = path.join(hooksDir, name);
-    if (fs.existsSync(file) && !fs.readFileSync(file, 'utf8').includes(MARKER)) {
+    const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    if (current !== null && !current.includes(MARKER) && !current.split('\n').includes(LEGACY_MARKER)) {
       results.push(`${name}: skipped, a hook this script did not write is already there (${file})`);
       continue;
     }

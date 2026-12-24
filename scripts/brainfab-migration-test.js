@@ -130,3 +130,23 @@ test('a dry run on an agent-brain install changes nothing and reports the move',
   const status = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'status', '--check');
   assert.equal(status.status, 1);
 });
+
+test('tracing registered before the rename is reported by a plain pull, and status --check fails until it is redone', t => {
+  const legacyCli = pinnedSource(t, PINS[1][0], PINS[1][1]);
+  if (!legacyCli) return;
+  const home = tmpDir('home');
+  const target = project();
+  assert.equal(run(legacyCli, target, home, 'pull').status, 0);
+  // What `agent-brain pull --langfuse` registered in Claude Code, without its network and Pi steps.
+  const file = path.join(target, '.claude', 'settings.json');
+  const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+  settings.hooks.SessionStart = [...(settings.hooks.SessionStart || []),
+    { hooks: [{ type: 'command', command: 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"' }] }];
+  fs.writeFileSync(file, JSON.stringify(settings, null, 2));
+  const pulled = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull');
+  assert.equal(pulled.status, 0, pulled.stderr);
+  assert.match(pulled.stdout, /brainfab pull --langfuse/);
+  const status = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'status', '--check');
+  assert.equal(status.status, 1, status.stdout);
+  assert.match(status.stdout, /brainfab pull --langfuse/);
+});

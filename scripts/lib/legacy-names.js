@@ -12,7 +12,9 @@ const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-@@RENAME@@ projec
 // The orchestrator's record can be open in live sessions. A pull never moves it; `orchestrator.js migrate-db` does,
 // when no session is live. These are the record's files: the database, its WAL and shared-memory files, and the
 // Claude settings the orchestrator writes beside it.
-const ORCHESTRATOR_RECORD = /^orchestrator\.db(?:-wal|-shm|-journal|\.claude-settings\.json)?$/;
+// Every file the orchestrator keeps beside its record (SQLite sidecars, launch settings, watch state, hook log, probe
+// locks) is named after it, and stays with it: `orch migrate-db` moves them together.
+const ORCHESTRATOR_RECORD = /^orchestrator\.db(?:[-.].*)?$/;
 
 // Exact strings an earlier pull registered in native settings. A pull removes an entry only when it is exactly one of
 // these, the same rule the installers use for their own current entries.
@@ -101,6 +103,19 @@ function upgradeProjectSection(text) {
     return hit ? hit[1] + line.slice(body.length) : line;
   }).join('');
 }
+
+// Langfuse tracing registered before @@RENAME@@ points at the old folder and the old user-level bootstrap. Only a pull
+// with --langfuse rewrites those registrations; until then nothing is traced.
+function legacyTracingRegistered(targetRoot) {
+  const needles = [LEGACY.claudeTracingHook, ...LEGACY.piObservabilityPackages, ...LEGACY.piObservabilityExtensions];
+  return ['.claude/settings.json', '.pi/settings.json'].some(rel => {
+    let text;
+    try { text = fs.readFileSync(path.join(targetRoot, rel), 'utf8'); } catch { return false; }
+    return needles.some(needle => text.includes(JSON.stringify(needle).slice(1, -1)));
+  });
+}
+
+const TRACING_NOTICE = 'Langfuse tracing was registered before the rename and traces nothing until it is registered again: run `brainfab pull --langfuse` once (it keeps the capture policy).';
 
 function upgradeTracing(marker) {
   if (!marker || typeof marker !== 'object' || marker.runtime === undefined) return marker;
@@ -211,7 +226,7 @@ function envValue(suffix, env = process.env, warn = message => process.stderr.wr
 }
 
 module.exports = {
-  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES,
+  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyTracingRegistered, TRACING_NOTICE,
   STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES, ORCHESTRATOR_RECORD,
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, LEGACY_ENV_NAMES, legacyEnvWarnings,
 };

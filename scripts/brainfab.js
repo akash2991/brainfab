@@ -7,7 +7,7 @@ const { RUNTIME_PATH, planLangfuseSettings, preflightLangfuse, installLangfuse }
 const { GUARD_PATH, checkGuardSettings, planGuardSettings, installGuard } = require('./lib/guard-install');
 const { assertInitialSettings, projectSettingsScope } = require('./lib/native-settings');
 const { isWithin } = require('./lib/install-paths');
-const { legacyEnvWarnings } = require('./lib/legacy-names');
+const { legacyEnvWarnings, legacyTracingRegistered, TRACING_NOTICE } = require('./lib/legacy-names');
 
 const SOURCE_ROOT = path.resolve(__dirname, '..');
 
@@ -209,7 +209,7 @@ if (parsed.command === 'status') {
     const status = installStatus({ target: parsed.target });
     console.log(status.message);
     console.log(`target: ${status.targetRoot}`);
-    process.exit(parsed.check && (!status.installed || status.behind || status.registryRecovery || status.modified.length || status.missing.length) ? 1 : 0);
+    process.exit(parsed.check && (!status.installed || status.behind || status.registryRecovery || status.tracingPending || status.modified.length || status.missing.length) ? 1 : 0);
   } catch (err) {
     console.error(err.message);
     process.exit(2);
@@ -268,6 +268,8 @@ try {
   console.log(`target: ${result.targetRoot}`);
   console.log(guardReport);
   console.log(telemetryReport);
+  // FAC-102: a plain pull does not rewrite tracing registered before the rename; say so where it is read.
+  if (!tracing && legacyTracingRegistered(result.targetRoot)) console.log(TRACING_NOTICE);
   if (tracing) {
     const policy = tracing.markerPolicy;
     console.log(parsed.dryRun

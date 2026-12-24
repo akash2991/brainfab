@@ -35,7 +35,7 @@ npx brainfab pull
 That installs the skills, personas, references, templates, project instructions, and the `/brainfab` commands. Run it again to update, with `--dry-run` to preview; `npx brainfab status` shows the installed version. Brainfab's own files are replaced on every pull; only the `## This project` section of your `AGENTS.md` is kept. There are no backups: review and revert with Git.
 
 <!-- FAC-102: the migration note names the old folder and command so readers recognize them. -->
-An install made before brainfab @@RENAME@@ (with an `.agent-brain/` folder and the `agent-brain` command) moves to `.brainfab/` on its next pull; restart the agent sessions in that project afterwards. Details, version pinning, and installing from a checkout: [Pull installation](docs/pull-install.md). Then start a session with `/brainfab`; host notes are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md).
+An install made before brainfab @@RENAME@@ (with an `.agent-brain/` folder and the `agent-brain` command) moves to `.brainfab/` on its next pull; restart the agent sessions in that project afterwards, and if Langfuse tracing was on, run `npx brainfab pull --langfuse` once. Details, version pinning, and installing from a checkout: [Pull installation](docs/pull-install.md). Then start a session with `/brainfab`; host notes are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md).
 
 ## Change it
 

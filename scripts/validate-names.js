@@ -17,6 +17,8 @@ const OLD_NAMES = [
   /\bAgent Skills\b(?! spec)/,
   /(?<![\w.-])\/brain(?:-status)?(?![\w-])/,
   /\bbrain\b/i,
+  /brain(?=[A-Z_])/,                           // brainVersion, brain_context
+  /[a-z]Brain/,                                // buildBrain, readBrainVersion
 ];
 
 // Whole files that keep other names on purpose.
@@ -31,6 +33,7 @@ const EXEMPT_FILES = [
   /^scripts\/lib\/legacy-names\.js$/,          // the migration itself
   /^scripts\/legacy-names-test\.js$/,
   /^scripts\/brainfab-migration-test\.js$/,    // installs the old releases and checks the move
+  /^skills\/git-workflow-and-versioning\/scripts\/brain-git-check\.js$/, // the old checker name, kept until @@REMOVE@@
   /^scripts\/legacy-agent-brain\.js$/,         // the old command, kept until @@REMOVE@@
   /^scripts\/validate-names(-test)?\.js$/,     // this check
 ];
@@ -48,7 +51,7 @@ const EXEMPT_TEXT = [
 ];
 
 // A line naming an old name is migration code when it, or one of the five lines above it, cites FAC-102. In Markdown, a
-// citation covers the rest of its section, up to the next heading.
+// citation covers its own paragraph or list, or the one right after it when it stands alone (an HTML comment).
 const CONTEXT_LINES = 5;
 
 function trackedFiles(root) {
@@ -77,9 +80,13 @@ function findings(root, files = trackedFiles(root)) {
       const context = lines.slice(Math.max(0, i - CONTEXT_LINES), i + 1).join('\n');
       if (/FAC-102/.test(context)) return;
       if (rel.endsWith('.md')) {
+        const blank = n => !lines[n].trim();
         let start = i;
-        while (start > 0 && !/^#{1,6} /.test(lines[start])) start -= 1;
+        while (start > 0 && !blank(start - 1)) start -= 1;
         if (lines.slice(start, i + 1).some(l => /FAC-102/.test(l))) return;
+        let prev = start - 1;
+        while (prev >= 0 && blank(prev)) prev -= 1;
+        if (prev >= 0 && /^\s*<!--.*FAC-102.*-->\s*$/.test(lines[prev]) && (prev === 0 || blank(prev - 1))) return;
       }
       out.push({ file: rel, line: i + 1, text: line.trim().slice(0, 160) });
     });

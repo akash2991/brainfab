@@ -562,7 +562,9 @@ function upgradeFirstBrief(entry, { id, parent_id }) {
 // about a launch environment it may not have. Held user text is unchanged.
 function claimedPromptText(claim) {
   const { text, request, queue } = claim;
-  if (queue.pane_id !== queue.launch_pane_id || store.isLaunchCommand(text)) return text;
+  // FAC-102: a launch queued before the rename is sent under the command's current name; the old one is gone.
+  if (store.isLaunchCommand(text)) return text.replace(/^\/brain /, '/brainfab ');
+  if (queue.pane_id !== queue.launch_pane_id) return text;
   const command = `${WORKER_REPORT} --prompt-claim ${claim.id}`;
   if (request !== undefined) {
     const prefix = `[orchestrator S${queue.id}] ${request}${briefHeader(queue.id)}`;
@@ -1858,4 +1860,4 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { main, parseArgs, score, tokens, tabLabel, harnessArgs, brief, claudeSettings, projectRoot, dbPath, EXIT };
+module.exports = { main, parseArgs, score, tokens, tabLabel, harnessArgs, brief, claudeSettings, projectRoot, dbPath, claimedPromptText, EXIT };

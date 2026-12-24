@@ -19,11 +19,15 @@ npx brainfab pull --dry-run
 <!-- FAC-102: this section names the old folder, command and variables so that readers recognize them. -->
 Before @@RENAME@@, brainfab was published as agent-brain: its state was in `.agent-brain/`, its command was `agent-brain`, its slash commands were `/brain` and `/brain-status`, and its variables began `BRAIN_` or `AGENT_BRAIN_`. The first pull with @@RENAME@@ or later moves the install:
 
+<!-- FAC-102: the old names, so that readers recognize them. -->
+
 - `.agent-brain/` becomes `.brainfab/`, and the hooks, Pi extensions, guard shims and Antigravity keys registered in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` and `.pi/settings.json` are rewritten in place. A project's own hooks keep their places. Codex asks again to approve the rewritten telemetry hooks.
 - `/brain` and `/brain-status` are removed; `/brainfab` and `/brainfab-status` replace them. The template's line naming them in `## This project` is updated; the rest of that section is untouched.
 - The orchestrator's record (`orchestrator.db` and its companions) stays in `.agent-brain/`, because running sessions hold it open, and is still found there. When no orchestrator or worker is running, move it with the orchestrator skill's `migrate-db` (`node .claude/skills/orchestrator/scripts/orchestrator.js migrate-db`, or the `.agents/skills/` copy); it refuses while the project has an owner or a session with a tab.
 - Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved: projects still on an earlier version share them. brainfab keeps using them where they exist.
 - `agent-brain` still runs brainfab, and the old variables still work, each with a warning, until @@REMOVE@@.
+
+<!-- FAC-102 -->
 
 `pull --dry-run` shows the move without making it. If the pull then refuses, the move is undone. Restart agent sessions running in the project afterwards: they hold the old hook paths. If Langfuse tracing is on, run `npx brainfab pull --langfuse` once to register the new bootstrap. Commit the move on its own; `git revert` of that commit brings `.agent-brain/` back. A CLI from before @@RENAME@@ does not find the moved install and reports none, so pin `status --check` in CI to the same release as `pull`.
 
