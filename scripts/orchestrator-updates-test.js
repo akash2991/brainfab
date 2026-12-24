@@ -69,6 +69,7 @@ test('two ticks, passive requests across both hooks, stale/missing evidence and 
   }
   const token = /--check-in (\S+)/.exec(ask)[1];
   assert.match(ask, /already received caller reports/);
+  assert.match(ask, /"\$ORCHESTRATOR_NODE" "\$ORCHESTRATOR_CLI" report --check-in /, 'the check-in uses the pinned Node');
   assert.equal(updates.worker(f.file, piWorker), null, 'offered exactly once');
   assert.equal(updates.worker(f.file, piWorker, { token: 'wrong', summary: 'bad' }), null);
   const ordinary = store.getSession(f.db, piWorker.id);
