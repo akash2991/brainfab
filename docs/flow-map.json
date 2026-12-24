@@ -1487,6 +1487,17 @@
       ]
     },
     {
+      "id": "factory-html-artifacts",
+      "name": "Factory interactive HTML artifacts",
+      "area": "Brain upkeep",
+      "summary": "Browse the registered project's committed HTML on loopback without publishing it.",
+      "steps": [
+        ["Discover committed artifact entries and register their allowed assets", "det", "console/lib/artifact-catalog.js", ""],
+        ["Open the project's stable catalog or viewer URL", "human", null, ""],
+        ["Render the selected document in an opaque sandbox with scoped assets", "det", "console/lib/artifact-routes.js", ""]
+      ]
+    },
+    {
       "id": "factory-telemetry",
       "name": "Factory telemetry",
       "area": "Brain upkeep",
