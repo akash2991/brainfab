@@ -19,7 +19,7 @@ The tool skill for GitHub. It says how to reach GitHub and which call performs e
 
 ## Setup
 
-The server entry is in this skill's `mcp.json`; copy it into your tool's MCP config with the tool's own environment-variable syntax. Tools with only a global config and the CLI fallbacks are in `../../references/tool-auth.md`. Verify with a read-only call before writing anything.
+The server entry is in this skill's `mcp.json` and in `../../references/tool-auth.md`, which ships to projects. It works as it is in Claude Code and Pi; other tools build the header from `GITHUB_PAT` in their own variable syntax. Tools with only a global config and the CLI fallbacks are in `../../references/tool-auth.md`. Verify with a read-only call before writing anything.
 
 ## Operation mapping
 

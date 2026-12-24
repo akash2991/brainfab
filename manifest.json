@@ -34,7 +34,8 @@
     "security-and-hardening",
     "shipping-and-launch",
     "spec-driven-development",
-    "test-driven-development"
+    "test-driven-development",
+    "web-research"
   ],
   "personas": [
     "product-manager",
@@ -42,6 +43,7 @@
     "web-engineer",
     "mobile-engineer",
     "scout",
+    "researcher",
     "code-reviewer",
     "test-engineer",
     "security-auditor",

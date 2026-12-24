@@ -22,7 +22,9 @@ test.after(() => {
 });
 
 function tmpDir(name) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `agent-brain-${name}-`));
+  // Resolve the temp root: on macOS os.tmpdir() can be the /tmp symlink, which buildBrain
+  // rightly refuses as an output before the overlap check these tests exercise.
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `agent-brain-${name}-`));
   temporaryDirs.push(dir);
   return dir;
 }
@@ -84,7 +86,7 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
     assert.equal(fs.readFileSync(path.join(target, host, 'agents/backend-engineer.md'), 'utf8'), nativePersona(sourceBackend, harness));
   }
   const personaFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'));
-  assert.equal(personaFiles.length, 9, 'the pull fixture covers every shipped persona');
+  assert.equal(personaFiles.length, 10, 'the pull fixture covers every shipped persona');
   for (const file of personaFiles) {
     const installed = fs.readFileSync(path.join(target, '.pi', 'agents', file), 'utf8');
     const toolsLine = installed.match(/^tools: (.*)$/m);
@@ -746,6 +748,14 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   assert.doesNotMatch(nativePersona(scout, 'pi'), /mcp__linear__\*|tool_search|save_issue/);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^tools:.*\b(edit|write)\b/m, 'Pi read-only persona gains no application write permission');
   assert.deepEqual(nativeTools('linear', 'claude'), ['Read', 'Glob', 'Grep', 'Skill', 'Edit', 'Write', 'mcp__linear']);
+
+  const researcher = fs.readFileSync(path.join(ROOT, 'agents/researcher.md'), 'utf8');
+  assert.match(nativePersona(researcher, 'claude'), /^tools: Read, Glob, Grep, Skill, WebSearch, WebFetch, mcp__linear__/m);
+  assert.doesNotMatch(nativePersona(researcher, 'claude'), /^tools:.*\b(Edit|Write|Bash)\b/m, 'the researcher edits nothing');
+  assert.match(nativePersona(researcher, 'gemini'), /^tools: \[.*google_web_search, web_fetch/m);
+  assert.doesNotMatch(nativePersona(researcher, 'gemini'), /^tools:.*\b(write_file|replace|run_shell_command)\b/m);
+  assert.doesNotMatch(nativePersona(researcher, 'pi'), /^tools:.*\b(edit|write|bash)\b/m);
+  assert.match(labelErrors('shell, web (read-only)').join(), /cannot be combined with "shell"/);
 
   const reviewer = fs.readFileSync(path.join(ROOT, 'agents/code-reviewer.md'), 'utf8');
   for (const harness of ['claude', 'gemini', 'pi']) assert.equal(nativePersona(reviewer, harness), reviewer, 'absence of an allowlist preserves native defaults, including available extension tools');

@@ -17,7 +17,7 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 |---|---|
 | `AGENTS.md` · `CLAUDE.md` | how to work on this repository; `CLAUDE.md` only points at `AGENTS.md` |
 | `project/` | files copied as they are to a project's root: `AGENTS.md`, the organization every agent runs under, with the installed skills and personas filled in by the build; `SOUL.md`, how every agent carries itself |
-| `agents/` | personas: root, product manager, backend, web, and mobile engineers, scout, the reviewers |
+| `agents/` | personas: root, product manager, backend, web, and mobile engineers, scout, researcher, the reviewers |
 | `skills/` | the flat skill dump, including the convention skills, each a table of rules with ids, none overridable; `manifest.json` names the ones in the brain |
 | `references/` | ticket anatomy, commit and PR anatomy, review guidelines, the development loop, the documentation map, context scope, the upstream checklists |
 | `templates/` | the documents a project fills in: ARCHITECTURE, PRD, HLD, LLD, DOMAIN, ADR, DEVELOPMENT, DEPLOYMENT, CHANGELOG, LEARNINGS |
@@ -26,7 +26,7 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 
 ## Use it
 
-Run this **inside the repository that wants the brain** (Node.js 22+, npm, and Git):
+Run this **inside the repository that wants the brain** (Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+; npm and Git):
 
 ```bash
 npx brainfab pull

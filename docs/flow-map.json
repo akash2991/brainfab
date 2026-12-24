@@ -179,7 +179,7 @@
           "P10"
         ],
         [
-          "Size within 400 lines and 10 files",
+          "Size within 400 changed lines and 10 logical files; verified design siblings count together only for the file budget",
           "det",
           "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
           "P11"
@@ -575,6 +575,19 @@
       ]
     },
     {
+      "id": "research",
+      "name": "Research an outside question",
+      "area": "Planning and design",
+      "summary": "Researcher answers from outside sources with a dated citation behind every claim; edits nothing.",
+      "steps": [
+        ["Frame the question, its constraints and the date it must hold", "judgment"],
+        ["Search and read primary sources in public terms only", "judgment"],
+        ["Record what each source says apart from what is concluded", "judgment"],
+        ["Reopen every citation and confirm it says what the report claims", "judgment"],
+        ["Decide whether to act on the recommendation", "human"]
+      ]
+    },
+    {
       "id": "artifact-sync",
       "name": "Keep artifacts current",
       "area": "Planning and design",
@@ -854,6 +867,18 @@
           ""
         ],
         [
+          "Check the shape of an owner's skip in models.json: by the owner, a real date, their words, on at most one independent entry and no other",
+          "det",
+          "scripts/validate-models.js",
+          ""
+        ],
+        [
+          "Leave a skipped independent pass unrun: the PR records it as skipped by the owner, quoting them, never as passed; the other pass and the synthesis still run",
+          "det",
+          null,
+          ""
+        ],
+        [
           "Synthesize both reviews",
           "judgment",
           null,
@@ -912,7 +937,7 @@
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
-          "Claim the project's one orchestrator in the record and reconcile it with live tabs",
+          "Create a distinct owner claim for the project's orchestrator and reconcile the record with live tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -936,7 +961,25 @@
           "M2"
         ],
         [
-          "Launch, resume, or restart the worker under its session id with hooks and held prompts; message a live one",
+          "Reject an explicitly different harness across placement and delivery checks, tracked startup, status probes and agent-list adoption. Match conversations by exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing native identity is compatible in the recorded pane but does not authorize adoption",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Resume or relaunch checks earlier placements without closing them; compare the owner claim and routing snapshot before updating the placement",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Prepare Claude settings before staging. On a fresh same-ID Claude or Pi restart of a missing transcript, stage no path so startup can record the new one; retain the original snapshot for fencing and rollback. Record the new launch and any parent supersession on the same owner claim and route, then issue agent start outside the lock",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Name the recorded session and any unstarted pane on pre-start failure. On a tab-create error or incomplete reply, direct the current owner to check status and the worker's conversation before resubmitting. After an attempted start restore only on a matching pane get error naming the exact attempted pane as missing, and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -966,37 +1009,49 @@
           ""
         ],
         [
-          "Hold prompts until each is accepted, then deliver the rest",
+          "Before claiming the first Claude or Pi launch prompt, require pane get to verify the exact pane and expected harness without contradicting the current conversation. For Pi, accept the exact hook-recorded path and fill a missing path only from a supported ID filename. A missing native ID alone is compatible. On missing or unverified observations or a mismatch, keep the placement and exact queue and report the hold without submitting even persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Settle a prompt of unknown delivery after checking the worker (resend or drop)",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. Keep the latest work receipt when removing a submitted prompt, including one checked and dropped as delivered by the owner. Record delivery separately from completion. If a successful work wait names a different pane, harness, or conversation, pause before claiming the unsent tail. Settle only the submitted entry without replaying it or claiming verified delivery",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject an explicitly different harness or a known conversation mismatch in both preflight and the wait reply. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane. Clear only the probe on an exact-target refusal; retain unconfirmed probes on wrong-target refusals, timeout or stall, without changing work-prompt replay rules. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read status without asking while a probe is in progress; after an interrupted or unconfirmed probe's Herdr call ends, check the worker and drop only the probe. For user work of unknown delivery, check the worker before settling (resend or drop)",
           "judgment",
           null,
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear",
+          "Record every worker prompt, compaction, and /clear; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
         ],
         [
-          "Worker verifies its assigned ticket and keeps the record current",
-          "judgment",
-          null,
-          ""
-        ],
-        [
-          "Record reported metadata for the next tab creation, without mutating any existing tab",
+          "Generate worker reporting instructions with the pinned Node command. On fresh resume of a never-started v3 session, refresh only its own held first brief's generated instructions, preserving the request, persona order and any quoted earlier briefs. Embed a claim receipt in the launched worker's routed work messages, without changing the held text or persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Close a settled worker's tab, keeping its record",
+          "Worker verifies its assigned ticket and keeps the record current with the pinned report command",
+          "judgment",
+          null,
+          ""
+        ],
+        [
+          "Record reported metadata, including evidence of a confirmed ticket for a session seeded with --from, without mutating existing tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -1006,7 +1061,51 @@
           "human",
           null,
           ""
+        ],
+        [
+          "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore probes, require no other held or uncertain work, and verify that the report covers the latest work turn even after its queue entry was removed. Defer completion for stale or ambiguous receipts, including legacy deliveries without usable receipts; still save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read the answer and verify the conversation before optionally closing only its pane in Herdr; do not use stop or --force to close it",
+          "human",
+          null,
+          ""
+        ],
+        [
+          "Report pane existence separately from worker liveness. Plain status returns the durable record, summary and probe recovery guidance when pane lookup fails, with unknown liveness, unverified pane and the lookup error; --ask refuses without sending. Only exact pane_not_found confirms absence; find treats agent-list omission as unverified",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved pane placement only on a matching pane get error naming the exact recorded pane as missing",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Recover a legacy tab-only placement with reconcile: require tab_not_found for the exact recorded tab and the same owner claim and route. Clear placement in SQLite without closing anything or changing status, conversation or held work",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
         ]
+      ]
+    },
+    {
+      "id": "orchestrate-updates",
+      "name": "Post scheduled orchestrator chat updates",
+      "area": "Brain upkeep",
+      "summary": "An approved Sheprd heartbeat gates the project's configurable interval (default 10m). It posts one bounded entry to the bound Pi conversation without starting a turn.",
+      "steps": [
+        ["Bind the exact Pi owner session and prepare its local Sheprd plan", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Review the checked plan, approve it on the intended host, and ask to resume", "human", null, ""],
+        ["Gate each pulse on pause, interval and one pending digest", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["When idle and still the same owner, claim the pulse and post one chat entry; only after it posts, offer one passive check-in per eligible worker", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Surface a request only on a worker's natural turn via the Pi recorder or Claude hook", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["Report progress and already received delegated updates; mark missing replies without polling", "judgment", null, ""]
       ]
     },
     {

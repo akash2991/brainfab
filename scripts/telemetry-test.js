@@ -3920,6 +3920,11 @@ for (const [pin, base] of [
   ['2.1.1', 'd315137b7fc9e7cccde3a4a1380b07bbd34e7a30'],
   ['2.2.0', 'a7007c65bf92787206168783545a8c26f673ba05'],
   ['2.3.0', '82136e11494cf3a32d8c7a49ec78458ac37871e9'],
+  ['2.3.1', '5468efb33cf5e26c34634d06b0f88962892424d2'],
+  ['2.4.0', '4cbd37e566930c8eabccfb9544ba2faa34f1185b'],
+  ['2.4.1', '77dd0be0fda637577cbcc0c7b5b737a183a41563'],
+  ['2.5.0', '86becf9e7ed6dd24ecd4ce787eb9f4b491acdfe2'],
+  ['3.0.0', '73d22b3ade697d7c026504e37ff80f9fd7e286cb'],
 ]) test(`Git revert restores the separately committed telemetry upgrade for the pinned ${pin} CLI`, t => {
   if (spawnSync('git', ['cat-file', '-e', `${base}^{commit}`], { cwd: ROOT }).status !== 0) {
     return t.skip(`requires the pinned ${pin} Git object; run in a full checkout`);

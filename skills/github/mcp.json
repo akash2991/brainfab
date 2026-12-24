@@ -3,7 +3,9 @@
     "github": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",
-      "headers": { "Authorization": "Bearer ${GITHUB_PAT}" }
+      "headersHelper": "t=$(gh auth token --hostname github.com) && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\"",
+      "auth": "bearer",
+      "bearerToken": "!gh auth token --hostname github.com"
     }
   }
 }
