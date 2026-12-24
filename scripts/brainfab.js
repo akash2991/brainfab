@@ -7,7 +7,7 @@ const { RUNTIME_PATH, planLangfuseSettings, preflightLangfuse, installLangfuse }
 const { GUARD_PATH, checkGuardSettings, planGuardSettings, installGuard } = require('./lib/guard-install');
 const { assertInitialSettings, projectSettingsScope } = require('./lib/native-settings');
 const { isWithin } = require('./lib/install-paths');
-const { legacyEnvWarnings, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, GUARD_PATH_NOTICE } = require('./lib/legacy-names');
+const { legacyEnvWarnings, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, guardPathNotice } = require('./lib/legacy-names');
 
 const SOURCE_ROOT = path.resolve(__dirname, '..');
 
@@ -270,7 +270,8 @@ try {
   console.log(telemetryReport);
   // FAC-102: a plain pull does not rewrite tracing registered before the rename; say so where it is read.
   if (!tracing && legacyTracingRegistered(result.targetRoot)) console.log(TRACING_NOTICE);
-  if (legacyGuardOnPath(result.targetRoot)) console.log(GUARD_PATH_NOTICE);
+  const staleGuardPath = legacyGuardOnPath();
+  if (staleGuardPath.length) console.log(guardPathNotice(staleGuardPath));
   if (tracing) {
     const policy = tracing.markerPolicy;
     console.log(parsed.dryRun

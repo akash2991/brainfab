@@ -119,9 +119,10 @@ function legacyTracingRegistered(targetRoot) {
 // profile or harness config that a pull cannot see. After the move that folder is gone and git runs unguarded. Any
 // such entry that no longer exists is the failure itself, whichever checkout it names or however it is spelled (a
 // symlink, /tmp for /private/tmp); one that still exists (a dry run, a project not yet moved) is still guarded.
-function legacyGuardOnPath(_targetRoot, env = process.env) {
+// Returns those entries, so the notice can say which checkout each one names.
+function legacyGuardOnPath(env = process.env) {
   const tail = path.join(path.sep, LEGACY.guardBin);
-  return String(env.PATH || '').split(path.delimiter).some(entry => {
+  return String(env.PATH || '').split(path.delimiter).filter(entry => {
     if (!entry) return false;
     const full = path.resolve(entry);
     if (!full.endsWith(tail)) return false;
@@ -129,7 +130,7 @@ function legacyGuardOnPath(_targetRoot, env = process.env) {
   });
 }
 
-const GUARD_PATH_NOTICE = `PATH still lists ${LEGACY_STATE_DIR}/guard/bin, which a pull moved: change it to ${STATE_DIR}/guard/bin wherever it is set (shell profile, .envrc, harness config), or git and gh run without the branch guard.`;
+const guardPathNotice = entries => `PATH lists ${entries.join(', ')}, which no longer exists: a pull moved ${LEGACY_STATE_DIR}/ to ${STATE_DIR}/, so change it to ${STATE_DIR}/guard/bin wherever it is set (shell profile, .envrc, harness config), or git and gh run there without the branch guard.`;
 
 const TRACING_NOTICE = 'Langfuse tracing was registered before the rename and traces nothing until it is registered again: run `brainfab pull --langfuse` once (it keeps the capture policy).';
 
@@ -242,7 +243,7 @@ function envValue(suffix, env = process.env, warn = message => process.stderr.wr
 }
 
 module.exports = {
-  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, GUARD_PATH_NOTICE,
+  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, guardPathNotice,
   STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES, ORCHESTRATOR_RECORD,
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, LEGACY_ENV_NAMES, legacyEnvWarnings,
 };

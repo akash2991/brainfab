@@ -10,6 +10,8 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+// FAC-102: a dead .agent-brain/guard/bin entry on the developer's own PATH would make status --check fail here.
+process.env.PATH = (process.env.PATH || '').split(path.delimiter).filter(e => !/[\\/]\.agent-brain[\\/]guard[\\/]bin[\\/]?$/.test(e)).join(path.delimiter);
 const test = require('node:test');
 
 const ROOT = path.resolve(__dirname, '..');

@@ -6,6 +6,8 @@ const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+// FAC-102: a dead .agent-brain/guard/bin entry on the developer's own PATH would make status --check fail here.
+process.env.PATH = (process.env.PATH || '').split(path.delimiter).filter(e => !/[\\/]\.agent-brain[\\/]guard[\\/]bin[\\/]?$/.test(e)).join(path.delimiter);
 const test = require('node:test');
 
 const { buildBrainfab, assertSafeOutput, splitFrontmatter } = require('./lib/build-brainfab');

@@ -10,7 +10,7 @@ const test = require('node:test');
 
 const {
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, legacyEnvWarnings, LEGACY_COMMAND_FILES,
-  legacyGuardOnPath, GUARD_PATH_NOTICE,
+  legacyGuardOnPath, guardPathNotice,
 } = require('./lib/legacy-names');
 
 function tmp() {
@@ -159,12 +159,13 @@ test('an old guard folder on PATH is noticed once it is gone, wherever it points
     const gone = path.join(dir, 'moved', '.agent-brain', 'guard', 'bin');
     const kept = path.join(dir, 'kept', '.agent-brain', 'guard', 'bin');
     fs.mkdirSync(kept, { recursive: true });
-    const at = (...entries) => legacyGuardOnPath(dir, { PATH: entries.join(path.delimiter) });
+    const at = (...entries) => legacyGuardOnPath({ PATH: entries.join(path.delimiter) }).length > 0;
     assert.equal(at('/usr/bin', gone, '/bin'), true, 'any checkout, not only this one');
     assert.equal(at(`${gone}/`), true);
     assert.equal(at(kept), false, 'a folder not yet moved still guards');
     assert.equal(at(path.join(dir, 'moved', '.brainfab', 'guard', 'bin')), false);
-    assert.equal(legacyGuardOnPath(dir, {}), false);
-    assert.match(GUARD_PATH_NOTICE, /\.brainfab\/guard\/bin/);
+    assert.deepEqual(legacyGuardOnPath({}), []);
+    assert.deepEqual(legacyGuardOnPath({ PATH: ['/usr/bin', gone, kept].join(path.delimiter) }), [gone]);
+    assert.match(guardPathNotice([gone]), new RegExp(`PATH lists ${gone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, which no longer exists.*\\.brainfab/guard/bin`));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
