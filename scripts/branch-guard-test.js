@@ -442,6 +442,179 @@ test('PATH shims (FAC-49) resolve across multiple installs without recursion, en
   assert.equal(runGit(['status', '--short']).status, 0);
 });
 
+const createArgs = ['pr', 'create', '--repo', 'github.com/Owner/Repo', '--head', 'topic', '--base', 'main', '--title', 'code PR', '--body-file', '-'];
+
+test('W12 create matcher allows only explicit, noninteractive same-repo candidates', () => {
+  const { createScope } = require('../runtime/guard/exec-guard.cjs');
+  const saved = process.env.GH_PROMPT_DISABLED;
+  process.env.GH_PROMPT_DISABLED = '1';
+  try {
+    assert.deepEqual(createScope(createArgs), ['Owner/Repo', 'topic']);
+    assert.deepEqual(createScope(['pr', 'create', '-R=github.com/Owner/Repo', '-H=topic', '-t', '--web', '-b', '']), ['Owner/Repo', 'topic']);
+    for (const args of [
+      ['pr', 'new', ...createArgs.slice(2)], ['api', 'repos/Owner/Repo/pulls'], ['pr', 'view'],
+      ['pr', 'create', ...createArgs.slice(4)], [...createArgs.slice(0, 4), ...createArgs.slice(6)],
+      createArgs.map(x => x === 'topic' ? 'fork:topic' : x), createArgs.map(x => x === 'topic' ? 'topic-artifacts' : x),
+      createArgs.map(x => x === 'github.com/Owner/Repo' ? 'Owner/Repo' : x),
+      createArgs.map(x => x === 'github.com/Owner/Repo' ? 'enterprise.test/Owner/Repo' : x),
+      ...['--dry-run', '--web', '-w', '--editor', '-e', '--help', '--', '--repo=github.com/another/repo'].map(x => [...createArgs, x]),
+    ]) assert.equal(createScope(args), null, args.join(' '));
+  } finally {
+    if (saved === undefined) delete process.env.GH_PROMPT_DISABLED;
+    else process.env.GH_PROMPT_DISABLED = saved;
+  }
+});
+
+function prFixture() {
+  const root = fs.realpathSync(tmpDir('pr-repo'));
+  const guard = path.join(root, '.agent-brain/guard');
+  fs.cpSync(path.join(ROOT, 'runtime/guard'), guard, { recursive: true });
+  const fakeBin = tmpDir('pr-bin');
+  fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh
+if [ "$W12_GH_SIGNAL" ]; then kill -TERM $$; fi
+printf 'https://github.com/Owner/Repo/pull/1\\n'
+IFS= read -r line
+printf 'gh stderr: %s\\n' "$line" >&2
+exit "\${W12_GH_STATUS:-0}"
+`, { mode: 0o755 });
+  const env = { ...process.env, HOME: tmpDir('pr-home'), GIT_CONFIG_NOSYSTEM: '1', GH_PROMPT_DISABLED: '1',
+    PATH: [path.join(guard, 'bin'), fakeBin, process.env.PATH].join(path.delimiter) };
+  const run = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: root, env, encoding: 'utf8', timeout: 5000, ...opts });
+  const git = (...args) => {
+    const res = run('git', args);
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  };
+  git('init', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('remote', 'add', 'origin', 'git@github.com:Owner/Repo.git');
+  writeJson(path.join(root, 'models.json'), { 'artifact-sync': { harness: 'pi' }, artifacts: [{ path: 'NOTES.md', sources: ['src/**'] }] });
+  git('add', 'models.json');
+  git('commit', '-m', 'base');
+  git('switch', '-c', 'topic');
+  git('commit', '--allow-empty', '-m', 'head');
+  git('update-ref', 'refs/remotes/origin/topic', 'HEAD');
+  const hook = path.join(root, '.agents/skills/documentation/scripts/artifact-sync.js');
+  const state = path.join(root, '.git/agent-brain/artifact-sync');
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  return { root, guard, env, run, git, hook, state };
+}
+
+async function waitFor(file, count = 1) {
+  for (let i = 0; i < 250; i++) {
+    if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim().split('\n').length >= count) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.fail(`Timed out waiting for ${count} record(s) in ${file}`);
+}
+
+test('W12 dispatch binds the hook to the shim checkout, origin, and published current branch', () => {
+  const { root, guard, run, git, hook } = prFixture();
+  const published = git('rev-parse', 'HEAD');
+  const scope = (repo = 'owner/repo', head = 'topic', cwd = root, pin = published) => {
+    const src = `process.stdout.write(JSON.stringify(require(${JSON.stringify(path.join(guard, 'exec-guard.cjs'))}).createdPRHook(...process.argv.slice(1)) || null))`;
+    const res = run(process.execPath, ['-e', src, repo, head, ...(pin ? [pin] : [])], { cwd });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout);
+  };
+  assert.equal(scope(), null, 'missing hook');
+  fs.symlinkSync(path.join(ROOT, 'skills/documentation/scripts/artifact-sync.js'), hook);
+  assert.equal(scope(), null, 'symlinked hook');
+  fs.unlinkSync(hook);
+  fs.writeFileSync(hook, '// fixture');
+  assert.deepEqual(scope('owner/repo', 'topic', path.dirname(hook)), { root, hook, published }, 'subdirectory in the same checkout');
+  assert.equal(scope('owner/repo', 'topic', root, null), null, 'no pinned SHA');
+  assert.equal(scope('owner/repo', 'topic', root, git('rev-parse', 'main')), null, 'a different pinned SHA');
+  assert.equal(scope('other/repo'), null, 'other repository');
+  assert.equal(scope('owner/repo', 'main'), null, 'other branch');
+  assert.equal(scope('owner/repo', 'topic', ROOT), null, 'different checkout');
+  git('remote', 'set-url', '--push', 'origin', 'https://github.com/Other/Repo.git');
+  assert.equal(scope(), null, 'different push repository');
+  git('remote', 'set-url', '--push', 'origin', 'https://github.com/Owner/Repo.git');
+  git('switch', '--detach');
+  assert.equal(scope(), null, 'detached head');
+  git('switch', 'topic');
+  git('commit', '--allow-empty', '-m', 'local-only');
+  assert.equal(scope(), null, 'local and published tips differ');
+});
+
+test('W12 fires after successful gh create without waiting, preserves gh status/stdio, and reuses W12 deduplication', async () => {
+  const { root, env, run, hook, state, git } = prFixture();
+  const started = path.join(root, 'hook-started');
+  const release = path.join(root, 'release-hook');
+  const finished = path.join(root, 'hook-finished');
+  const realHook = path.join(ROOT, 'skills/documentation/scripts/artifact-sync.js');
+  fs.writeFileSync(hook, `
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+assert.deepEqual(process.argv.slice(2), ['hook', '--cwd', ${JSON.stringify(root)}, '--expect-repo', 'Owner/Repo', '--expect-branch', 'topic', '--expect-head', ${JSON.stringify(git('rev-parse', 'HEAD'))}]);
+fs.appendFileSync(${JSON.stringify(started)}, 'started\\n');
+const fallback = setTimeout(() => process.exit(99), 10000);
+const timer = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(release)})) return;
+  clearInterval(timer);
+  clearTimeout(fallback);
+  const result = require(${JSON.stringify(realHook)}).hook(process.argv[4]);
+  fs.appendFileSync(${JSON.stringify(finished)}, result + '\\n');
+  console.error('must not leak into gh output');
+  process.exitCode = 99;
+}, 20);
+`);
+  const call = extra => run('gh', createArgs, { input: 'from stdin\n', env: { ...env, ...extra } });
+  assert.equal(call({ W12_GH_STATUS: '23' }).status, 23);
+  assert.equal(call({ W12_GH_SIGNAL: '1' }).signal, 'SIGTERM');
+  assert.equal(call({ BRAIN_ARTIFACT_SYNC: '1' }).status, 0);
+  const success = call();
+  assert.equal(success.status, 0, success.error?.message || success.stderr);
+  assert.equal(success.stdout, 'https://github.com/Owner/Repo/pull/1\n');
+  assert.equal(success.stderr, 'gh stderr: from stdin\n');
+  await waitFor(started, 1);
+  assert.equal(fs.existsSync(finished), false, 'gh returns before a blocked hook finishes');
+  fs.writeFileSync(release, 'go');
+  await waitFor(finished, 1);
+  const stateFile = path.join(state, fs.readdirSync(state).find(f => f.endsWith('.json')));
+  const first = fs.statSync(stateFile).mtimeMs;
+  assert.equal(call().status, 0);
+  await waitFor(finished, 2);
+  assert.deepEqual(fs.readFileSync(started, 'utf8').trim().split('\n'), ['started', 'started']);
+  assert.match(fs.readFileSync(finished, 'utf8'), /^no artifact is due\n[0-9a-f]+ already synced or attempted\n$/);
+  assert.equal(fs.statSync(stateFile).mtimeMs, first, 'second notification does not rewrite sync state for the same tip');
+});
+
+test('a successful gh create at A does not dispatch W12 after the checkout and tracking ref advance to B', async () => {
+  const { root, env, run, git, hook } = prFixture();
+  const a = git('rev-parse', 'HEAD');
+  const b = git('commit-tree', 'HEAD^{tree}', '-p', a, '-m', 'later pushed tip');
+  const trace = path.join(root, 'handoff-trace');
+  const preload = path.join(root, 'advance-before-helper.cjs');
+  fs.writeFileSync(hook, '// The preload records any attempt to dispatch this hook.');
+  fs.writeFileSync(preload, `
+if (process.argv[2] === 'w12-pr-created') {
+  const fs = require('node:fs');
+  const cp = require('node:child_process');
+  const record = line => fs.appendFileSync(${JSON.stringify(trace)}, line + '\\n');
+  process.once('exit', () => record('helper exited'));
+  // The real shim has returned from gh but has not yet made its first helper lookup.
+  for (const ref of ['refs/heads/topic', 'refs/remotes/origin/topic']) {
+    cp.execFileSync('git', ['update-ref', ref, ${JSON.stringify(b)}, ${JSON.stringify(a)}]);
+  }
+  record('advanced to B');
+  const spawn = cp.spawn;
+  cp.spawn = (cmd, args, options) => {
+    record('dispatched ' + args.at(-1));
+    return spawn(cmd, args, options);
+  };
+}
+`);
+  const nodeOptions = [env.NODE_OPTIONS, `--require=${JSON.stringify(preload)}`].filter(Boolean).join(' ');
+  const result = run('gh', createArgs, { input: 'body\n', env: { ...env, NODE_OPTIONS: nodeOptions } });
+  assert.equal(result.status, 0, result.error?.message || result.stderr);
+  await waitFor(trace, 2);
+  assert.equal(git('rev-parse', 'HEAD', 'refs/remotes/origin/topic'), `${b}\n${b}`);
+  assert.equal(fs.readFileSync(trace, 'utf8'), 'advanced to B\nhelper exited\n');
+});
+
 test('unsafe or invalid settings are refused', () => {
   const cases = [
     ['.claude/settings.json', '{not json'],

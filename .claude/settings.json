@@ -10,7 +10,10 @@
       { "matcher": "^(?:Agent|Task|Skill)$", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/langfuse/bootstrap-claude.cjs\"", "timeout": 8 }] },
       { "matcher": "^(?:Bash|Monitor)$", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/guard/claude-hook.cjs\" || exit 2", "timeout": 10 }] }
     ],
-    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/langfuse/bootstrap-claude.cjs\"", "timeout": 8 }] }],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/langfuse/bootstrap-claude.cjs\"", "timeout": 8 }] },
+      { "matcher": "Read", "hooks": [{ "type": "command", "command": "f=\"$CLAUDE_PROJECT_DIR/skills/documentation/scripts/artifact-context.cjs\"; [ ! -f \"$f\" ] || node \"$f\" || true", "timeout": 5 }] }
+    ],
     "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/langfuse/bootstrap-claude.cjs\"", "timeout": 8 }] }],
     "SubagentStart": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/langfuse/bootstrap-claude.cjs\"", "timeout": 8 }] }],
     "SubagentStop": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/runtime/langfuse/bootstrap-claude.cjs\"", "timeout": 8 }] }, { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/skills/documentation/scripts/artifact-sync.js\" hook", "timeout": 10 }] }],

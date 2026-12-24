@@ -179,7 +179,7 @@
           "P10"
         ],
         [
-          "Size within 400 lines and 10 files",
+          "Size within 400 changed lines and 10 logical files; verified design siblings count together only for the file budget",
           "det",
           "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
           "P11"
@@ -355,10 +355,26 @@
       ]
     },
     {
+      "id": "publish-brainfab-npm",
+      "name": "Publish the Brainfab CLI to npm",
+      "area": "Git and delivery",
+      "summary": "Release the reviewed brain version to the official public `brainfab` package, retaining the `agent-brain` bin and install state.",
+      "steps": [
+        ["Authorize the public release and confirm the registry and publisher", "human", null, null],
+        ["Choose the next brain version", "judgment", null, null],
+        ["Validate the new changelog section", "det", "scripts/validate-changelog.js", null],
+        ["Audit the tarball contents and lifecycle scripts", "judgment", null, null],
+        ["Test the fresh and project-local CLI from the tarball", "det", "scripts/agent-brain-pull-test.js", null],
+        ["Complete both independent reviews and synthesis on the final revision, merge, and tag the merge commit", "judgment", null, null],
+        ["Publish the audited tarball from the tagged tree to npm latest, with the maintainer approving auth or 2FA as needed", "human", null, null],
+        ["Verify npm latest then run a fresh registry-only `npx brainfab pull` and `status --check`", "det", "scripts/agent-brain.js", null]
+      ]
+    },
+    {
       "id": "linear-intake",
       "name": "Take in a request",
       "area": "Linear",
-      "summary": "M1–M2: the request lands in Triage verbatim, then is classified; every later prompt follows as a verbatim comment.",
+      "summary": "Delivery intake only (a report-only scout health check stays local). M1–M2: the request lands in Triage verbatim, then is classified; every later prompt follows as a verbatim comment.",
       "steps": [
         [
           "Record the prompt verbatim on a Triage issue",
@@ -559,37 +575,80 @@
       ]
     },
     {
+      "id": "research",
+      "name": "Research an outside question",
+      "area": "Planning and design",
+      "summary": "Researcher answers from outside sources with a dated citation behind every claim; edits nothing.",
+      "steps": [
+        ["Frame the question, its constraints and the date it must hold", "judgment"],
+        ["Search and read primary sources in public terms only", "judgment"],
+        ["Record what each source says apart from what is concluded", "judgment"],
+        ["Reopen every citation and confirm it says what the report claims", "judgment"],
+        ["Decide whether to act on the recommendation", "human"]
+      ]
+    },
+    {
       "id": "artifact-sync",
       "name": "Keep artifacts current",
       "area": "Planning and design",
-      "summary": "W12: when an agent finishes, a hook decides which mapped artifacts are stale; a cheaper model updates them in its own PR, asynchronously to the code.",
+      "summary": "W12 schedules updates to mapped artifacts in a separate PR. Readers check source coverage in their own checkout, independently of the job.",
       "steps": [
         [
-          "An agent finishes: compare the branch's pushed commits since the last sync with the artifact map in models.json",
+          "For PRs created outside the gh shim, run the local handoff with the PR’s base and head repositories, branch and pushed SHA. Verify the same-repository checkout before detaching the helper",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
-          "Start the artifact-sync model in the background, in a fresh worktree at the pushed tip",
+          "On a PR handoff or agent finish, compare pushed commits since the baseline with models.json. If an older sync holds the branch lock, only a detached PR helper retries, while its pinned checkout still matches; agent-finish hooks never wait",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
-          "Update the due artifacts to match the code",
+          "Partition due artifacts at the pushed tip. Record and carry mappings blocked by symlinks or opaque submodule descendants; a directly mapped gitlink covers only its pointer. Stop if none are eligible",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Materialize the private worktree without changing the caller’s sparse checkout. Verify mapped regular files against Git blobs, including unchanged inputs. Omit artifacts with compatible landed evidence and no source changes. Pass remaining scopes in a temporary manifest: changed sources, or the full mapping for retries and missing or unusable evidence",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Update only the eligible artifacts to match the code",
           "judgment",
           null,
           "W12"
         ],
         [
-          "Render with then, refuse edits outside the map, commit once on the tip, check that commit, push it without overwriting, and open the PR",
+          "Render only eligible artifacts, reject other edits, and verify the committed tree and unique inspection trailer before publishing the artifact PR. A partial run does not advance the branch-wide baseline",
           "det",
           "skills/documentation/scripts/artifact-sync.js",
           "W12"
         ],
         [
           "Merge the artifact PR into the code branch",
+          "judgment",
+          null,
+          "W12"
+        ],
+        [
+          "On a Claude Code Read or Pi read of a mapped document or rendered output, attach a warning if it is stale or unverified in the reader's checkout",
+          "det",
+          "skills/documentation/scripts/artifact-context.cjs",
+          "W12"
+        ],
+        [
+          "After a shell read or on another harness, before relying on the document, run `artifact-sync.js context` to compare its known source revision against the reader's checkout",
+          "det",
+          "skills/documentation/scripts/artifact-sync.js",
+          "W12"
+        ],
+        [
+          "Read changed sources, or verify against scoped code if coverage is unknown",
           "judgment",
           null,
           "W12"
@@ -725,6 +784,19 @@
       ]
     },
     {
+      "id": "health-check",
+      "name": "Review codebase health",
+      "area": "Reviews and audits",
+      "summary": "Scout returns a bounded local report, not fixes or a PR verdict.",
+      "steps": [
+        ["Select the bounded inputs; verify and approve the external launcher and any recurring budget", "human"],
+        ["Verify manual and optional timer bindings use the same protected executable; the shipped example is inert", "human"],
+        ["Inspect contracts, tests, workflow decisions, performance evidence and bug paths", "judgment"],
+        ["Rank supported recommendations and distinguish keep decisions from unknowns", "judgment"],
+        ["Decide which findings warrant changes", "human"]
+      ]
+    },
+    {
       "id": "perf-audit",
       "name": "Audit web performance",
       "area": "Reviews and audits",
@@ -795,6 +867,18 @@
           ""
         ],
         [
+          "Check the shape of an owner's skip in models.json: by the owner, a real date, their words, on at most one independent entry and no other",
+          "det",
+          "scripts/validate-models.js",
+          ""
+        ],
+        [
+          "Leave a skipped independent pass unrun: the PR records it as skipped by the owner, quoting them, never as passed; the other pass and the synthesis still run",
+          "det",
+          null,
+          ""
+        ],
+        [
           "Synthesize both reviews",
           "judgment",
           null,
@@ -853,7 +937,7 @@
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
-          "Claim the project's one orchestrator in the record and reconcile it with live tabs",
+          "Create a distinct owner claim for the project's orchestrator and reconcile the record with live tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -877,10 +961,34 @@
           "M2"
         ],
         [
-          "Launch, resume, or restart the worker under its session id with hooks and held prompts; message a live one",
+          "Reject an explicitly different harness across placement and delivery checks, tracked startup, status probes and agent-list adoption. Match conversations by exact native ID, recorded Pi path, or Pi basename of <id>.jsonl or …_<id>.jsonl. Missing native identity is compatible in the recorded pane but does not authorize adoption",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
+        ],
+        [
+          "Resume or relaunch checks earlier placements without closing them; compare the owner claim and routing snapshot before updating the placement",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Prepare Claude settings before staging. On a fresh same-ID Claude or Pi restart of a missing transcript, stage no path so startup can record the new one; retain the original snapshot for fencing and rollback. Record the new launch and any parent supersession on the same owner claim and route, then issue agent start outside the lock",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Name the recorded session and any unstarted pane on pre-start failure. On a tab-create error or incomplete reply, direct the current owner to check status and the worker's conversation before resubmitting. After an attempted start restore only on a matching pane get error naming the exact attempted pane as missing, and the same claim, route, and held queue. Report exact held-request recovery and parent status without closing anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Set a new worker tab's header from the confirmed ticket, short title and known role; preserve the separate DS2 runtime name and leave existing tabs alone",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          "DS2"
         ],
         [
           "Retry a failed resume or give the session a new conversation (relaunch)",
@@ -901,37 +1009,49 @@
           ""
         ],
         [
-          "Hold prompts until each is accepted, then deliver the rest",
+          "Before claiming the first Claude or Pi launch prompt, require pane get to verify the exact pane and expected harness without contradicting the current conversation. For Pi, accept the exact hook-recorded path and fill a missing path only from a supported ID filename. A missing native ID alone is compatible. On missing or unverified observations or a mismatch, keep the placement and exact queue and report the hold without submitting even persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Settle a prompt of unknown delivery after checking the worker (resend or drop)",
+          "Claim each routed prompt on the same owner claim, open route, and expected queue before calling Herdr; settle only that claim. Keep the latest work receipt when removing a submitted prompt, including one checked and dropped as delivered by the owner. Record delivery separately from completion. If a successful work wait names a different pane, harness, or conversation, pause before claiming the unsent tail. Settle only the submitted entry without replaying it or claiming verified delivery",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Before record or Herdr access, refuse Node versions without SQLite URI opens, invalid explicit local deadlines, and waits that do not fit within the local deadline after the transport margin. Reject an explicitly different harness or a known conversation mismatch in both preflight and the wait reply. Confirm idle, done, or blocked only from a valid Herdr wait reply for the original pane. Clear only the probe on an exact-target refusal; retain unconfirmed probes on wrong-target refusals, timeout or stall, without changing work-prompt replay rules. After submission with no valid wait observation, report liveness unknown instead of reusing preflight. If the recorded route changed, also report liveness unknown and ask for a fresh read without applying either sample to the replacement route. Check the caller's local lock without creating a missing marker, refuse routing while the probe remains, and let only the current owner discard that abandoned claim without modifying work prompts",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read status without asking while a probe is in progress; after an interrupted or unconfirmed probe's Herdr call ends, check the worker and drop only the probe. For user work of unknown delivery, check the worker before settling (resend or drop)",
           "judgment",
           null,
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear",
+          "Record every worker prompt, compaction, and /clear once per launch and recorder sequence; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
         ],
         [
-          "Record assigned ticket and linked checkout at launch; verify a bound final PR against GitHub at settlement or reconciliation",
+          "Generate worker reporting instructions with the pinned Node command. On fresh resume of a never-started v3 session, refresh only its own held first brief's generated instructions, preserving the request, persona order and any quoted earlier briefs. Embed a claim receipt in the launched worker's routed work messages, without changing the held text or persona setup",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
         ],
         [
-          "Worker states outcome, remaining work and which deliverable finishes the assignment",
+          "Worker verifies its assigned ticket and keeps the record current with the pinned report command",
           "judgment",
           null,
           ""
         ],
         [
-          "After explicit resolution and settlement, release the verified original worker pane; keep sibling panes and the record",
+          "Record reported metadata, including evidence of a confirmed ticket for a session seeded with --from, without mutating existing tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
@@ -941,7 +1061,57 @@
           "human",
           null,
           ""
+        ],
+        [
+          "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore probes, require no other held or uncertain work, and verify that the report covers the latest work turn even after its queue entry was removed. Defer completion for stale or ambiguous receipts, including legacy deliveries without usable receipts; still save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR is merged, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Reopening clears the binding",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Read the answer and verify the conversation before optionally closing only its pane in Herdr; do not use stop or --force to close it",
+          "human",
+          null,
+          ""
+        ],
+        [
+          "Report pane existence separately from worker liveness. Plain status returns the durable record, summary and probe recovery guidance when pane lookup fails, with unknown liveness, unverified pane and the lookup error; --ask refuses without sending. Only exact pane_not_found confirms absence; find treats agent-list omission as unverified",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Apply stop and reconcile placement changes only if the original owner claim, status, launch, conversation and placement still match; clear a resolved pane placement only on a matching pane get error naming the exact recorded pane as missing",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Recover a legacy tab-only placement with reconcile: require tab_not_found for the exact recorded tab and the same owner claim and route. Clear placement in SQLite without closing anything or changing status, conversation or held work",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
         ]
+      ]
+    },
+    {
+      "id": "orchestrate-updates",
+      "name": "Post scheduled orchestrator chat updates",
+      "area": "Brain upkeep",
+      "summary": "An approved Sheprd heartbeat gates the project's configurable interval (default 10m). It posts one bounded entry to the bound Pi conversation without starting a turn.",
+      "steps": [
+        ["Bind the exact Pi owner session and prepare its local Sheprd plan", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Review the checked plan, approve it on the intended host, and ask to resume", "human", null, ""],
+        ["Gate each pulse on pause, interval and one pending digest", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["When idle and still the same owner, claim the pulse and post one chat entry; only after it posts, offer one passive check-in per eligible worker", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
+        ["Surface a request only on a worker's natural turn via the Pi recorder or Claude hook", "det", "skills/orchestrator/scripts/updates.js", ""],
+        ["Report progress and already received delegated updates; mark missing replies without polling", "judgment", null, ""]
       ]
     },
     {
@@ -1049,7 +1219,7 @@
           ""
         ],
         [
-          "Pull the brain into a repository, recording the version and printing the changes, and register the branch guard and artifact sync in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (plus `.agent-brain/guard/bin/` PATH shims)",
+          "Pull the brain into a repository, recording the version and printing the changes, and register the branch guard, artifact sync, and mapped-read freshness notes (Claude Code and Pi) in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (plus `.agent-brain/guard/bin/` PATH shims)",
           "det",
           "scripts/agent-brain.js",
           ""

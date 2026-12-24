@@ -11,7 +11,7 @@ const test = require('node:test');
 const { buildBrain, assertSafeOutput, splitFrontmatter } = require('./lib/build-brain');
 const { stripFencedCodeBlocks, frontmatterYamlErrors, parseFrontmatter } = require('./lib/skill-lint');
 const { pullInstall, planInstall, validateRelPath, mergeProjectAgents, STATE_PATH } = require('./lib/pull-install');
-const { CLAUDE_COMMAND, PI_EXTENSION, AGY_HOOK_NAME, AGY_COMMAND } = require('./lib/artifact-sync-settings');
+const { CLAUDE_COMMAND, CLAUDE_READ_COMMAND, PI_EXTENSION, AGY_HOOK_NAME, AGY_COMMAND } = require('./lib/artifact-sync-settings');
 const { labelErrors, nativeTools, nativePersona } = require('./lib/persona-tools');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -22,7 +22,9 @@ test.after(() => {
 });
 
 function tmpDir(name) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `agent-brain-${name}-`));
+  // Resolve the temp root: on macOS os.tmpdir() can be the /tmp symlink, which buildBrain
+  // rightly refuses as an output before the overlap check these tests exercise.
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `agent-brain-${name}-`));
   temporaryDirs.push(dir);
   return dir;
 }
@@ -84,7 +86,7 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
     assert.equal(fs.readFileSync(path.join(target, host, 'agents/backend-engineer.md'), 'utf8'), nativePersona(sourceBackend, harness));
   }
   const personaFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'));
-  assert.equal(personaFiles.length, 9, 'the pull fixture covers every shipped persona');
+  assert.equal(personaFiles.length, 10, 'the pull fixture covers every shipped persona');
   for (const file of personaFiles) {
     const installed = fs.readFileSync(path.join(target, '.pi', 'agents', file), 'utf8');
     const toolsLine = installed.match(/^tools: (.*)$/m);
@@ -506,7 +508,8 @@ test('case-alias source output is rejected when filesystem resolves it', (t) => 
 test('package tarball includes dot assets and CLI works from extracted package', () => {
   const packDir = tmpDir('pack');
   const out = execFileSync('npm', ['pack', '--json', '--pack-destination', packDir], { cwd: ROOT, encoding: 'utf8' });
-  const tarball = path.join(packDir, JSON.parse(out)[0].filename);
+  const packed = JSON.parse(out)[0];
+  const tarball = path.join(packDir, packed.filename);
   const list = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' });
   assert.match(list, /package\/\.claude\/commands\/brain\.md/);
   assert.match(list, /package\/\.gemini\/commands\/brain\.toml/);
@@ -528,10 +531,34 @@ test('package tarball includes dot assets and CLI works from extracted package',
   assert.ok(fs.existsSync(path.join(target, 'AGENTS.md')));
   assert.ok(fs.existsSync(path.join(target, '.agents', 'skills', 'coding-standards', 'SKILL.md')));
 
+  const manifest = JSON.parse(fs.readFileSync(path.join(extract, 'package', 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'brainfab');
+  assert.equal(manifest.bin.brainfab, manifest.bin['agent-brain']);
   const binTarget = tmpDir('npm-bin-target');
-  const binResult = spawnSync('npm', ['exec', '--yes', '--offline', '--cache', tmpDir('npm-cache'), '--package', tarball, '--', 'agent-brain', 'pull'], { cwd: binTarget, encoding: 'utf8' });
-  assert.equal(binResult.status, 0, binResult.stderr);
-  assert.ok(fs.existsSync(path.join(binTarget, STATE_PATH)));
+  const cache = tmpDir('npm-cache');
+  const npx = args => execFileSync('npx', ['--yes', '--offline', '--cache', cache, ...args], { cwd: binTarget, encoding: 'utf8' });
+  assert.match(npx(['--package', tarball, 'brainfab', 'pull']), /installed \d+ managed file\(s\)/);
+  assert.match(npx(['--package', tarball, 'agent-brain', 'status', '--check']), /up to date/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(binTarget, STATE_PATH), 'utf8')).brain.version, manifest.version);
+
+  const localTarget = tmpDir('npm-local-target');
+  const npm = args => execFileSync('npm', ['--offline', '--cache', cache, ...args], { cwd: localTarget, encoding: 'utf8' });
+  fs.writeFileSync(path.join(localTarget, 'package.json'), '{"name":"test-consumer","private":true}\n');
+  npm(['install', '--save-dev', '--no-audit', '--no-fund', tarball]);
+  assert.ok(!fs.existsSync(path.join(localTarget, STATE_PATH)), 'npm install does not pull');
+  const sourceSoul = path.join(localTarget, 'node_modules', 'brainfab', 'project', 'SOUL.md');
+  const localSoul = path.join(localTarget, 'SOUL.md');
+  fs.linkSync(sourceSoul, localSoul);
+  const hardLink = spawnSync('npm', ['exec', '--offline', '--', 'brainfab', 'pull'], { cwd: localTarget, encoding: 'utf8' });
+  assert.equal(hardLink.status, 1, hardLink.stderr);
+  assert.match(hardLink.stderr, /cannot adopt a hard-linked file/);
+  assert.ok(!fs.existsSync(path.join(localTarget, STATE_PATH)), 'conflict does not write state');
+  fs.unlinkSync(localSoul);
+  const sourceBefore = fs.readFileSync(sourceSoul);
+  assert.match(npm(['exec', '--', 'brainfab', 'pull']), /installed \d+ managed file\(s\)/);
+  assert.match(npm(['exec', '--', 'agent-brain', 'status', '--check']), /up to date/);
+  assert.deepEqual(fs.readFileSync(sourceSoul), sourceBefore);
+  assert.deepEqual(fs.readFileSync(localSoul), sourceBefore);
 });
 
 test('foreign state cannot claim Git internals or arbitrary project files', () => {
@@ -669,6 +696,14 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^tools:.*\b(edit|write)\b/m, 'Pi read-only persona gains no application write permission');
   assert.deepEqual(nativeTools('linear', 'claude'), ['Read', 'Glob', 'Grep', 'Skill', 'Edit', 'Write', 'mcp__linear']);
 
+  const researcher = fs.readFileSync(path.join(ROOT, 'agents/researcher.md'), 'utf8');
+  assert.match(nativePersona(researcher, 'claude'), /^tools: Read, Glob, Grep, Skill, WebSearch, WebFetch, mcp__linear__/m);
+  assert.doesNotMatch(nativePersona(researcher, 'claude'), /^tools:.*\b(Edit|Write|Bash)\b/m, 'the researcher edits nothing');
+  assert.match(nativePersona(researcher, 'gemini'), /^tools: \[.*google_web_search, web_fetch/m);
+  assert.doesNotMatch(nativePersona(researcher, 'gemini'), /^tools:.*\b(write_file|replace|run_shell_command)\b/m);
+  assert.doesNotMatch(nativePersona(researcher, 'pi'), /^tools:.*\b(edit|write|bash)\b/m);
+  assert.match(labelErrors('shell, web (read-only)').join(), /cannot be combined with "shell"/);
+
   const reviewer = fs.readFileSync(path.join(ROOT, 'agents/code-reviewer.md'), 'utf8');
   for (const harness of ['claude', 'gemini', 'pi']) assert.equal(nativePersona(reviewer, harness), reviewer, 'absence of an allowlist preserves native defaults, including available extension tools');
 
@@ -737,11 +772,16 @@ test('the installer reads persona frontmatter the way the validator does', () =>
   }
 });
 
-test('pull registers only the artifact sync hook in project settings, idempotently', () => {
+test('pull registers only the W12 sync and read hooks in project settings, idempotently', () => {
   const target = tmpDir('artifact-sync-settings');
   fs.mkdirSync(path.join(target, '.claude'));
   const theirs = { type: 'command', command: 'echo theirs' };
-  fs.writeFileSync(path.join(target, '.claude/settings.json'), JSON.stringify({ permissions: { allow: ['Bash(ls)'] }, hooks: { Stop: [{ hooks: [theirs] }], PreToolUse: [{ matcher: 'Bash', hooks: [theirs] }] } }));
+  const customRead = { matcher: 'Read', hooks: [{ type: 'command', command: CLAUDE_READ_COMMAND, timeout: 42 }] };
+  const ourRead = { matcher: 'Read', hooks: [{ type: 'command', command: CLAUDE_READ_COMMAND, timeout: 5 }] };
+  fs.writeFileSync(path.join(target, '.claude/settings.json'), JSON.stringify({
+    permissions: { allow: ['Bash(ls)'] },
+    hooks: { Stop: [{ hooks: [theirs] }], PreToolUse: [{ matcher: 'Bash', hooks: [theirs] }], PostToolUse: [ourRead, customRead, ourRead] },
+  }));
   pullInstall({ sourceRoot: ROOT, target });
   const once = readJson(path.join(target, '.claude/settings.json'));
   assert.deepEqual(once.permissions, { allow: ['Bash(ls)'] });
@@ -751,6 +791,9 @@ test('pull registers only the artifact sync hook in project settings, idempotent
     assert.equal(commands.filter(c => c === CLAUDE_COMMAND).length, 1, event);
   }
   assert.deepEqual(once.hooks.Stop[0], { hooks: [theirs] });
+  assert.deepEqual(once.hooks.PostToolUse, [customRead, ourRead]);
+  assert.ok(fs.existsSync(path.join(target, '.claude/skills/documentation/scripts/artifact-context.cjs')), 'the Read hook script is installed where the command points');
+  assert.ok(fs.existsSync(path.join(target, '.agents/skills/documentation/scripts/artifact-context.cjs')), 'the Pi extension can load its installed sibling');
   assert.ok(fs.existsSync(path.join(target, '.claude/skills/documentation/scripts/artifact-sync.js')), 'the hook script is installed where the command points');
   assert.ok(fs.existsSync(path.join(target, '.pi', PI_EXTENSION)), 'the Pi extension path resolves from .pi/');
   const agyOnce = readJson(path.join(target, '.agents/hooks.json'));
@@ -762,7 +805,122 @@ test('pull registers only the artifact sync hook in project settings, idempotent
   assert.deepEqual(again.plan.settings, []);
   fs.writeFileSync(path.join(target, '.claude/settings.json'), '{not json');
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /artifact sync hook: .*not valid JSON/);
+  fs.writeFileSync(path.join(target, '.claude/settings.json'), JSON.stringify({ hooks: { PostToolUse: {} } }));
+  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /hooks\.PostToolUse must be an array/);
 });
+
+for (const layout of ['source', 'installed']) {
+  test(`W12 read adapters annotate only mapped stale or unknown reads (${layout})`, async () => {
+    const target = fs.realpathSync(tmpDir(`read hook ${layout}`));
+    if (layout === 'installed') pullInstall({ sourceRoot: ROOT, target });
+    const readSettings = (file) => readJson(path.join(layout === 'source' ? ROOT : target, file));
+    const hook = readSettings('.claude/settings.json').hooks.PostToolUse.find(group => group.matcher === 'Read').hooks[0];
+    const piPath = readSettings('.pi/settings.json').extensions.find(file => file.endsWith('/artifact-sync-pi.js'));
+    const skillPaths = layout === 'source' ? ['skills'] : ['.claude/skills', '.agents/skills'];
+    for (const skills of skillPaths) {
+      const dir = path.join(target, skills, 'documentation/scripts');
+      if (layout === 'source') {
+        fs.mkdirSync(dir, { recursive: true });
+        for (const file of ['artifact-sync-pi.js', 'artifact-context.cjs']) {
+          fs.copyFileSync(path.join(ROOT, skills, 'documentation/scripts', file), path.join(dir, file));
+        }
+      }
+      // Stub only the CLI boundary. The registered Pi handler and configured Claude command run unchanged.
+      fs.writeFileSync(path.join(dir, 'artifact-sync.js'), `
+        const fs = require('node:fs');
+        const args = process.argv.slice(2);
+        fs.appendFileSync('calls.jsonl', JSON.stringify({ args, cwd: process.cwd(), offline: process.env.GIT_ALLOW_PROTOCOL }) + '\\n');
+        if (args[2] === 'docs/bad.md') { console.log('not JSON'); process.exit(0); }
+        const output = args[2] === 'docs/rendered.html';
+        console.log(JSON.stringify({
+          artifact: args[2] === 'docs/conflict.md' ? null : 'docs/overview.md',
+          status: output || args[2] === 'docs/conflict.md' ? 'unknown' : args[2] === 'docs/current.md' ? 'current' : 'stale',
+          inspectedSourceCommit: output ? null : 'a'.repeat(40),
+          sources: ['src/**'], changedSources: ['src/fix.js'], changedArtifacts: ['docs/overview.md'],
+          reason: output ? 'no landed inspection' : null,
+        }));
+      `);
+    }
+    execFileSync('git', ['init', '--quiet', target]);
+    const cwd = path.join(target, 'docs');
+    fs.mkdirSync(cwd, { recursive: true });
+    const mapped = ['overview.md', 'current.md', 'conflict.md', 'bad.md', 'escape.md'];
+    for (const file of [...mapped, 'rendered.html', 'unmapped.md'].filter(f => f !== 'escape.md')) {
+      fs.writeFileSync(path.join(cwd, file), 'read content stays with the tool');
+    }
+    const outside = path.join(tmpDir('outside-artifact'), 'overview.md');
+    fs.writeFileSync(outside, 'outside the checkout');
+    fs.symlinkSync(outside, path.join(cwd, 'escape.md'));
+    fs.writeFileSync(path.join(target, 'models.json'), JSON.stringify({ artifacts: mapped.map(file => ({
+      path: `docs/${file}`, sources: ['src/**'], ...(file === 'overview.md' ? { outputs: ['docs/rendered.html'] } : {}),
+    })) }));
+    const handlers = {};
+    require(path.join(target, '.pi', piPath))({ on: (name, handler) => { handlers[name] = handler; } });
+    assert.equal(typeof handlers.agent_end, 'function', 'the existing finish hook is still registered');
+    assert.equal(handlers.tool_call, undefined, 'no gate on the read');
+    const content = Object.freeze([Object.freeze({ type: 'text', text: 'original tool result' })]);
+    const structuredContent = { untouched: true };
+    const pi = (file, extra, ctx = { cwd }) => handlers.tool_result({ toolName: 'read', input: { path: file, limit: 1 }, content, structuredContent, ...extra }, ctx);
+    const claude = (file, extra) => {
+      const result = spawnSync('sh', ['-c', hook.command], {
+        cwd: ROOT, env: { ...process.env, CLAUDE_PROJECT_DIR: target }, encoding: 'utf8', timeout: 5000,
+        input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: { file_path: file, limit: 1 }, tool_response: 'not copied into the annotation', cwd, ...extra }),
+      });
+      assert.equal(result.status, 0, result.stderr || result.error);
+      if (!result.stdout) return undefined;
+      const note = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+      assert.deepEqual(JSON.parse(result.stdout), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } });
+      return note;
+    };
+    const callsFile = path.join(target, 'calls.jsonl');
+    fs.symlinkSync(path.join(cwd, 'current.md'), path.join(cwd, 'unmapped-alias.md'));
+    for (const file of ['unmapped.md', 'unmapped-alias.md', outside]) {
+      assert.equal(await pi(file), undefined, file);
+      assert.equal(claude(file), undefined, file);
+    }
+    assert.equal(await pi('overview.md', { toolName: 'bash' }), undefined);
+    assert.equal(await pi('overview.md', { isError: true }), undefined);
+    assert.equal(await pi('overview.md', {}, { cwd, signal: AbortSignal.abort() }), undefined);
+    assert.equal(claude('overview.md', { tool_name: 'Bash' }), undefined);
+    assert.equal(claude('overview.md', { hook_event_name: 'PostToolUseFailure' }), undefined);
+    assert.ok(!fs.existsSync(callsFile), 'irrelevant reads did not run the freshness CLI');
+
+    const patch = await pi('@overview.md');
+    const note = claude(path.join(cwd, 'overview.md'));
+    assert.match(note, /stale for "docs\/overview\.md"/);
+    assert.match(note, /Inspected source commit: "a{40}"/);
+    assert.match(note, /Mapped sources: "src\/\*\*"/);
+    assert.match(note, /Changed sources: "src\/fix\.js"/);
+    assert.match(note, /Changed artifacts: "docs\/overview\.md"/);
+    assert.deepEqual(patch, { content: [...content, { type: 'text', text: note }], structuredContent });
+    const calls = fs.readFileSync(callsFile, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(calls, Array(2).fill({ args: ['context', '--path', 'docs/overview.md', '--cwd', target], cwd: target, offline: '' }));
+    const asURL = file => require('node:url').pathToFileURL(file).href;
+    assert.deepEqual(await pi(asURL(path.join(cwd, 'overview.md'))), patch);
+    assert.equal(await pi(asURL(outside)), undefined);
+    const escapeNote = claude('escape.md');
+    assert.match(escapeNote, /unknown for "docs\/escape\.md"/);
+    assert.equal((await pi(asURL(path.join(cwd, 'escape.md')))).content[1].text, escapeNote);
+    const unknown = claude('rendered.html');
+    assert.match(unknown, /unknown for "docs\/overview\.md"/);
+    assert.match(unknown, /Reason: "no landed inspection"/);
+    assert.doesNotMatch(unknown, /Inspected source commit/);
+    assert.equal((await pi(path.join(cwd, 'rendered.html'))).content[1].text, unknown);
+    assert.equal(await pi('current.md'), undefined);
+    assert.equal(claude('current.md'), undefined);
+    const beforeLinkRead = fs.readFileSync(callsFile, 'utf8');
+    fs.unlinkSync(path.join(cwd, 'current.md'));
+    fs.symlinkSync(path.join(cwd, 'overview.md'), path.join(cwd, 'current.md'));
+    const replacementNote = claude('current.md');
+    assert.match(replacementNote, /unknown for "docs\/current\.md"/);
+    assert.deepEqual(await pi('current.md'), { content: [...content, { type: 'text', text: replacementNote }], structuredContent });
+    assert.equal(fs.readFileSync(callsFile, 'utf8'), beforeLinkRead, 'no inspection is run on the referent');
+    for (const file of ['conflict.md', 'bad.md']) {
+      assert.match((await pi(file)).content[1].text, /inspection unavailable or ambiguous/);
+      assert.match(claude(file), /inspection unavailable or ambiguous/);
+    }
+  });
+}
 
 test("models.json keeps the project's artifacts and takes the brain's models", () => {
   const target = tmpDir('models-artifacts');
