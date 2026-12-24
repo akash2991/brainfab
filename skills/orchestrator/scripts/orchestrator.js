@@ -1063,10 +1063,7 @@ function decided(db, decision, run) {
   try {
     result = run();
   } catch (err) {
-    const kind = err.outcome || (err.workerStarted ? 'started-then-failed'
-      : err.startFailed ? (noWorker(err) ? 'failed' : 'uncertain')
-        : err instanceof CliError ? 'refused' : 'error');
-    note(`${kind}: ${oneLine(err.message, 300)}`);
+    note(`${outcomeKind(err)}: ${oneLine(err.message, 300)}`);
     throw err;
   }
   note(result.waiting ? `waiting: ${result.waiting}` : result.action);
@@ -1228,12 +1225,22 @@ function requireOpen(row, verb) {
 const HANDOFF_VERBS = new Set(['new', 'resume', 'relaunch', 'send', 'deliver', 'status']);
 const WORKER_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,47}$/u;
 
+// The kind of a failed route: a decision's outcome and a handoff's ending use it.
+function outcomeKind(err) {
+  return err.outcome || (err.workerStarted ? 'started-then-failed'
+    : err.startFailed ? (noWorker(err) ? 'failed' : 'uncertain')
+      : err instanceof CliError ? 'refused' : 'error');
+}
+
 // A worker delegating a child: the current launch of an open assignment, in
 // its original pane, with its own conversation verified live there.
 function delegatingWorker(db) {
   const row = getRow(db, sessionArg({ _: [] }, { fromEnv: true }));
   if (row.status !== 'open') throw new CliError(`S${row.id} is ${row.status}: only an open assignment delegates`, EXIT.lock);
-  if (row.delegated_by) throw new CliError(`S${row.id} is itself a delegated child; ask its delegating worker or the orchestrator instead`, EXIT.lock);
+  // One level, per worker: a delegated child's successors cannot delegate either.
+  if (db.prepare('SELECT 1 FROM sessions WHERE worker_id = ? AND delegated_by IS NOT NULL').get(row.worker_id)) {
+    throw new CliError(`S${row.id} is a delegated worker; ask its delegating worker or the orchestrator instead`, EXIT.lock);
+  }
   requireReportingLaunch(row);
   const pane = paneInfo(row.pane_id);
   if (!pane || (row.tab_id && pane.tab_id !== row.tab_id) || !pane.agent || !workerIdentity(row, pane).matches) {
@@ -1291,7 +1298,7 @@ function handoffResult(action, result) {
 // recovery it gave.
 function failedHandoff(db, id, err) {
   const decision = db.prepare('SELECT d.outcome FROM handoffs h JOIN decisions d ON d.id = h.decision_id WHERE h.id = ?').get(id)?.outcome;
-  const kind = decision ? decision.split(':')[0] : err.outcome || 'refused';
+  const kind = decision ? decision.split(':')[0] : outcomeKind(err);
   return { state: ['failed', 'refused', 'error'].includes(kind) ? 'failed' : 'uncertain', outcome: oneLine(err.message, 2000) };
 }
 
@@ -1532,7 +1539,8 @@ const commands = {
       // An assigned checkout is recorded with the ticket before the worker starts.
       const from = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
       const worktree = opts.worktree !== undefined ? assignedWorktree(db, opts.worktree, from) : null;
-      const cwd = worktree || path.resolve(opts.cwd || projectRoot());
+      // A delegated child starts in the project the orchestrator recorded, not the worker's shell directory.
+      const cwd = worktree || path.resolve(opts.cwd || (dispatch?.parent && store.getProjectRoot(db)) || projectRoot());
       const { row, prompts } = store.transaction(db, () => {
         if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
         const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;

@@ -5561,7 +5561,21 @@ test('handoffs: arguments are checked when queued; a status ask, a failure and a
     }
     assert.match(t.run(['handoff', 'new', ...args], me).stderr, /already has 3 open or queued delegated children/);
     const child = json(t.run(['history', '--json'])).assignments.find(a => a.delegated_by === 1);
-    assert.match(t.run(['handoff', 'new', ...args], t.worker(child.session_id)).stderr, /is itself a delegated child/);
+    assert.match(t.run(['handoff', 'new', ...args], t.worker(child.session_id)).stderr, /is a delegated worker/);
+    // A delegation queued past the bound (its queue-time count raced) is refused again when it runs.
+    const late = t.open();
+    let lateId;
+    try {
+      lateId = Number(late.prepare(`INSERT INTO handoffs (action, state, delegated_by, caller_pane, owner_claim, created_at, updated_at, args)
+        VALUES ('new', 'queued', 1, ?, ?, 'x', 'x', ?)`).run(me.HERDR_PANE_ID, t.owner().claim_id,
+        JSON.stringify({ title: 'Late child', request: 'late', reason: 'r', json: true, _: [] })).lastInsertRowid);
+    } finally { late.close(); }
+    const children = json(t.run(['history', '--json'])).assignments.length;
+    ok(t.run(['run-handoff', `H${lateId}`], me));
+    const lateEnd = history().find(h => h.id === lateId);
+    assert.strictEqual(lateEnd.state, 'failed');
+    assert.match(lateEnd.outcome, /W1 already has 3 open or queued delegated children/);
+    assert.strictEqual(json(t.run(['history', '--json'])).assignments.length, children, 'no child was created');
 
     // A reused pid: --force, once the owner has checked it is not the runner.
     const d = t.open();
