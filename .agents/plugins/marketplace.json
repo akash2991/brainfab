@@ -1,11 +1,11 @@
 {
-  "name": "agent-skills",
+  "name": "brainfab",
   "interface": {
-    "displayName": "Agent Skills"
+    "displayName": "Brainfab"
   },
   "plugins": [
     {
-      "name": "agent-skills",
+      "name": "brainfab",
       "version": "0.6.11",
       "description": "Production-grade engineering skills covering every phase of software development: spec, plan, build, verify, review, and ship.",
       "source": {

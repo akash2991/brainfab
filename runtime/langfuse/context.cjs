@@ -308,7 +308,7 @@ function recoverSnapshots(stateDir, deadline) {
 class ContextStore {
   constructor({ stateDir, now = Date.now } = {}) {
     if (typeof now !== 'function') fail();
-    this.stateDir = path.resolve(stateDir || path.join(os.homedir(), '.cache', 'agent-brain', 'tracing-state'));
+    this.stateDir = path.resolve(stateDir || defaultTracingState());
     this.now = now;
     prepareDirectory(this.stateDir);
     this.file = path.join(this.stateDir, 'context-v1.json');
@@ -722,4 +722,12 @@ class ContextStore {
   }
 }
 
-module.exports = { ContextStore };
+// The tracing state is shared with projects still on an earlier version, so it is never moved: the new folder when it exists, otherwise
+// the pre-7.0.0 one when that exists (migration, FAC-102), otherwise the new one.
+function defaultTracingState(home = os.homedir()) {
+  const current = path.join(home, '.cache', 'brainfab', 'tracing-state');
+  const legacy = path.join(home, '.cache', 'agent-brain', 'tracing-state');
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
+}
+
+module.exports = { ContextStore, defaultTracingState };

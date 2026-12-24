@@ -13,7 +13,7 @@ const releaseRuntime = path.resolve(__dirname, '../runtime/langfuse');
 const releaseBytes = file => fs.readFileSync(path.join(releaseRuntime, file));
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-tracing-install-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-tracing-install-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const target = path.join(root, 'consumer'), home = path.join(root, 'home');
   fs.mkdirSync(target); fs.mkdirSync(home);
@@ -24,7 +24,7 @@ const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: tr
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function runtime(target) {
   const dir = path.join(target, RUNTIME_PATH);
-  for (const file of ['pi.js', 'claude.cjs', 'bootstrap.js', 'bootstrap-claude.cjs', 'brain-trace.cjs']) write(path.join(dir, file), '// synthetic runtime fixture\n');
+  for (const file of ['pi.js', 'claude.cjs', 'bootstrap.js', 'bootstrap-claude.cjs', 'brainfab-trace.cjs']) write(path.join(dir, file), '// synthetic runtime fixture\n');
   write(path.join(dir, 'package.json'), { name: 'synthetic-test', version: '1.0.0', dependencies: {} });
   write(path.join(dir, 'package-lock.json'), { name: 'synthetic-test', lockfileVersion: 3, packages: {} });
   write(path.join(dir, 'dependencies.cjs'), '// Inert target fixture, not a dependency location provider.\n');
@@ -49,7 +49,7 @@ test('metadata-only registration preserves unrelated settings and suppresses leg
   assert.match(message, /metadata-only/); assert.doesNotMatch(message, /SYNTHETIC_NOT_A_REAL_SECRET/);
   const pi = json(path.join(f.target, '.pi/settings.json'));
   assert.equal(pi.theme, 'dark'); assert.ok(pi.packages.includes('npm:unrelated-package'));
-  assert.ok(pi.extensions.includes('../.agent-brain/observability/pi.js'));
+  assert.ok(pi.extensions.includes('../.brainfab/observability/pi.js'));
   assert.ok(!pi.packages.some(entry => entry === LEGACY_PI_PACKAGE || entry.source === LEGACY_PI_PACKAGE), 'project-only legacy package is removed, not downloaded again');
   const claude = json(path.join(f.target, '.claude/settings.json'));
   assert.deepEqual(claude.env, { KEEP_ME: 'unchanged' }); assert.equal(claude.enabledPlugins['other@example'], false);
@@ -61,7 +61,7 @@ test('metadata-only registration preserves unrelated settings and suppresses leg
     // Only dispatch and skill calls need PreToolUse; other events see every call.
     assert.equal(ours[0].matcher, event === 'PreToolUse' ? '^(?:Agent|Task|Skill)$' : undefined, event);
   }
-  assert.equal(json(path.join(f.target, '.agent-brain/tracing.json')).captureMode, 'metadata-only');
+  assert.equal(json(path.join(f.target, '.brainfab/tracing.json')).captureMode, 'metadata-only');
   assert.equal(fs.readFileSync(path.join(f.target, '.env'), 'utf8'), 'DO_NOT_COPY=SYNTHETIC_NOT_A_REAL_SECRET\n');
   assert.deepEqual(json(path.join(f.target, '.claude/settings.local.json')), { env: { LOCAL_PRIVATE: 'SYNTHETIC_NOT_A_REAL_SECRET' } });
   assert.ok(!calls.some(([command, args]) => command === 'pi' && args[0] !== '--version'), 'default setup must not write Pi user settings');
@@ -75,7 +75,7 @@ test('repeat setup is idempotent and the shared dependency cache is reused', t =
   installLangfuse(f.target, run, f.options);
   assert.equal(fs.readFileSync(path.join(f.target, '.claude/settings.json'), 'utf8'), first);
   assert.equal(calls.filter(([command]) => command === 'npm').length, 1);
-  assert.equal(json(path.join(f.target, '.pi/settings.json')).extensions.filter(entry => entry === '../.agent-brain/observability/pi.js').length, 1);
+  assert.equal(json(path.join(f.target, '.pi/settings.json')).extensions.filter(entry => entry === '../.brainfab/observability/pi.js').length, 1);
 });
 
 test('cache preparation uses release manifests and bootstrap bytes, never the distinct target fixtures', t => {
@@ -93,10 +93,10 @@ test('cache preparation uses release manifests and bootstrap bytes, never the di
     return { status: 0 };
   };
   installLangfuse(f.target, run, f.options);
-  const ready = path.join(cache, 'brain-ready.json');
+  const ready = path.join(cache, 'brainfab-ready.json');
   assert.deepEqual(json(ready), { schema: 1, fingerprint: LOCK_FINGERPRINT });
-  const bootstrap = path.join(f.home, '.cache/agent-brain/bootstrap');
-  for (const file of ['bootstrap.js', 'bootstrap-claude.cjs', 'brain-trace.cjs']) {
+  const bootstrap = path.join(f.home, '.cache/brainfab/bootstrap');
+  for (const file of ['bootstrap.js', 'bootstrap-claude.cjs', 'brainfab-trace.cjs']) {
     assert.notDeepEqual(fs.readFileSync(path.join(f.target, RUNTIME_PATH, file)), releaseBytes(file));
     assert.deepEqual(fs.readFileSync(path.join(bootstrap, file)), releaseBytes(file));
   }
@@ -104,7 +104,7 @@ test('cache preparation uses release manifests and bootstrap bytes, never the di
   const second = fixture(t);
   runtime(second.target);
   const secondCache = dependencyCacheDir({ home: second.home });
-  const secondReady = path.join(secondCache, 'brain-ready.json');
+  const secondReady = path.join(secondCache, 'brainfab-ready.json');
   fs.mkdirSync(secondCache, { recursive: true, mode: 0o700 });
   write(secondReady, { schema: 1, fingerprint: LOCK_FINGERPRINT });
   const drift = (_command, _args, { cwd }) => {
@@ -186,7 +186,7 @@ test('explicit user bootstrap installs once when one Pi removal clears both lega
   assert.match(installLangfuse(f.target, run, { ...f.options, worktreeBootstrap: true }), /Pi bootstrap: personal registration verified/);
   assert.deepEqual(json(path.join(f.target, '.pi/settings.json')).packages, [], 'no ineffective project shadow');
   const mutations = calls.filter(([command]) => command === 'pi').map(([, args]) => args);
-  assert.deepEqual(mutations, [['remove', LEGACY_PI_PACKAGE], ['install', path.join(f.home, '.cache/agent-brain/bootstrap')]]);
+  assert.deepEqual(mutations, [['remove', LEGACY_PI_PACKAGE], ['install', path.join(f.home, '.cache/brainfab/bootstrap')]]);
   assert.deepEqual(json(profile), { theme: 'updated concurrently', extensions: ['../inert-local.js'], packages: [keep, bootstrap] }, 'post-verification preserves unrelated entries and edits');
   for (const [, args] of calls) assert.ok(!args.includes('--approve') && !args.includes('--api-key'));
 });
@@ -307,7 +307,7 @@ test('Pi bootstrap refuses changed profile placement even if settings bytes or a
     assert.deepEqual(mutations, ['command', 'read'].includes(phase) ? [absent ? 'install' : 'remove'] : []);
     if (absent) assert.equal(fs.existsSync(profile), false);
     else assert.equal(fs.readFileSync(profile, 'utf8'), before);
-    for (const rel of ['.pi/settings.json', '.claude/settings.json', '.agent-brain/tracing.json']) {
+    for (const rel of ['.pi/settings.json', '.claude/settings.json', '.brainfab/tracing.json']) {
       assert.equal(fs.existsSync(path.join(f.target, rel)), false, 'do not newly activate project tracing');
     }
   });
@@ -315,7 +315,7 @@ test('Pi bootstrap refuses changed profile placement even if settings bytes or a
 
 test('Pi bootstrap success verifies the personal declaration, not a project filter overriding selection', t => {
   const f = fixture(t); runtime(f.target);
-  const bootstrap = path.join(f.home, '.cache/agent-brain/bootstrap');
+  const bootstrap = path.join(f.home, '.cache/brainfab/bootstrap');
   const projectDir = path.join(f.target, '.pi');
   const projectFile = path.join(projectDir, 'settings.json');
   const profile = path.join(f.options.agentDir, 'settings.json');
@@ -333,7 +333,7 @@ test('Pi bootstrap success verifies the personal declaration, not a project filt
   const project = json(projectFile), personal = json(profile);
   assert.deepEqual(project.packages, [projectPackage]);
   assert.deepEqual(personal, { theme: 'personal', packages: [personalPackage] });
-  assert.ok(project.extensions.includes('../.agent-brain/observability/pi.js'));
+  assert.ok(project.extensions.includes('../.brainfab/observability/pi.js'));
   // Narrow in-memory fixture for Pi 1.10: the same local identity with a non-delta
   // project package wins over the user's enabled entry, and [] selects no extensions.
   const userEntry = personal.packages[0], projectEntry = project.packages[0];
@@ -398,7 +398,7 @@ test('conflicting local overrides/direct extensions/manual hooks fail before wri
     if (which === 'extension') write(path.join(f.target, '.pi/settings.json'), { extensions: ['/synthetic/@langfuse/pi-observability-plugin/src/index.ts'] });
     if (which === 'hook') write(path.join(f.options.claudeDir, 'settings.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'python3 ~/.claude/hooks/langfuse_hook.py' }] }] } });
     assert.throws(() => preflightLangfuse(f.target, () => assert.fail('must not invoke a CLI'), f.options), /legacy|Legacy/);
-    assert.ok(!fs.existsSync(path.join(f.target, '.agent-brain')));
+    assert.ok(!fs.existsSync(path.join(f.target, '.brainfab')));
   }
 });
 
@@ -444,7 +444,7 @@ cp.spawnSync = (command, ...args) => {
     const paths = ['.pi', './.PI', path.dirname(file), ...(bootstrap ? [f.options.claudeDir] : [])];
     for (const profile of paths) for (const flags of [[], ['--dry-run']]) {
       const out = spawnSync(process.execPath,
-        [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse',
+        [path.join(__dirname, 'brainfab.js'), 'pull', '--target', f.target, '--langfuse',
           ...(bootstrap ? ['--worktree-bootstrap'] : []), ...flags], {
           encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home, CLAUDE_CONFIG_DIR: f.options.claudeDir,
             PI_CODING_AGENT_DIR: profile, NODE_OPTIONS: `--require=${preload}` },
@@ -465,14 +465,14 @@ cp.spawnSync = (command, ...args) => {
 
 test('bootstrap flag cannot be accidentally used without tracing opt-in', t => {
   const f = fixture(t);
-  const result = spawnSync(process.execPath, [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--worktree-bootstrap'], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'brainfab.js'), 'pull', '--target', f.target, '--worktree-bootstrap'], { encoding: 'utf8' });
   assert.equal(result.status, 2); assert.match(result.stderr, /requires --langfuse/);
   assert.deepEqual(fs.readdirSync(f.target), []);
 });
 
 const { FULL_CAPTURE_POLICY: FULL, METADATA_CAPTURE_POLICY: META, findCapturePolicySync, isTracingAllowed } = require('../runtime/langfuse/bootstrap.js');
-const markerPath = target => path.join(target, '.agent-brain/tracing.json');
-const cli = (f, args) => spawnSync(process.execPath, [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, ...args], {
+const markerPath = target => path.join(target, '.brainfab/tracing.json');
+const cli = (f, args) => spawnSync(process.execPath, [path.join(__dirname, 'brainfab.js'), 'pull', '--target', f.target, ...args], {
   encoding: 'utf8', env: { ...process.env, HOME: f.home, PATH: '', PI_CODING_AGENT_DIR: f.options.agentDir, CLAUDE_CONFIG_DIR: f.options.claudeDir }
 });
 
@@ -509,13 +509,13 @@ cp.spawnSync = (command, args, options) => {
   if (['npm', 'npm.cmd'].includes(command) && args[0] === 'ci') return { status: 0 };
   return run(command, args, options);
 };\n`);
-  const result = spawnSync(process.execPath, [path.join(__dirname, 'agent-brain.js'), 'pull', '--langfuse', '--target', f.target], {
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'brainfab.js'), 'pull', '--langfuse', '--target', f.target], {
     encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home, PI_CODING_AGENT_DIR: f.options.agentDir,
       CLAUDE_CONFIG_DIR: f.options.claudeDir, NODE_OPTIONS: `--require=${stub}` },
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Brain tracing:.*metadata-only/);
-  const state = json(path.join(f.target, '.agent-brain/install-state.json'));
+  assert.match(result.stdout, /Brainfab tracing:.*metadata-only/);
+  const state = json(path.join(f.target, '.brainfab/install-state.json'));
   for (const file of Object.keys(edits)) {
     const installed = fs.readFileSync(path.join(targetRuntime, file));
     assert.deepEqual(installed, releaseBytes(file));
@@ -524,7 +524,7 @@ cp.spawnSync = (command, args, options) => {
   }
   const cache = dependencyCacheDir({ home: f.home });
   for (const file of ['package.json', 'package-lock.json']) assert.deepEqual(fs.readFileSync(path.join(cache, file)), releaseBytes(file));
-  assert.deepEqual(fs.readFileSync(path.join(f.home, '.cache/agent-brain/bootstrap/bootstrap.js')), releaseBytes('bootstrap.js'));
+  assert.deepEqual(fs.readFileSync(path.join(f.home, '.cache/brainfab/bootstrap/bootstrap.js')), releaseBytes('bootstrap.js'));
 });
 
 test('pull refuses to attest a managed file that no longer matches at the state write', t => {
@@ -533,7 +533,7 @@ test('pull refuses to attest a managed file that no longer matches at the state 
   pullInstall({ target: f.target });
   const target = fs.realpathSync.native(f.target);
   const file = path.join(target, RUNTIME_PATH, 'package-lock.json');
-  const state = path.join(target, '.agent-brain/install-state.json');
+  const state = path.join(target, '.brainfab/install-state.json');
   const bytes = fs.readFileSync(state), mtime = fs.statSync(state).mtimeMs;
   const read = fs.readFileSync;
   let observations = 0;
@@ -578,7 +578,7 @@ cp.spawnSync = (command, args, options) => {
   return run(command, args, options);
 };\n`);
     const pull = (profileOverride = override, badResult = '', flags = ['--worktree-bootstrap']) => spawnSync(process.execPath,
-      [path.join(__dirname, 'agent-brain.js'), 'pull', '--target', f.target, '--langfuse', ...flags], {
+      [path.join(__dirname, 'brainfab.js'), 'pull', '--target', f.target, '--langfuse', ...flags], {
         cwd: installer, encoding: 'utf8', env: { ...process.env, HOME: f.home, USERPROFILE: f.home,
           CLAUDE_CONFIG_DIR: f.options.claudeDir, PI_CODING_AGENT_DIR: profileOverride,
           NODE_OPTIONS: `--require=${preload}`, FIXTURE_OTHER: other, FIXTURE_LOG: log, FIXTURE_BAD_RESULT: badResult },
@@ -587,7 +587,7 @@ cp.spawnSync = (command, args, options) => {
     const conflict = pull();
     assert.equal(conflict.status, 2, `${override}: ${conflict.stderr}`);
     assert.match(conflict.stderr, /direct legacy Pi Langfuse extension conflicts/);
-    assert.doesNotMatch(conflict.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
+    assert.doesNotMatch(conflict.stdout, /Brainfab tracing:|Known legacy project exporter declarations were reconciled/);
     assert.equal(fs.existsSync(markerPath(f.target)), false);
     assert.equal(fs.existsSync(log), false, 'the effective profile is validated before the version probe');
 
@@ -603,20 +603,20 @@ cp.spawnSync = (command, args, options) => {
       assert.equal(plain.status, 2, plain.stderr);
       assert.match(plain.stderr, /Cannot verify suppression of the legacy Pi Langfuse exporter/);
       assert.equal(fs.existsSync(log), false);
-      assert.equal(fs.existsSync(path.join(f.target, '.agent-brain')), false);
+      assert.equal(fs.existsSync(path.join(f.target, '.brainfab')), false);
       assert.equal(fs.existsSync(path.join(f.target, '.pi/settings.json')), false);
       assert.deepEqual(fs.readFileSync(profile), profileBefore);
     }
     const inconsistent = pull(override, '1');
     assert.equal(inconsistent.status, 2, inconsistent.stderr);
     assert.match(inconsistent.stderr, /Pi profile did not verify an enabled tracing bootstrap/);
-    assert.doesNotMatch(inconsistent.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
+    assert.doesNotMatch(inconsistent.stdout, /Brainfab tracing:|Known legacy project exporter declarations were reconciled/);
     assert.deepEqual(json(profile), { packages: [] });
     fs.unlinkSync(log);
     write(profile, { packages: [LEGACY_PI_PACKAGE] }); // Start the successful fixture from the original package selection.
     const stable = pull();
     assert.equal(stable.status, 0, `${override}: ${stable.stderr}`);
-    assert.match(stable.stdout, /Brain tracing:.*metadata-only/);
+    assert.match(stable.stdout, /Brainfab tracing:.*metadata-only/);
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     assert.deepEqual(calls.map(([arg]) => arg), ['--version', 'remove', 'install']);
     for (const [, cwd, dir] of calls) {
@@ -643,7 +643,7 @@ test('explicit full-content writes complete consent, retains it on reinstall and
   write(path.join(f.options.claudeDir, 'settings.json'), globalClaude);
   write(path.join(f.target, '.claude/settings.local.json'), local);
   write(path.join(f.target, '.claude/settings.json'), { permissions: { allow: ['Read'] } });
-  write(path.join(f.home, '.config/agent-brain/langfuse.json'), { secretKey: 'SYNTHETIC_NO_COPY' });
+  write(path.join(f.home, '.config/brainfab/langfuse.json'), { secretKey: 'SYNTHETIC_NO_COPY' });
   write(path.join(f.target, '.env'), 'PRIVATE=SYNTHETIC_NO_COPY\n');
   installLangfuse(f.target, run, f.options);
   const nativeFiles = ['.pi/settings.json', '.claude/settings.json', '.claude/settings.local.json'];
@@ -662,7 +662,7 @@ test('explicit full-content writes complete consent, retains it on reinstall and
   assert.deepEqual(json(path.join(f.options.claudeDir, 'settings.json')), globalClaude);
   assert.equal(fs.readFileSync(path.join(f.target, '.env'), 'utf8'), 'PRIVATE=SYNTHETIC_NO_COPY\n');
   const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]);
-  for (const file of [...walk(path.join(f.home, '.cache')), ...walk(path.join(f.target, '.agent-brain'))]) {
+  for (const file of [...walk(path.join(f.home, '.cache')), ...walk(path.join(f.target, '.brainfab'))]) {
     assert.ok(!fs.readFileSync(file, 'utf8').includes('SYNTHETIC_NO_COPY'), 'no secret copy into cache/managed runtime/marker');
   }
   assert.equal(calls.filter(([cmd]) => cmd === 'npm').length, 1);
@@ -747,7 +747,7 @@ test('ordinary pull preserves full-content declarations, native discovery layout
   const f = fixture(t);
   pullInstall({ target: f.target });
   installLangfuse(f.target, runner(), { ...f.options, captureMode: 'full-content' });
-  const files = ['.pi/settings.json', '.claude/settings.json', '.agent-brain/tracing.json'];
+  const files = ['.pi/settings.json', '.claude/settings.json', '.brainfab/tracing.json'];
   const before = files.map(file => fs.readFileSync(path.join(f.target, file), 'utf8'));
   pullInstall({ target: f.target });
   assert.deepEqual(files.map(file => fs.readFileSync(path.join(f.target, file), 'utf8')), before);
@@ -773,7 +773,7 @@ test('context status uses real current full/metadata/disabled policy, never stor
     assert.deepEqual(status().capturePolicy, expected);
   }
   write(markerPath(f.target), FULL);
-  for (const key of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
+  for (const key of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
     env[key] = 'false'; assert.equal(status().captureMode, 'disabled'); assert.equal(status().capturePolicy, null); delete env[key];
   }
   assert.equal(isTracingAllowed({ cwd: f.target, isProjectTrusted: () => false }), false);

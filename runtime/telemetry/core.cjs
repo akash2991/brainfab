@@ -116,7 +116,7 @@ const START_OPTIONS = new Set(['--pane', '--kind', '--timeout']);
 const TRACE_OPTIONS = new Set(['--pane', '--actor', '--harness', '--name', '--cwd', '--model', '--effort', '--persona', '--ticket', '--timeout']);
 
 // Validate only the supported static CLI shapes; a valid shape is not evidence of a native session ID.
-// Herdr accepts --flag=value. Brain trace's launch parser accepts only separate option/value pairs.
+// Herdr accepts --flag=value. Brainfab trace's launch parser accepts only separate option/value pairs.
 // Forwarded native argv is opaque (it could reopen a saved session), so don't extract a target from it.
 function launchTarget(args, trace) {
   const options = trace ? TRACE_OPTIONS : START_OPTIONS;
@@ -188,7 +188,7 @@ function classify(command) {
         acts.add('spawn');
         if (standalone) launch = launchTarget(rest, false);
       } else if (verb?.value === 'prompt') acts.add('dispatch');
-    } else if (cmd.value === 'node' && /(?:^|\/)brain-trace\.cjs$/.test(sub?.value || '') && !sub.split && !verb?.dynamic && verb?.value === 'launch') {
+    } else if (cmd.value === 'node' && /(?:^|\/)brainfab-trace\.cjs$/.test(sub?.value || '') && !sub.split && !verb?.dynamic && verb?.value === 'launch') {
       acts.add('spawn');
       if (standalone) launch = launchTarget(rest, true);
     }
@@ -549,9 +549,17 @@ function normalize(harness, payload, entry = nativeRegistry().harnesses[harness]
 }
 
 function storeDir(env = process.env) {
-  const override = env.AGENT_BRAIN_TELEMETRY_DIR;
-  if (!override) return path.resolve(env.HOME || os.homedir(), '.local', 'state', 'agent-brain', 'telemetry');
-  if (typeof override !== 'string' || !path.isAbsolute(override)) throw new Error('AGENT_BRAIN_TELEMETRY_DIR must be an absolute path (or unset for the default store)');
+  // migration (FAC-102): AGENT_BRAIN_TELEMETRY_DIR was the pre-7.0.0 name, read until a major release after 7.x.
+  const override = env.BRAINFAB_TELEMETRY_DIR ?? env.AGENT_BRAIN_TELEMETRY_DIR;
+  if (!override) {
+    // FAC-102: shared with projects still on an earlier version, so never moved: the new store when it exists, otherwise the pre-7.0.0 one when
+    // that exists (migration), otherwise the new one.
+    const home = env.HOME || os.homedir();
+    const current = path.resolve(home, '.local', 'state', 'brainfab', 'telemetry');
+    const legacy = path.resolve(home, '.local', 'state', 'agent-brain', 'telemetry');
+    return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
+  }
+  if (typeof override !== 'string' || !path.isAbsolute(override)) throw new Error('BRAINFAB_TELEMETRY_DIR must be an absolute path (or unset for the default store)');
   return path.normalize(override);
 }
 
@@ -768,7 +776,7 @@ function visitDayLines(now, env, visit) {
 function prepareRecord(harness, payload, options = {}) {
   try {
     const env = options.env || process.env;
-    if (/^(off|0|false)$/i.test(env.AGENT_BRAIN_TELEMETRY || '')) return null;
+    if (/^(off|0|false)$/i.test(env.BRAINFAB_TELEMETRY ?? env.AGENT_BRAIN_TELEMETRY /* migration (FAC-102) */ ?? '')) return null;
     const entry = options.entry || nativeRegistry().harnesses[harness];
     const event = normalize(harness, payload, entry);
     if (!event) return null;

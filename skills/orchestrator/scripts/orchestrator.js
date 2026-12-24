@@ -137,8 +137,19 @@ function projectRoot(cwd = process.cwd()) {
   return top;
 }
 
+// migration (FAC-102): before 7.0.0 the record lived in .agent-brain/. A pull leaves it there, because live sessions
+// may hold it open, until `migrate-db` moves it; until then it is read where it is. Removed in a major release after 7.x (FAC-128).
+const LEGACY_RECORD_DIR = '.agent-brain';
+
+function defaultDbPaths(root = projectRoot()) {
+  return { current: path.join(root, '.brainfab', 'orchestrator.db'), legacy: path.join(root, LEGACY_RECORD_DIR, 'orchestrator.db') };
+}
+
 function dbPath(opts = {}) {
-  return path.resolve(opts.db || process.env.ORCHESTRATOR_DB || path.join(projectRoot(), '.agent-brain', 'orchestrator.db'));
+  const explicit = opts.db || process.env.ORCHESTRATOR_DB;
+  if (explicit) return path.resolve(explicit);
+  const { current, legacy } = defaultDbPaths();
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
 }
 
 // Files that belong to a record are named after it, so one exclude covers them.
@@ -548,9 +559,9 @@ function brief(row, request, { context } = {}) {
   const assignment = { text: lines.join('\n'), request, state: 'pending' };
   // A multi-line prompt arrives as pasted text, and a slash command inside a
   // paste is not run. So the persona is adopted with its own one-line
-  // /brain prompt, and the brief follows once that turn settles.
+  // /brainfab prompt, and the brief follows once that turn settles.
   if (!row.persona || !['claude', 'pi'].includes(row.harness)) return [assignment];
-  return [{ text: `/brain ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
+  return [{ text: `/brainfab ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
 }
 
 // A v3 first brief has no separate request field. Pair the guidance with its
@@ -579,7 +590,9 @@ function upgradeFirstBrief(entry, { id, parent_id }) {
 // about a launch environment it may not have. Held user text is unchanged.
 function claimedPromptText(claim) {
   const { text, request, queue } = claim;
-  if (queue.pane_id !== queue.launch_pane_id || text.startsWith('/brain ')) return text;
+  // FAC-102: a launch queued before the rename is sent under the command's current name; the old one is gone.
+  if (store.isLaunchCommand(text)) return text.replace(/^\/brain /, '/brainfab ');
+  if (queue.pane_id !== queue.launch_pane_id) return text;
   const command = `${WORKER_REPORT} --prompt-claim ${claim.id}`;
   if (request !== undefined) {
     const prefix = `[orchestrator S${queue.id}] ${request}${briefHeader(queue.id)}`;
@@ -593,7 +606,7 @@ function claimedPromptText(claim) {
 // worktree is shown as its own rather than stated again.
 function priorContext(db, row, heading, { related = false } = {}) {
   const prompts = store.recentPrompts(db, row.id, 5);
-  const held = store.pendingOf(row).filter(e => e.state === 'pending').map(e => e.text).filter(t => !t.startsWith('/brain '));
+  const held = store.pendingOf(row).filter(e => e.state === 'pending').map(e => e.text).filter(t => !store.isLaunchCommand(t));
   return [
     `${heading} S${row.id} ("${row.title}")${row.ticket ? `, ticket ${row.ticket}` : ''}:`,
     `- intent: ${oneLine(row.intent, 400)}`,
@@ -1230,6 +1243,35 @@ const commands = {
     });
   },
 
+  // FAC-102: moves a record a pre-7.0.0 install left in .agent-brain/ to .brainfab/, only while nothing can use it.
+  'migrate-db'(argv) {
+    const opts = parseArgs(argv);
+    if (opts.db || process.env.ORCHESTRATOR_DB) throw usageError('migrate-db moves the default record only; unset ORCHESTRATOR_DB and omit --db');
+    const root = projectRoot();
+    const { current, legacy } = defaultDbPaths(root);
+    if (!fs.existsSync(legacy)) return print(`nothing to move: no record at ${legacy}`, opts);
+    if (fs.existsSync(current)) throw new CliError(`both ${legacy} and ${current} exist; keep the one in use and move the other aside`);
+    const db = store.open(legacy, { create: false });
+    try {
+      const owner = store.getOwner(db);
+      if (owner) throw new CliError(`an orchestrator owns this project (pane ${owner.pane_id}); release it first`, EXIT.lock);
+      const live = store.listSessions(db).filter(r => r.status === 'open' && r.pane_id);
+      if (live.length) throw new CliError(`sessions still have tabs: ${live.map(r => `S${r.id}`).join(', ')}; close or stop them, then run migrate-db again`, EXIT.lock);
+      // Probe lock files sit beside the record and must not move while a probe is outstanding.
+      const probing = store.listSessions(db).filter(r => store.probeOf(r));
+      if (probing.length) throw new CliError(`status probes are outstanding for ${probing.map(r => `S${r.id}`).join(', ')}; settle them, then run migrate-db again`, EXIT.lock);
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally { db.close(); }
+    const from = path.dirname(legacy);
+    const to = path.dirname(current);
+    fs.mkdirSync(to, { recursive: true });
+    const moved = fs.readdirSync(from).filter(name => name.startsWith(path.basename(legacy)));
+    for (const name of moved) fs.renameSync(path.join(from, name), path.join(to, name));
+    excludeFromGit(root, current);
+    if (!fs.readdirSync(from).length) fs.rmdirSync(from);
+    print(`moved ${moved.join(', ')} from ${from} to ${to}`, opts);
+  },
+
   release(argv) {
     const opts = parseArgs(argv);
     return withDb(opts, db => {
@@ -1844,6 +1886,7 @@ const HELP = `Usage: orchestrator.js <command> [options]
 Orchestrator (needs ownership; run inside Herdr):
   start                      own this project's orchestration, reconcile, list open sessions
   release                    give ownership up
+  migrate-db                 move the record an install before 7.0.0 left behind to .brainfab/ (no live session)
   new --title T --request R --reason W [--intent I] [--persona P] [--ticket T]
       [--harness claude|pi|<herdr kind>] [--model M] [--effort E] [--cwd DIR|--worktree DIR] [--from S<id>] [--considered S1,S2]
   resume S<id> [--request R] --reason W [--considered ...]  reopen an open session's conversation in a new tab
@@ -1907,4 +1950,4 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { main, parseArgs, score, tokens, tabLabel, harnessArgs, brief, claudeSettings, projectRoot, dbPath, EXIT };
+module.exports = { main, parseArgs, score, tokens, tabLabel, harnessArgs, brief, claudeSettings, projectRoot, dbPath, claimedPromptText, EXIT };

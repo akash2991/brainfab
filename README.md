@@ -1,12 +1,12 @@
-# Agent Brain
+# Brainfab
 
-A fork of [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) used as the base of one engineer's own agent brain: the upstream skills and personas, plus more personas, more skills, the conventions, and the way of working that every project the brain runs into follows.
+Brainfab is one engineer's software factory for coding agents: personas, skills, conventions, and the way of working that every project it is installed in follows. It began as a fork of [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) and keeps its skills, adding more personas, more skills, and the conventions.
 
 ```
-you ──▶ /brain [persona] [request]     the main agent adopts one persona, declares
+you ──▶ /brainfab [persona] [request]   the main agent adopts one persona, declares
                                         persona · skills · tools · model · harness · effort,
                                         and starts subagents for long-running work
-you ──▶ /brain-status                   who is running what, on which model
+you ──▶ /brainfab-status                who is running what, on which model
 you ──▶ /orchestrator [request]         optional: one agent that never works itself and hands
                                         each request to a new, resumed, or running worker tab
 ```
@@ -18,30 +18,31 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 | `AGENTS.md` · `CLAUDE.md` | how to work on this repository; `CLAUDE.md` only points at `AGENTS.md` |
 | `project/` | files copied as they are to a project's root: `AGENTS.md`, the organization every agent runs under, with the installed skills and personas filled in by the build; `SOUL.md`, how every agent carries itself |
 | `agents/` | personas: root, product manager, backend, web, and mobile engineers, scout, researcher, the reviewers |
-| `skills/` | the flat skill dump, including the convention skills, each a table of rules with ids, none overridable; `manifest.json` names the ones in the brain |
+| `skills/` | the flat skill dump, including the convention skills, each a table of rules with ids, none overridable; `manifest.json` names the ones in brainfab |
 | `references/` | ticket anatomy, commit and PR anatomy, review guidelines, the development loop, the documentation map, context scope, the upstream checklists |
 | `templates/` | the documents a project fills in: ARCHITECTURE, PRD, HLD, LLD, DOMAIN, ADR, DEVELOPMENT, DEPLOYMENT, CHANGELOG, LEARNINGS |
 | `docs/` | skill and persona anatomies, per-tool setup guides |
 | `evals/` | trigger and routing evals for every skill |
 
-## Use it
+## Install
 
-Run this **inside the repository that wants the brain** (Node.js 22.15+ on 22.x, 23.10+ on 23.x, or 24+; npm and Git):
+In the repository that should use brainfab (Node.js 22.15+, npm, Git):
 
 ```bash
 npx brainfab pull
 ```
 
-Run it again to pull updates; add `--dry-run` to preview them, or run `npx brainfab status` to check the installed version. If Brainfab is already installed locally with npm, `npx` uses that copy; update the dependency to pull a newer brain. The `agent-brain` command remains available as an alias. If the npm release is not yet available, use `npx --yes --package=github:akash2991/brainfab#main agent-brain pull`. The command installs the selected skills, personas, references, templates, project instructions, and `/brain` commands. Brain-owned files are replaced from this repo. Only the `## This project` section of an existing `AGENTS.md` is preserved; the shared instructions are updated. Use Git for history and rollback—no backups are created. Nothing is pushed into consuming repos or written to global tool configuration.
+That installs the skills, personas, references, templates, project instructions, and the `/brainfab` commands. Run it again to update, with `--dry-run` to preview; `npx brainfab status` shows the installed version. Brainfab's own files are replaced on every pull; only the `## This project` section of your `AGENTS.md` is kept. There are no backups: review and revert with Git.
 
-See [Pull installation](docs/pull-install.md) for version pinning, update behavior, and installing from a local checkout. Start a new agent session with `/brain`; host details are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md). The upstream skills-only/plugin approach remains available in [Getting Started](docs/getting-started.md).
+<!-- FAC-102: the migration note names the old folder and command so readers recognize them. -->
+An install made before brainfab 7.0.0 (with an `.agent-brain/` folder and the `agent-brain` command) moves to `.brainfab/` on its next pull; restart the agent sessions in that project afterwards; if Langfuse tracing was on, run `npx brainfab pull --langfuse` once on each machine; and if you put `.agent-brain/guard/bin` on `PATH`, change it to `.brainfab/guard/bin`. Details, version pinning, and installing from a checkout: [Pull installation](docs/pull-install.md). Then start a session with `/brainfab`; host notes are in [pi setup](docs/pi-setup.md) and [Codex setup](docs/codex-setup.md).
 
 ## Change it
 
 - New skill: `skills/<name>/SKILL.md` per [docs/skill-anatomy.md](docs/skill-anatomy.md), an eval case in `evals/cases/`, a line in `manifest.json`. A skill copied from elsewhere may keep its shape until it is refactored after its eval.
 - New persona: `agents/<name>.md` per [docs/persona-anatomy.md](docs/persona-anatomy.md), a line in `manifest.json` and in `project/AGENTS.md`.
-- Checks: `node scripts/validate-skills.js`, `validate-agents.js`, `validate-reference-links.js`, `validate-commands.js`, `run-evals.js --min-rank1 95`, and `node --test scripts/agent-brain-pull-test.js`.
-- Assemble a bundle for inspection: `node scripts/build-brain.js` → `build/`. Consumers use the pull command instead of copying that output.
+- Checks: `node scripts/validate-skills.js`, `validate-agents.js`, `validate-reference-links.js`, `validate-commands.js`, `run-evals.js --min-rank1 95`, and `node --test scripts/brainfab-pull-test.js`.
+- Assemble a bundle for inspection: `node scripts/build-brainfab.js` → `build/`. Consumers use the pull command instead of copying that output.
 
 `Goal.md` and `User.md` are the owner's requirements and are never edited by agents.
 

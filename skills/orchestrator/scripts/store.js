@@ -204,7 +204,7 @@ function open(dbPath, { create = true, busyTimeout = 5000 } = {}) {
     if (version() < SCHEMA_VERSION) {
       transaction(db, () => {
         // Read again under the lock: another opener may have moved it on,
-        // even past this version (a newer brain); then it is refused below.
+        // even past this version (a newer brainfab); then it is refused below.
         const current = version();
         if (current >= SCHEMA_VERSION) return;
         for (let v = current; v < SCHEMA_VERSION; v++) db.exec(MIGRATIONS[v + 1]);
@@ -212,7 +212,7 @@ function open(dbPath, { create = true, busyTimeout = 5000 } = {}) {
       }, 'open');
     }
     if (version() > SCHEMA_VERSION) {
-      throw new Error(`${dbPath} has schema ${version()}; this orchestrator knows ${SCHEMA_VERSION}. Update the brain.`);
+      throw new Error(`${dbPath} has schema ${version()}; this orchestrator knows ${SCHEMA_VERSION}. Update brainfab.`);
     }
     return db;
   } catch (err) {
@@ -443,7 +443,9 @@ function pendingOf(row) {
 
 // Persona setup stays in the queue until settlement, but it is not an
 // assignment and has no receipt in the worker's prompt, just like a probe.
-const isWorkTurn = entry => !entry.probe && !entry.text.startsWith('/brain ');
+// The launch command a worker opens with. FAC-102: a record written before 7.0.0 holds it as /brain.
+const isLaunchCommand = text => /^\/brain(?:fab)? /.test(text);
+const isWorkTurn = entry => !entry.probe && !isLaunchCommand(entry.text);
 
 // Called under the report write lock. A report may cover the matching
 // sending turn, but never a held tail or an uncertain submission. Once the
@@ -644,6 +646,7 @@ function recordHookEvent(db, sessionId, event) {
 }
 
 module.exports = {
+  isLaunchCommand,
   loadSqlite, open, transaction, now, createSession, getSession, listSessions, updateSession, withRoutingSnapshot, routingMatches, queueMatches,
   addEvent, recordTabTicket, assignedTabTicket, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor,
   recentPrompts, promptCount, recentEvents, recordHookEvent,

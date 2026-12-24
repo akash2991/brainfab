@@ -1,12 +1,12 @@
 {
-  "title": "Agent brain: who takes each step",
+  "title": "brainfab: who takes each step",
   "areas": [
     "Git and delivery",
     "Linear",
     "Planning and design",
     "Building",
     "Reviews and audits",
-    "Brain upkeep",
+    "Brainfab upkeep",
     "Infrastructure"
   ],
   "flows": [
@@ -31,7 +31,7 @@
         [
           "Subject shape, ticket id, and the Model / Thinking-effort / Harness trailers",
           "det",
-          "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
+          "skills/git-workflow-and-versioning/scripts/brainfab-git-check.js",
           "P2 P3 P4"
         ],
         [
@@ -57,7 +57,7 @@
         [
           "Branch is <ticket>-<slug>",
           "det",
-          "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
+          "skills/git-workflow-and-versioning/scripts/brainfab-git-check.js",
           "P5"
         ],
         [
@@ -175,19 +175,19 @@
         [
           "Title is <ticket>: <goal>",
           "det",
-          "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
+          "skills/git-workflow-and-versioning/scripts/brainfab-git-check.js",
           "P10"
         ],
         [
           "Size within 400 changed lines and 10 logical files; verified design siblings count together only for the file budget",
           "det",
-          "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
+          "skills/git-workflow-and-versioning/scripts/brainfab-git-check.js",
           "P11"
         ],
         [
           "A CHANGELOG.md line is in the change",
           "det",
-          "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
+          "skills/git-workflow-and-versioning/scripts/brainfab-git-check.js",
           "P13"
         ],
         [
@@ -211,7 +211,7 @@
         [
           "Exactly one Blast-radius line in the PR body's opening block, its reason naming no other grade",
           "det",
-          "skills/git-workflow-and-versioning/scripts/brain-git-check.js",
+          "skills/git-workflow-and-versioning/scripts/brainfab-git-check.js",
           "P17"
         ],
         [
@@ -297,7 +297,7 @@
       "summary": "P12, P15, P17: a merge commit with the ticket id, when green and, for a high blast radius, approved; the author or the reviewer merges.",
       "steps": [
         [
-          "A raw `gh pr merge --delete-branch` from an agent's shell is refused by the branch guard (Claude PreToolUse hook, Pi extension, Antigravity PreToolUse hook, and `.agent-brain/guard/bin/` PATH shims); the merge goes through merge-pr.js",
+          "A raw `gh pr merge --delete-branch` from an agent's shell is refused by the branch guard (Claude PreToolUse hook, Pi extension, Antigravity PreToolUse hook, and `.brainfab/guard/bin/` PATH shims); the merge goes through merge-pr.js",
           "det",
           "runtime/guard/guard.cjs",
           "P7"
@@ -358,16 +358,16 @@
       "id": "publish-brainfab-npm",
       "name": "Publish the Brainfab CLI to npm",
       "area": "Git and delivery",
-      "summary": "Release the reviewed brain version to the official public `brainfab` package, retaining the `agent-brain` bin and install state.",
+      "summary": "Release the reviewed brainfab version to the official public `brainfab` package, retaining the `brainfab` bin and install state.",
       "steps": [
         ["Authorize the public release and confirm the registry and publisher", "human", null, null],
-        ["Choose the next brain version", "judgment", null, null],
+        ["Choose the next brainfab version", "judgment", null, null],
         ["Validate the new changelog section", "det", "scripts/validate-changelog.js", null],
         ["Audit the tarball contents and lifecycle scripts", "judgment", null, null],
-        ["Test the fresh and project-local CLI from the tarball", "det", "scripts/agent-brain-pull-test.js", null],
+        ["Test the fresh and project-local CLI from the tarball", "det", "scripts/brainfab-pull-test.js", null],
         ["Complete both independent reviews and synthesis on the final revision, merge, and tag the merge commit", "judgment", null, null],
         ["Publish the audited tarball from the tagged tree to npm latest, with the maintainer approving auth or 2FA as needed", "human", null, null],
-        ["Verify npm latest then run a fresh registry-only `npx brainfab pull` and `status --check`", "det", "scripts/agent-brain.js", null]
+        ["Verify npm latest then run a fresh registry-only `npx brainfab pull` and `status --check`", "det", "scripts/brainfab.js", null]
       ]
     },
     {
@@ -844,7 +844,7 @@
     },
     {
       "id": "double-pass",
-      "name": "Double-pass review of a brain PR",
+      "name": "Double-pass review of a brainfab PR",
       "area": "Reviews and audits",
       "summary": "AGENTS.md gate: two independent reviewers, then a synthesis, on the models in models.json.",
       "steps": [
@@ -901,8 +901,8 @@
     {
       "id": "session",
       "name": "Start a session",
-      "area": "Brain upkeep",
-      "summary": "/brain: one persona, declared.",
+      "area": "Brainfab upkeep",
+      "summary": "/brainfab: one persona, declared.",
       "steps": [
         [
           "Pick a persona for the task",
@@ -923,7 +923,7 @@
           ""
         ],
         [
-          "/brain-status lists agents and subagents",
+          "/brainfab-status lists agents and subagents",
           "det",
           null,
           ""
@@ -933,7 +933,7 @@
     {
       "id": "orchestrate",
       "name": "Orchestrate worker sessions",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
@@ -1097,13 +1097,14 @@
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""
-        ]
+        ],
+        ["Move an old record into .brainfab/ once no orchestrator, tab or probe is live", "det", "skills/orchestrator/scripts/orchestrator.js", ""]
       ]
     },
     {
       "id": "orchestrate-watch",
       "name": "Wake the orchestrator only on a change",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "A watcher polls the record, Herdr and GitHub and prints a few lines only when a PR, a worker or a held prompt changed. Nothing changed means no output, no wake and no model call.",
       "steps": [
         ["Start the watcher after start: a background orch watch --once (Claude, re-armed after each wake) or the orchestrator_watch tool (Pi)", "judgment", null, ""],
@@ -1116,9 +1117,9 @@
       ]
     },
     {
-      "id": "brain-checks",
-      "name": "Check the brain",
-      "area": "Brain upkeep",
+      "id": "brainfab-checks",
+      "name": "Check brainfab",
+      "area": "Brainfab upkeep",
       "summary": "Anatomies, links, commands, evals, and the persona table.",
       "steps": [
         [
@@ -1158,7 +1159,7 @@
           ""
         ],
         [
-          "A shipped change moves the brain version one step and has its changelog section",
+          "A shipped change moves brainfab version one step and has its changelog section",
           "det",
           "scripts/validate-changelog.js",
           ""
@@ -1178,13 +1179,13 @@
       ]
     },
     {
-      "id": "brain-build",
-      "name": "Build and install the brain",
-      "area": "Brain upkeep",
+      "id": "brainfab-build",
+      "name": "Build and install brainfab",
+      "area": "Brainfab upkeep",
       "summary": "manifest.json to build/ to a project, with a version and a changelog.",
       "steps": [
         [
-          "Decide which skills and personas the brain contains",
+          "Decide which skills and personas brainfab contains",
           "human",
           null,
           ""
@@ -1204,11 +1205,11 @@
         [
           "Assemble build/ from the manifest",
           "det",
-          "scripts/build-brain.js",
+          "scripts/build-brainfab.js",
           ""
         ],
         [
-          "Tag the merge commit brain-vX.Y.Z",
+          "Tag the merge commit brainfab-vX.Y.Z",
           "judgment",
           null,
           ""
@@ -1216,21 +1217,23 @@
         [
           "Report a project's installed version, its drift, and its local edits",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
-          "Pull the brain into a repository, recording the version and printing the changes; register the branch guard (including PATH shims), artifact sync, mapped-read freshness notes (Claude Code and Pi), and factory telemetry. Telemetry also registers .codex/hooks.json",
+          "Pull brainfab into a repository, recording the version and printing the changes; register the branch guard (including PATH shims), artifact sync, mapped-read freshness notes (Claude Code and Pi), and factory telemetry. Telemetry also registers .codex/hooks.json",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
-        ]
+        ],
+        ["Move an install made before the rename from its old folder into .brainfab/, rewriting its hook registrations; undone if the pull then refuses", "det", "scripts/lib/legacy-names.js", ""],
+        ["Check that brainfab is the only name, outside the listed exceptions", "det", "scripts/validate-names.js", ""]
       ]
     },
     {
       "id": "learnings",
       "name": "Turn a learning into a rule",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "LEARNINGS.md notes become changes here.",
       "steps": [
         [
@@ -1246,7 +1249,7 @@
           ""
         ],
         [
-          "Approve the change to the brain",
+          "Approve the change to brainfab",
           "human",
           null,
           ""
@@ -1256,7 +1259,7 @@
     {
       "id": "session-hooks",
       "name": "Session hooks",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "Hooks that run without a model.",
       "steps": [
         [
@@ -1278,7 +1281,7 @@
           ""
         ],
         [
-          "Refuse a raw branch delete, worktree removal or `gh pr merge --delete-branch` before it runs (Claude PreToolUse on Bash and Monitor, Pi tool_call on bash, Antigravity PreToolUse on run_command and manage_task, and `.agent-brain/guard/bin/` PATH shims)",
+          "Refuse a raw branch delete, worktree removal or `gh pr merge --delete-branch` before it runs (Claude PreToolUse on Bash and Monitor, Pi tool_call on bash, Antigravity PreToolUse on run_command and manage_task, and `.brainfab/guard/bin/` PATH shims)",
           "det",
           "runtime/guard/guard.cjs",
           "P7"
@@ -1288,7 +1291,7 @@
     {
       "id": "dev-tracing",
       "name": "Development-session tracing",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "Pi and Claude sessions in an opted-in project become Langfuse observations: bounded local state, then a flushed outbox.",
       "steps": [
         [
@@ -1384,7 +1387,7 @@
         [
           "Read health and delivery with context status",
           "det",
-          "runtime/langfuse/brain-trace.cjs",
+          "runtime/langfuse/brainfab-trace.cjs",
           ""
         ]
       ]
@@ -1496,7 +1499,7 @@
     {
       "id": "factory-html-artifacts",
       "name": "Factory interactive HTML artifacts",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "Browse the registered project's committed HTML on loopback without publishing it.",
       "steps": [
         ["Discover committed artifact entries and register their allowed assets", "det", "console/lib/artifact-catalog.js", ""],
@@ -1507,7 +1510,7 @@
     {
       "id": "factory-telemetry",
       "name": "Factory telemetry",
-      "area": "Brain upkeep",
+      "area": "Brainfab upkeep",
       "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
       "steps": [
         [
@@ -1651,7 +1654,7 @@
         [
           "Skip telemetry registration when safe reads or ownership checks are unsupported, while leaving base pull available",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
@@ -1681,7 +1684,7 @@
         [
           "Preflight the serialized UTF-8 bytes of each successive settings write, including optional tracing, before mutating the target",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
@@ -1711,7 +1714,7 @@
         [
           "Preflight settings and runtime pins; compare linked-worktree Codex declarations read-only, skip disabled or unconsented probes, and distinguish the Node-only Pi writer probe from native delivery",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
@@ -1747,7 +1750,7 @@
         [
           "Diagnose a relative store override instead of reporting no delivery; --target scopes the records, not the store location",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
@@ -1759,13 +1762,13 @@
         [
           "Filter by selected harness and checkout while reading; retain only counts, session IDs, and the latest timestamp, and qualify incomplete history",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
           "Check history without target execution; read the installed registry without needing the collector, report unattributed activity, and require an identified in-scope session for each selected harness",
           "det",
-          "scripts/agent-brain.js",
+          "scripts/brainfab.js",
           ""
         ],
         [

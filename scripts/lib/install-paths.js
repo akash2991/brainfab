@@ -2,15 +2,16 @@
 
 const fs = require('fs');
 const path = require('path');
-const RUNTIME_FILES = new Set(['bootstrap-claude.cjs', 'bootstrap.js', 'brain-trace.cjs', 'claude-hook.cjs',
+const { LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES } = require('./legacy-names');
+const RUNTIME_FILES = new Set(['bootstrap-claude.cjs', 'bootstrap.js', 'brainfab-trace.cjs', 'claude-hook.cjs',
   'claude.cjs', 'context-cli.cjs', 'context.cjs', 'dependencies.cjs', 'exec.cjs', 'export.cjs', 'flow.cjs', 'launch.cjs', 'locks.cjs',
   'package-lock.json', 'package.json', 'pi.js', 'privacy.cjs', 'README.md']);
-// The branch guard (FAC-47 / FAC-49): runtime/guard in the source, .agent-brain/guard in a project.
+// The branch guard (FAC-47 / FAC-49): runtime/guard in the source, .brainfab/guard in a project.
 const GUARD_FILES = new Set(['agy-hook.cjs', 'claude-hook.cjs', 'exec-guard.cjs', 'guard.cjs', 'pi.cjs']);
 const GUARD_BIN_FILES = new Set(['git', 'gh']);
-// Factory telemetry (FAC-57): runtime/telemetry in the source, .agent-brain/telemetry in a project.
+// Factory telemetry (FAC-57): runtime/telemetry in the source, .brainfab/telemetry in a project.
 const TELEMETRY_FILES = new Set(['collect.cjs', 'core.cjs', 'harnesses.json', 'pi.cjs', 'pi-writer.cjs', 'read.cjs', 'README.md']);
-const TELEMETRY_PATH = '.agent-brain/telemetry';
+const TELEMETRY_PATH = '.brainfab/telemetry';
 const TELEMETRY_REGISTRY_PATH = `${TELEMETRY_PATH}/harnesses.json`;
 
 // Keep the recovery instructions in pull preflight, status, and state publication consistent.
@@ -51,15 +52,17 @@ function validateManagedRelPath(rel, label = 'path') {
   const guardName = (parts.length === 3 && GUARD_FILES.has(parts[2]))
     || (parts.length === 4 && parts[2] === 'bin' && GUARD_BIN_FILES.has(parts[3]));
   const telemetryName = parts.length === 3 && TELEMETRY_FILES.has(parts[2]);
-  const runtimeFile = (runtimeName && parts[0] === '.agent-brain' && parts[1] === 'observability')
-    || (guardName && parts[0] === '.agent-brain' && parts[1] === 'guard')
-    || (telemetryName && parts[0] === '.agent-brain' && parts[1] === 'telemetry');
-  // The brain's changelog is installed beside the state; a root CHANGELOG.md is the project's own and is never an install path.
-  const changelogFile = rel === '.agent-brain/CHANGELOG.md';
+  const runtimeFile = (runtimeName && parts[0] === '.brainfab' && parts[1] === 'observability')
+    || (guardName && parts[0] === '.brainfab' && parts[1] === 'guard')
+    || (telemetryName && parts[0] === '.brainfab' && parts[1] === 'telemetry');
+  // Brainfab's changelog is installed beside the state; a root CHANGELOG.md is the project's own and is never an install path.
+  const changelogFile = rel === '.brainfab/CHANGELOG.md';
   const sourceChangelog = rel === 'CHANGELOG.md' && ['source path', 'build path'].includes(label);
-  if (parts[0] === '.agent-brain' && !runtimeFile && !changelogFile) throw new Error(`invalid ${label}: reserved state path: ${rel}`);
+  // FAC-102: a file the rename retired may be listed in the state, so that a pull can prune it.
+  const retiredRuntime = label === 'state path' && LEGACY_INSTALLED_FILES.includes(rel);
+  if (parts[0] === '.brainfab' && !runtimeFile && !changelogFile && !retiredRuntime) throw new Error(`invalid ${label}: reserved state path: ${rel}`);
   const hasControlOrColon = /[\x00-\x1f\x7f:]/.test(rel);
-  if (hasControlOrColon || parts.some((p, index) => /[. ]$/.test(p) || (/^(\.git|\.hg|\.svn|node_modules|\.agent-brain)$/i.test(p) && !((runtimeFile || changelogFile) && index === 0)) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) {
+  if (hasControlOrColon || parts.some((p, index) => /[. ]$/.test(p) || (/^(\.git|\.hg|\.svn|node_modules|\.brainfab)$/i.test(p) && !((runtimeFile || changelogFile || retiredRuntime) && index === 0)) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) {
     throw new Error(`invalid ${label}: reserved or unsafe path: ${rel}`);
   }
   const name = '[a-z0-9]+(?:-[a-z0-9]+)*';
@@ -70,11 +73,12 @@ function validateManagedRelPath(rel, label = 'path') {
     || new RegExp(`^\\.(agents|claude|gemini|pi|hermes)/skills/${name}/.+$`).test(rel)
     || new RegExp(`^\\.(agents|claude|gemini|pi)/agents/${name}\\.md$`).test(rel)
     || /^\.(agents|claude|gemini|pi|hermes)\/(references|templates)\/.+/.test(rel)
-    || /^(\.claude\/commands|\.pi\/prompts|\.codex\/prompts)\/(brain|brain-status|orchestrator)\.md$/.test(rel)
-    || /^(\.gemini\/commands|commands)\/(brain|brain-status|orchestrator)\.toml$/.test(rel);
+    || /^(\.claude\/commands|\.pi\/prompts|\.codex\/prompts)\/(brainfab|brainfab-status|orchestrator)\.md$/.test(rel)
+    || /^(\.gemini\/commands|commands)\/(brainfab|brainfab-status|orchestrator)\.toml$/.test(rel);
   // review-models.json became models.json (FAC-39): an older install's state still lists it, so the pull can prune it.
-  const retired = label === 'state path' && rel === 'review-models.json';
-  if (!allowed && !retired) throw new Error(`invalid ${label}: outside managed brain layout: ${rel}`);
+  // The /brain and /brain-status command files became /brainfab and /brainfab-status (FAC-102): an earlier state lists them.
+  const retired = label === 'state path' && (rel === 'review-models.json' || LEGACY_COMMAND_FILES.includes(rel) || retiredRuntime);
+  if (!allowed && !retired) throw new Error(`invalid ${label}: outside managed brainfab layout: ${rel}`);
   return rel;
 }
 

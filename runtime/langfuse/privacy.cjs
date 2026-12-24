@@ -155,7 +155,8 @@ function redactCredentials(text, additionalPattern) {
     [/\b(Bearer|Basic)\s+[A-Za-z0-9+/_=.-]+/gi, `$1 ${REDACTED}`],
     // Runtime capabilities, not placeholder prose (ACTOR/NONCE). Preserve the
     // complete command, including quoting, rather than refusing its surface.
-    [/(\bBRAIN_TRACE_LAUNCH_ID\s*=\s*|--actor(?:=|\s+))(["']?)([A-Za-z0-9_-]{32,128})(?![A-Za-z0-9_-])\2/gi, `$1$2${REDACTED}$2`],
+    // FAC-102: BRAIN_TRACE_LAUNCH_ID is the pre-7.0.0 name, still redacted while it is read.
+    [/(\bBRAIN(?:FAB)?_TRACE_LAUNCH_ID\s*=\s*|--actor(?:=|\s+))(["']?)([A-Za-z0-9_-]{32,128})(?![A-Za-z0-9_-])\2/gi, `$1$2${REDACTED}$2`],
     [/\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^/\s@]+@/gi, `$1${REDACTED}@`],
     [/((?:["']?(?:password|passwd|secret|client_secret|api[-_]?key|access[-_]?token|refresh[-_]?token|token|authorization|cookie)["']?)\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)/gi, `$1${REDACTED}`]
   ];
@@ -268,7 +269,7 @@ function projectContent(value, options = {}) {
       if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) contentFailure('unsupported');
       const safeKey = array ? key : text(key);
       if (!array && (Object.hasOwn(result, safeKey) || ['__proto__', 'prototype', 'constructor'].includes(safeKey))) contentFailure('unsupported');
-      if (credentialKey(key) || (/^BRAIN_TRACE_LAUNCH_ID$/i.test(key)
+      if (credentialKey(key) || (/^BRAIN(?:FAB)?_TRACE_LAUNCH_ID$/i.test(key) /* BRAIN_: pre-7.0.0 name (FAC-102) */
         && typeof descriptor.value === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(descriptor.value))) { result[safeKey] = REDACTED; redacted = true; }
       else result[safeKey] = visit(descriptor.value, depth + 1);
     }

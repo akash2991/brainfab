@@ -7,12 +7,14 @@ const { RUNTIME_PATH, planLangfuseSettings, preflightLangfuse, installLangfuse }
 const { GUARD_PATH, checkGuardSettings, planGuardSettings, installGuard } = require('./lib/guard-install');
 const { assertInitialSettings, projectSettingsScope } = require('./lib/native-settings');
 const { isWithin } = require('./lib/install-paths');
+const { legacyEnvWarnings, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, guardPathNotice } = require('./lib/legacy-names');
 
 const SOURCE_ROOT = path.resolve(__dirname, '..');
 
+// FAC-102: the help names the pre-7.0.0 folder a pull moves.
 function help() {
-  console.log(`Usage: brainfab pull [--target <existing-dir>] [--dry-run] [--langfuse [--capture-mode metadata-only|full-content]] [--worktree-bootstrap]\n       brainfab status [--target <existing-dir>] [--check]\n       brainfab onboard [<harness>] [--target <existing-dir>] [--check | --allow-target-code] [--like <harness> --config <path> [--label <text>]]\n\nThe agent-brain command is an alias.\n\npull: pull the complete agent brain into a repository.\nReplaces brain-owned files; preserves only AGENTS.md's "## This project" section.\nAlways registers the branch guard in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (FAC-47),
-and installs harness-agnostic git/gh PATH shims under .agent-brain/guard/bin/ (FAC-49).\nOn supported platforms, installs and registers local factory telemetry for Claude Code, Codex, Antigravity, and Pi.\nWithout safe open flags or POSIX ownership checks, pull skips telemetry registration.\nPi factory telemetry needs plain Node.js 22+; standalone/Bun Pi skips recording.\nSet AGENT_BRAIN_TELEMETRY=off to disable recording.\nNo backups are created. Use Git to review or revert changes.\n\nstatus: show the installed brain version, the version this command would install,\nthe changelog between them, and brain files changed since the install. Changes nothing.\n\nOptions:\n  --target <existing-dir>  Install into this existing directory (default: current directory)\n  --dry-run                Show the planned changes without writing files\n  --langfuse               Register first-party Pi + Claude tracing (new opt-ins: metadata-only)\n  --capture-mode <mode>    With --langfuse: metadata-only or explicit full-content consent\n                           Full-content retains PII with best-effort credential redaction,\n                           private durable retries and bounded available native content.\n                           Omission preserves the existing policy, including disabled.\n  --worktree-bootstrap     With --langfuse, explicitly register the project-gated Pi user\n                           bootstrap for old worktree bases; remove known legacy user exporter\n  --check                  With status: exit 1 when the brain is not installed, is behind,\n                           or has files missing or edits a pull would overwrite. With onboard:\n                           read historical events without changing files or executing target code.\n  --allow-target-code      With onboard: only for a trusted target. Run unverified target\n                           collectors or load the target Pi extension in a probe process.\n                           The test store is not a code sandbox. Applies to all selected hooks.\n  --help, -h               Show help\n\n\nonboard: register factory telemetry hooks for one agent harness (all known ones when none is named), and list what\neach can report. Default probes use release-verified launchers, trusted system tools and the CLI's Node executable,\nwithout inheriting the caller's startup environment. Other probes are skipped without explicit consent.\n--like is for the brain source checkout only: it adds a harness to runtime/telemetry/harnesses.json for distribution by pull.`);
+  console.log(`Usage: brainfab pull [--target <existing-dir>] [--dry-run] [--langfuse [--capture-mode metadata-only|full-content]] [--worktree-bootstrap]\n       brainfab status [--target <existing-dir>] [--check]\n       brainfab onboard [<harness>] [--target <existing-dir>] [--check | --allow-target-code] [--like <harness> --config <path> [--label <text>]]\n\npull: pull brainfab into a repository; an install made before 7.0.0 moves from .agent-brain/ to .brainfab/.\nReplaces brainfab-owned files; preserves only AGENTS.md's "## This project" section.\nAlways registers the branch guard in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (FAC-47),
+and installs harness-agnostic git/gh PATH shims under .brainfab/guard/bin/ (FAC-49).\nOn supported platforms, installs and registers local factory telemetry for Claude Code, Codex, Antigravity, and Pi.\nWithout safe open flags or POSIX ownership checks, pull skips telemetry registration.\nPi factory telemetry needs plain Node.js 22+; standalone/Bun Pi skips recording.\nSet BRAINFAB_TELEMETRY=off to disable recording.\nNo backups are created. Use Git to review or revert changes.\n\nstatus: show the installed brainfab version, the version this command would install,\nthe changelog between them, and brainfab files changed since the install. Changes nothing.\n\nOptions:\n  --target <existing-dir>  Install into this existing directory (default: current directory)\n  --dry-run                Show the planned changes without writing files\n  --langfuse               Register first-party Pi + Claude tracing (new opt-ins: metadata-only)\n  --capture-mode <mode>    With --langfuse: metadata-only or explicit full-content consent\n                           Full-content retains PII with best-effort credential redaction,\n                           private durable retries and bounded available native content.\n                           Omission preserves the existing policy, including disabled.\n  --worktree-bootstrap     With --langfuse, explicitly register the project-gated Pi user\n                           bootstrap for old worktree bases; remove known legacy user exporter\n  --check                  With status: exit 1 when brainfab is not installed, is behind,\n                           or has files missing or edits a pull would overwrite. With onboard:\n                           read historical events without changing files or executing target code.\n  --allow-target-code      With onboard: only for a trusted target. Run unverified target\n                           collectors or load the target Pi extension in a probe process.\n                           The test store is not a code sandbox. Applies to all selected hooks.\n  --help, -h               Show help\n\n\nonboard: register factory telemetry hooks for one agent harness (all known ones when none is named), and list what\neach can report. Default probes use release-verified launchers, trusted system tools and the CLI's Node executable,\nwithout inheriting the caller's startup environment. Other probes are skipped without explicit consent.\n--like is for the brainfab source checkout only: it adds a harness to runtime/telemetry/harnesses.json for distribution by pull.`);
 }
 
 function parse(argv) {
@@ -89,9 +91,9 @@ function onboard(opts) {
   const target = telemetry.resolveTargetDirectory(opts.target);
   const sourceRoot = telemetry.resolveTargetDirectory(SOURCE_ROOT);
   const source = target === sourceRoot;
-  if (opts.like && !source) throw new Error('--like is only supported in the brain source checkout; define the harness there, commit the registry, and distribute it with agent-brain pull');
+  if (opts.like && !source) throw new Error('--like is only supported in the brainfab source checkout; define the harness there, commit the registry, and distribute it with brainfab pull');
   const dir = opts.check ? null : telemetry.telemetryDir(target, { source });
-  if (!dir && !opts.check) throw new Error(`No telemetry runtime in ${target}: run \`agent-brain pull --target ${target}\` first`);
+  if (!dir && !opts.check) throw new Error(`No telemetry runtime in ${target}: run \`brainfab pull --target ${target}\` first`);
   const scope = opts.check ? null : projectSettingsScope(target);
   const definition = opts.like ? telemetry.planHarnessDefinition(sourceRoot, opts.harness, opts, scope) : null;
   // History can outlive the collector. Only an absent registry falls back to the CLI's release.
@@ -154,7 +156,7 @@ function onboard(opts) {
   telemetry.preflightOnboardRuntime(target, dir, plan, registry);
   if (definition) {
     telemetry.applyHarnessDefinition(definition, plan);
-    console.log(`defined ${opts.harness} from ${opts.like}'s hook format in ${path.join(telemetry.SOURCE_PATH, 'harnesses.json')}; commit that file in the brain`);
+    console.log(`defined ${opts.harness} from ${opts.like}'s hook format in ${path.join(telemetry.SOURCE_PATH, 'harnesses.json')}; commit that file in brainfab`);
   }
   telemetry.applyTelemetry(plan);
   let failed = 0;
@@ -186,11 +188,12 @@ function onboard(opts) {
     for (const note of entry.notes || []) console.log(`  note: ${note}`);
   }
   console.log(`target: ${target}`);
-  if (probed) console.log(`Command hook probes use sh, not the harness's native session shell. For enabled hooks, start a session in the target and check real delivery: agent-brain onboard${opts.harness ? ` ${opts.harness}` : ''} --check --target ${target}`);
+  if (probed) console.log(`Command hook probes use sh, not the harness's native session shell. For enabled hooks, start a session in the target and check real delivery: brainfab onboard${opts.harness ? ` ${opts.harness}` : ''} --check --target ${target}`);
   return failed ? 1 : 0;
 }
 
 const parsed = parse(process.argv.slice(2));
+for (const warning of legacyEnvWarnings()) console.error(warning);
 if (parsed.help) {
   help();
   process.exit(0);
@@ -206,7 +209,7 @@ if (parsed.command === 'status') {
     const status = installStatus({ target: parsed.target });
     console.log(status.message);
     console.log(`target: ${status.targetRoot}`);
-    process.exit(parsed.check && (!status.installed || status.behind || status.registryRecovery || status.modified.length || status.missing.length) ? 1 : 0);
+    process.exit(parsed.check && (!status.installed || status.behind || status.registryRecovery || status.tracingPending || status.guardPathPending || status.modified.length || status.missing.length) ? 1 : 0);
   } catch (err) {
     console.error(err.message);
     process.exit(2);
@@ -244,8 +247,8 @@ try {
       if (tracing && !parsed.dryRun) preflightLangfuse(target, undefined, tracingOptions, tracing, scope.settingsInputs());
       return { guard, telemetryPlan, tracing, projected };
     },
-    checkPriorInstall(target, state, scope) {
-      if (registryRead) telemetry.assertNoRetiredPinnedHooks(target, registryRead.registry, scope, state.files);
+    checkPriorInstall(target, state, scope, { stateDir } = {}) {
+      if (registryRead) telemetry.assertNoRetiredPinnedHooks(target, registryRead.registry, scope, state.files, stateDir);
     },
     checkStagedAssets(desired, { telemetryPlan }) {
       if (registryRead) telemetry.assertStagedRuntime(desired, registryRead, telemetryPlan);
@@ -265,6 +268,10 @@ try {
   console.log(`target: ${result.targetRoot}`);
   console.log(guardReport);
   console.log(telemetryReport);
+  // FAC-102: a plain pull does not rewrite tracing registered before the rename; say so where it is read.
+  if (!tracing && legacyTracingRegistered(result.targetRoot)) console.log(TRACING_NOTICE);
+  const staleGuardPath = legacyGuardOnPath();
+  if (staleGuardPath.length) console.log(guardPathNotice(staleGuardPath));
   if (tracing) {
     const policy = tracing.markerPolicy;
     console.log(parsed.dryRun

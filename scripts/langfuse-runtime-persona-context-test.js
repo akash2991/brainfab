@@ -10,12 +10,12 @@ const { createController } = require('../runtime/langfuse/pi.js');
 const { createFlow } = require('../runtime/langfuse/flow.cjs');
 const { ContextStore } = require('../runtime/langfuse/context.cjs');
 function fixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-persona-context-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-persona-context-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state');
-  fs.mkdirSync(path.join(cwd, '.agent-brain/observability'), { recursive: true });
-  fs.writeFileSync(path.join(cwd, '.agent-brain/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
-  fs.writeFileSync(path.join(cwd, '.agent-brain/observability/pi.js'), '// discovery sentinel; never executed');
+  fs.mkdirSync(path.join(cwd, '.brainfab/observability'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
+  fs.writeFileSync(path.join(cwd, '.brainfab/observability/pi.js'), '// discovery sentinel; never executed');
   const source = fs.readFileSync(path.join(__dirname, '../agents/product-manager.md'), 'utf8');
   const piPersona = nativePersona(source, 'pi');
   fs.mkdirSync(path.join(cwd, '.pi/agents'), { recursive: true });
@@ -35,7 +35,7 @@ test('materialized shell-less Pi persona selects the actual context operation an
   const h = harness(f, flow);
   const names = f.piPersona.match(/^tools: (.*)$/m)[1].split(',').map(name => name.trim());
   assert.equal(names.includes('bash'), false);
-  assert.equal(names.filter(name => name === 'brain_context').length, 1);
+  assert.equal(names.filter(name => name === 'brainfab_context').length, 1);
   // Synthetic registry intersection matches the inspected native SDK contract;
   // this exercises the real registered runtime operation, not native inference.
   const active = names.flatMap(name => h.registered.has(name) ? [h.registered.get(name)] : []);
@@ -58,12 +58,12 @@ test('materialized context declaration still obeys native trust, explicit refusa
   const tool = h.controller.getContextTool();
   const invoke = ctx => tool.execute('context', { persona: 'product-manager', ticketId: 'TEST-17' }, undefined, undefined, ctx);
   assert.equal((await invoke({ ...h.ctx, isProjectTrusted: () => false })).details, undefined);
-  fs.writeFileSync(path.join(f.cwd, '.agent-brain/tracing.json'), JSON.stringify({ schema: 1, enabled: false, captureMode: 'metadata-only' }));
+  fs.writeFileSync(path.join(f.cwd, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: false, captureMode: 'metadata-only' }));
   assert.equal((await invoke(h.ctx)).details, undefined);
-  fs.writeFileSync(path.join(f.cwd, '.agent-brain/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
-  const previous = process.env.BRAIN_TRACING_ENABLED;
-  try { process.env.BRAIN_TRACING_ENABLED = 'false'; assert.equal((await invoke(h.ctx)).details, undefined); }
-  finally { if (previous === undefined) delete process.env.BRAIN_TRACING_ENABLED; else process.env.BRAIN_TRACING_ENABLED = previous; }
+  fs.writeFileSync(path.join(f.cwd, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
+  const previous = process.env.BRAINFAB_TRACING_ENABLED;
+  try { process.env.BRAINFAB_TRACING_ENABLED = 'false'; assert.equal((await invoke(h.ctx)).details, undefined); }
+  finally { if (previous === undefined) delete process.env.BRAINFAB_TRACING_ENABLED; else process.env.BRAINFAB_TRACING_ENABLED = previous; }
   assert.equal(fs.existsSync(f.stateDir), false);
 });
 test('shell-less Claude metadata distinguishes exact inherited, explicit new and unknown tickets without a shell grant', t => {

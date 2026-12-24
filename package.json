@@ -1,6 +1,6 @@
 {
   "name": "brainfab",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "license": "MIT",
   "repository": "git+https://github.com/akash2991/brainfab.git",
   "publishConfig": {
@@ -10,10 +10,10 @@
   "engines": {
     "node": ">=22.15.0 <23 || >=23.10.0"
   },
-  "description": "Pull installer for the agent brain bundle.",
+  "description": "Pull installer for the brainfab bundle.",
   "bin": {
-    "brainfab": "scripts/agent-brain.js",
-    "agent-brain": "scripts/agent-brain.js"
+    "brainfab": "scripts/brainfab.js",
+    "agent-brain": "scripts/legacy-agent-brain.js"
   },
   "files": [
     "manifest.json",
@@ -39,22 +39,24 @@
     "agents/**",
     "references/**",
     "templates/**",
-    ".claude/commands/brain*.md",
+    ".claude/commands/brainfab*.md",
     ".claude/commands/orchestrator.md",
-    ".gemini/commands/brain*.toml",
+    ".gemini/commands/brainfab*.toml",
     ".gemini/commands/orchestrator.toml",
-    "commands/brain*.toml",
+    "commands/brainfab*.toml",
     "commands/orchestrator.toml",
-    ".pi/prompts/brain*.md",
+    ".pi/prompts/brainfab*.md",
     ".pi/prompts/orchestrator.md",
-    ".codex/prompts/brain*.md",
+    ".codex/prompts/brainfab*.md",
     ".codex/prompts/orchestrator.md",
-    "scripts/agent-brain.js",
-    "scripts/build-brain.js",
-    "scripts/lib/build-brain.js",
-    "scripts/lib/brain-version.js",
+    "scripts/brainfab.js",
+    "scripts/legacy-agent-brain.js",
+    "scripts/build-brainfab.js",
+    "scripts/lib/build-brainfab.js",
+    "scripts/lib/brainfab-version.js",
     "scripts/lib/pull-install.js",
     "scripts/lib/install-paths.js",
+    "scripts/lib/legacy-names.js",
     "scripts/lib/persona-tools.js",
     "scripts/lib/skill-lint.js",
     "scripts/lib/langfuse.js",
@@ -64,8 +66,8 @@
     "scripts/lib/artifact-sync-settings.js"
   ],
   "scripts": {
-    "build": "node scripts/build-brain.js",
-    "test:pull": "node --test scripts/agent-brain-pull-test.js scripts/langfuse-test.js scripts/langfuse-audit-test.js",
+    "build": "node scripts/build-brainfab.js",
+    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js scripts/langfuse-test.js scripts/langfuse-audit-test.js",
     "test:langfuse-runtime": "node --test scripts/langfuse-runtime-*-test.js",
     "audit:langfuse": "node scripts/langfuse-audit.js",
     "test:langfuse-native": "node --test scripts/langfuse-native-test.js"

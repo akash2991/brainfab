@@ -13,7 +13,7 @@ const VALIDATOR = path.join(__dirname, 'validate-artifact-paths.js');
 const sandboxes = [];
 
 function makeSandbox() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-validate-artifact-paths-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-validate-artifact-paths-test-'));
   const scriptsDir = path.join(root, 'scripts');
   fs.mkdirSync(scriptsDir, { recursive: true });
   fs.copyFileSync(VALIDATOR, path.join(scriptsDir, 'validate-artifact-paths.js'));

@@ -17,14 +17,14 @@ function consumerPr(t) {
     fs.writeFileSync(target, text);
   };
   const skill = path.join(__dirname, '../skills/git-workflow-and-versioning');
-  const checker = '.agents/skills/git-workflow-and-versioning/scripts/brain-git-check.js';
+  const checker = '.agents/skills/git-workflow-and-versioning/scripts/brainfab-git-check.js';
   const workflow = fs.readFileSync(path.join(skill, 'templates/pr-rules.yml'), 'utf8');
   const run = workflow.split('        run: |\n')[1].replace(/^ {10}/gm, '');
   git('init', '-q');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
   git('config', 'commit.gpgsign', 'false');
-  write(checker, fs.readFileSync(path.join(skill, 'scripts/brain-git-check.js')));
+  write(checker, fs.readFileSync(path.join(skill, 'scripts/brainfab-git-check.js')));
   function add(indexEntries) {
     git('add', '.');
     // Use the index for paths the working filesystem cannot represent distinctly.

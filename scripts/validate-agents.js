@@ -22,7 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseFrontmatter, frontmatterYamlErrors } = require('./lib/skill-lint');
 const { HARNESSES, labelErrors, nativePersona } = require('./lib/persona-tools');
-const { splitFrontmatter } = require('./lib/build-brain');
+const { splitFrontmatter } = require('./lib/build-brainfab');
 
 const ROOT = path.resolve(__dirname, '..');
 const AGENTS_DIR = path.join(ROOT, 'agents');

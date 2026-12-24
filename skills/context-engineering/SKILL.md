@@ -139,7 +139,7 @@ An external harness may automate exit and restart between these boundaries. That
 
 ## Context Packing Strategies
 
-### The Brain Dump
+### The Brainfab Dump
 
 At session start, provide everything the agent needs in a structured block:
 

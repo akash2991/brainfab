@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mine Claude Code transcripts (~/.claude/projects/<proj>/*.jsonl) for brain usage.
+"""Mine Claude Code transcripts (~/.claude/projects/<proj>/*.jsonl) for brainfab usage.
 
 Per session: persona declared, skills read, personas read, subagent spawns,
 user corrections, token usage. Prints a JSON summary and a table.
@@ -37,7 +37,7 @@ def mine(path):
              human_turns=0, assistant_msgs=0, corrections=[], personas_declared=collections.Counter(),
              persona_files_read=collections.Counter(), skills_read=collections.Counter(), skill_bytes=0,
              skill_tool_calls=collections.Counter(), spawns=[], tokens=collections.Counter(),
-             tool_calls=collections.Counter(), brain_cmd=0, sidechain_msgs=0, agents_md_read=0, learnings_written=0)
+             tool_calls=collections.Counter(), brainfab_cmd=0, sidechain_msgs=0, agents_md_read=0, learnings_written=0)
     tool_use_index = {}  # id -> (name, input)
     with open(path, "r", errors="replace") as fh:
         for line in fh:
@@ -70,8 +70,9 @@ def mine(path):
                     s["human_turns"] += 1
                     if not s["first_prompt"]:
                         s["first_prompt"] = txt[:160].replace("\n", " ")
+                    # FAC-102: the prefix also matches /brain, the command's name in transcripts from before the rename.
                     if txt.lstrip().startswith("/brain") or "<command-name>/brain" in txt:
-                        s["brain_cmd"] += 1
+                        s["brainfab_cmd"] += 1
                     if CORRECTION_RX.search(txt) and len(txt) < 1500:
                         s["corrections"].append(txt[:220].replace("\n", " "))
             elif t == "assistant" and m:

@@ -2,10 +2,10 @@
 'use strict';
 
 const path = require('path');
-const { buildBrain } = require('./lib/build-brain');
+const { buildBrainfab } = require('./lib/build-brainfab');
 
 function usage() {
-  console.log('Usage: node scripts/build-brain.js [--out <dir>]');
+  console.log('Usage: node scripts/build-brainfab.js [--out <dir>]');
 }
 
 const args = process.argv.slice(2);
@@ -31,8 +31,8 @@ for (let i = 0; i < args.length; i++) {
 
 try {
   const out = outIdx === -1 ? undefined : path.resolve(args[outIdx + 1]);
-  const result = buildBrain({ out });
-  console.log(`built ${result.out}: brain ${result.version}, ${result.skills} skills, ${result.personas} personas`);
+  const result = buildBrainfab({ out });
+  console.log(`built ${result.out}: brainfab ${result.version}, ${result.skills} skills, ${result.personas} personas`);
 } catch (err) {
   console.error(err.message);
   process.exit(1);

@@ -1,6 +1,27 @@
 # Changelog
 
-Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
+Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
+
+## 7.0.0 - 2026-12-25
+
+### Changed
+- FAC-102 — **The product is brainfab everywhere.** The `agent-brain` command, the `.agent-brain/` folder, the `/brain` and `/brain-status` commands, the `BRAIN_*` and `AGENT_BRAIN_*` variables, the `agent-skills` plugin and marketplace names, and the `using-agent-skills` skill are now `brainfab`, `.brainfab/`, `/brainfab`, `/brainfab-status`, `BRAINFAB_*`, `brainfab` and `using-brainfab`. New release tags are `brainfab-vX.Y.Z`; past `brain-v*` tags stay.
+- FAC-102 — **Upgrade:** run `npx brainfab pull` once. It moves `.agent-brain/` to `.brainfab/`. It rewrites in place the hooks, Pi extensions and Antigravity keys it registered in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` and `.pi/settings.json`, and a project's own hooks keep their places. It removes the old `/brain` command files and updates the template's line naming them in `## This project`. `--dry-run` shows the move without making it, and a pull that refuses puts the folder back. Then:
+  - restart agent sessions in the project, which hold the old hook paths;
+  - where you put `.agent-brain/guard/bin` on `PATH` for a harness without native hooks (Codex, Gemini CLI, Hermes, OpenCode, Cursor), change it to `.brainfab/guard/bin`; until then git and gh run unguarded there, and `pull` and `status` warn;
+  - approve the rewritten telemetry hooks when Codex asks;
+  - if Langfuse tracing is on, run `npx brainfab pull --langfuse` once on each machine that works on the project (it installs the tracing bootstrap under your home folder);
+  - pin CI's `status --check` to this release, since an older CLI reports the moved install as missing.
+  
+  Commit the move on its own: `git revert` of that commit restores `.agent-brain/`.
+- FAC-102 — `brain-git-check.js` is now `brainfab-git-check.js`. Git hooks and copies of `templates/pr-rules.yml` made earlier still run the old name, which forwards to the new one with a warning until a major release after 7.x. Rerun `install-hooks.js` (it replaces its old hooks; the new hooks also find the old checker in a worktree that has not merged the pull). Recopy the workflow in the upgrade PR or later: the new copy also runs the old checker while the base branch has only that.
+- FAC-102 — **Orchestrator record:** a pull leaves `.agent-brain/orchestrator.db` (and its companions) where it is, because running sessions hold it open; the orchestrator keeps reading it there. When no orchestrator, worker tab or status probe is live, `orch migrate-db` moves it to `.brainfab/`. A worker started with `orch new --worktree` in a worktree from before the pull opens with `/brainfab`, which that worktree lacks: merge the pull into it first.
+
+### Deprecated
+- FAC-102 — The `agent-brain` command, the `BRAIN_*` and `AGENT_BRAIN_*` variables, and the console's `--brain` flag still work, each with a warning, and are removed in a major release after 7.x (FAC-128). Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved, because projects on earlier versions share them; brainfab keeps using them where they exist.
+
+### Added
+- FAC-102 — `node scripts/validate-names.js` fails a change that uses another name for brainfab outside its listed exceptions (the upstream credit, released changelog sections, the Langfuse tracer names and launch ids kept on the owner's hold, `infra/` until FAC-127, and migration code citing FAC-102).
 
 ## 6.0.0 - 2026-12-24
 

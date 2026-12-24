@@ -1,6 +1,6 @@
-# Getting Started with agent-skills
+# Getting Started with brainfab
 
-agent-skills works with any AI coding agent that accepts Markdown instructions. This guide covers the universal approach. For tool-specific setup, see the dedicated guides.
+brainfab works with any AI coding agent that accepts Markdown instructions. This guide covers the universal approach. For tool-specific setup, see the dedicated guides.
 
 Want a worked example before setting up your own project? The
 [interactive tutorials](https://skills.addy.ie/tutorials/) walk through a
@@ -13,24 +13,24 @@ Each skill is a Markdown file (`SKILL.md`) that describes a specific engineering
 
 **Skills are not reference docs.** They're step-by-step processes the agent follows.
 
-## Pull the complete Agent Brain (this fork)
+## Pull the complete Brainfab (this fork)
 
-For this fork's selected skills, personas, organization, references, templates, and `/brain` commands, run **from the consuming repository root**:
+For this fork's selected skills, personas, organization, references, templates, and `/brainfab` commands, run **from the consuming repository root**:
 
 ```bash
-npx --yes --package=github:akash2991/brainfab#main agent-brain pull
+npx --yes --package=github:akash2991/brainfab#main brainfab pull
 ```
 
-Rerun to update; add `--dry-run` to preview. Brain-owned files are replaced from this repo; only the existing `## This project` section of `AGENTS.md` is preserved. Read [Pull installation](pull-install.md) for prerequisites, version pinning, and the complete layout. It installs `project/AGENTS.md`, rendered for the selected brain, never this repository's contributor-facing root instructions.
+Rerun to update; add `--dry-run` to preview. Brainfab-owned files are replaced from this repo; only the existing `## This project` section of `AGENTS.md` is preserved. Read [Pull installation](pull-install.md) for prerequisites, version pinning, and the complete layout. It installs `project/AGENTS.md`, rendered for the selected brainfab, never this repository's contributor-facing root instructions.
 
-The sections below describe the upstream **skills-only** alternative, not the complete brain install.
+The sections below describe the upstream **skills-only** alternative, not the complete brainfab install.
 
 ## Quick Start (Any Agent)
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/addyosmani/agent-skills.git
+git clone https://github.com/akash2991/brainfab.git
 ```
 
 ### 2. Choose a skill
@@ -54,9 +54,9 @@ Copy the relevant `SKILL.md` content into your agent's system prompt, rules file
 
 ### 4. Use the meta-skill for discovery when needed
 
-If your agent does not route skills natively, start with the `using-agent-skills` skill loaded. It contains a flowchart that maps task types to the appropriate skill.
+If your agent does not route skills natively, start with the `using-brainfab` skill loaded. It contains a flowchart that maps task types to the appropriate skill.
 
-If your host already discovers and activates skills from their descriptions, do not also paste `using-agent-skills` into an always-on system prompt or rules file. That creates two routers for the same task. Install the individual skills and let the host activate them on demand instead.
+If your host already discovers and activates skills from their descriptions, do not also paste `using-brainfab` into an always-on system prompt or rules file. That creates two routers for the same task. Install the individual skills and let the host activate them on demand instead.
 
 ### Existing projects need no migration
 

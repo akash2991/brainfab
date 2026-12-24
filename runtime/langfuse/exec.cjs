@@ -88,7 +88,7 @@ function validateNativeArgs(harness, args) {
 }
 
 function assertTarget(cwd, env) {
-  if (['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED'].some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()))) throw new Error('Tracing disabled.');
+  if (['BRAINFAB_TRACING_ENABLED', 'BRAIN_TRACING_ENABLED' /* migration (FAC-102): pre-7.0.0 name */, 'LANGFUSE_TRACING_ENABLED'].some(key => ['false', '0'].includes(String(env[key] || '').toLowerCase()))) throw new Error('Tracing disabled.');
   if (!fs.statSync(cwd).isDirectory() || findPolicySync(cwd) === null) throw new Error('Target tracing policy refused.');
   // Absence is deliberate per-run consent, not persistent opt-in. Native
   // project trust still governs project resources; no approval flag is added.
@@ -116,16 +116,17 @@ async function exec(argv, options = {}) {
   const flow = options.flow || require('./flow.cjs').createFlow({ harness: 'pi', cwd: options.cwd || process.cwd(), env });
   const { current } = resolveActor(flow, flags.actor, env);
   const nativeSessionId = crypto.randomUUID();
-  const binding = flow.store.createLaunch(current, { launchId: `brain:${flags.harness}:${nativeSessionId}` });
+  const binding = flow.store.createLaunch(current, { launchId: /* Langfuse launch identity, deliberately unchanged (FAC-102) */ `brain:${flags.harness}:${nativeSessionId}` });
   flow.writeState(`native-launch:${flags.harness}:${nativeSessionId}`, { nonce: binding.nonce });
   const native = ['--session-id', nativeSessionId];
-  if (flags.harness === 'pi') native.push('-e', path.join(__dirname, 'pi.js'), '--brain-tracing');
+  if (flags.harness === 'pi') native.push('-e', path.join(__dirname, 'pi.js'), '--brainfab-tracing');
   else native.push('--settings', JSON.stringify(claudeSettings(nativeSessionId, cwd)));
   native.push(...flags.args);
   const childEnv = { ...env };
   // A startup nonce/stock subagent identity from the caller is not the new
   // actor's identity. The durable exact native-session mapping wins instead.
-  for (const key of ['BRAIN_TRACE_LAUNCH_ID', 'PI_SUBAGENT_ID', 'PI_SUBAGENT_SESSION', 'PI_SUBAGENT_AGENT', 'PI_SUBAGENT_NAME']) delete childEnv[key];
+  // FAC-102: BRAIN_TRACE_LAUNCH_ID is the pre-7.0.0 name of the nonce.
+  for (const key of ['BRAINFAB_TRACE_LAUNCH_ID', 'BRAIN_TRACE_LAUNCH_ID', 'PI_SUBAGENT_ID', 'PI_SUBAGENT_SESSION', 'PI_SUBAGENT_AGENT', 'PI_SUBAGENT_NAME']) delete childEnv[key];
   return new Promise((resolve, reject) => {
     let child;
     try { child = (options.spawn || spawn)(flags.harness, native, { cwd, env: childEnv, stdio: 'inherit', shell: false }); }

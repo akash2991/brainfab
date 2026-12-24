@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function displayName(f) {
-  return f.id === 'agent-skills' ? 'BrainFab' : f.name;
+  // FAC-102: brainfab's checkout folder, the factory id, is agent-skills until it is renamed.
+  return f.id === 'brainfab' || f.id === 'agent-skills' ? 'Brainfab' : f.name;
 }
 
 // Only count saved grade summaries. Case definitions, mtimes and commits are not runs.

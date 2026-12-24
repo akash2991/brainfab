@@ -30,8 +30,8 @@ Note that commands exist in three parallel directories (Claude Code, Gemini CLI,
 ## 2. Local setup
 
 ```bash
-git clone https://github.com/addyosmani/agent-skills.git
-cd agent-skills
+git clone https://github.com/akash2991/brainfab.git
+cd brainfab
 ```
 
 There's no build step and no `package.json`; validators are plain Node scripts. You need:
@@ -44,10 +44,10 @@ There's no build step and no `package.json`; validators are plain Node scripts. 
 To try the pack live against a local checkout:
 
 ```bash
-claude --plugin-dir /path/to/agent-skills
+claude --plugin-dir /path/to/brainfab
 ```
 
-The plugin serves the skills and commands. Its personas keep their tool labels, which Claude Code refuses; to try a persona as a subagent, install the brain into a project with `agent-brain pull` ([harness layout](harness-layout.md#persona-tools-labels-in-the-source-native-names-in-harness-copies)).
+The plugin serves the skills and commands. Its personas keep their tool labels, which Claude Code refuses; to try a persona as a subagent, install brainfab into a project with `brainfab pull` ([harness layout](harness-layout.md#persona-tools-labels-in-the-source-native-names-in-harness-copies)).
 
 ## 3. The verification loop
 
@@ -67,7 +67,7 @@ node scripts/run-evals.js
 node scripts/run-evals.js --behavioral <skill-name> --dry-run
 
 # Hook regression test, required if you touch hooks/session-start.sh
-# or skills/using-agent-skills/SKILL.md
+# or skills/using-brainfab/SKILL.md
 bash hooks/session-start-test.sh
 ```
 
@@ -102,7 +102,7 @@ One point worth internalizing rather than looking up: when writing trigger promp
 - [ ] Tier 1 green: `node scripts/validate-skills.js`
 - [ ] Tier 2 green: `node scripts/run-evals.js`
 - [ ] Command parity green if you touched any command directory: `node scripts/validate-commands.js`
-- [ ] Hook test green if you touched `hooks/` or `using-agent-skills`
+- [ ] Hook test green if you touched `hooks/` or `using-brainfab`
 - [ ] New skill → eval case file present with the minimum trigger/behavioral counts
 - [ ] New skill → gap justified in the PR description; catalog and open PRs checked
 - [ ] No duplicated content; cross-references used instead
@@ -111,7 +111,7 @@ One point worth internalizing rather than looking up: when writing trigger promp
 ## 6. Suggested reading order
 
 1. [README.md](../README.md): the catalog and the lifecycle diagram (10 min)
-2. `skills/using-agent-skills/SKILL.md`: how routing works from the agent's side
+2. `skills/using-brainfab/SKILL.md`: how routing works from the agent's side
 3. One well-established skill end to end (e.g. `test-driven-development`): internalize the anatomy by example
 4. [skill-anatomy.md](skill-anatomy.md): the format spec, now with context
 5. [evals/README.md](../evals/README.md): the three tiers and the case format

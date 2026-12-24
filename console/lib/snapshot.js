@@ -81,7 +81,7 @@ async function build(now = Date.now()) {
   const out = await Promise.all(factories.map(async f => {
     const [roots, prs, tickets, orch, inventory] = await Promise.all([
       checkouts(f.root), source(() => github.collect(f, now)), source(() => linear.collect(f, now)), source(async () => orchestrator.collect(f, live.ok ? live : null)),
-      f.brain ? source(() => maintenance.collect(f)) : null,
+      f.brainfab ? source(() => maintenance.collect(f)) : null,
     ]);
     const agents = live.ok ? live.agents.filter(a => a.cwd && under(a.cwd, roots)) : [];
     for (const agent of agents) {
@@ -94,7 +94,7 @@ async function build(now = Date.now()) {
       }
     }
     const fac = {
-      id: f.id, name: maintenance.displayName(f), brain: f.brain, inventory, repo: f.repo, linearTeam: f.linearTeam, root: f.root,
+      id: f.id, name: maintenance.displayName(f), brainfab: f.brainfab, inventory, repo: f.repo, linearTeam: f.linearTeam, root: f.root,
       agents, prs, tickets, orchestrator: orch, tabInventoryComplete: live.inventoryComplete,
       sourceChecks: Object.fromEntries(Object.entries({Herdr:live, GitHub:prs, Linear:tickets, Langfuse:spend, Telemetry:work, SQLite:orch}).map(([k,v]) => [k, {ok:v.ok, checked:v.checked}])),
       tree: agentTree(agents, spend.ok ? spend.sessions.filter(t => t.factory === f.id) : [], now, 7, work.ok ? work.perFactory[f.id] : []),

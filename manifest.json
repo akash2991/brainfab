@@ -1,5 +1,5 @@
 {
-  "$comment": "The brain: the skills and personas that node scripts/build-brain.js assembles into build/. Every skill a selected persona lists must be selected here; scripts/validate-agents.js checks it. A skill not listed stays in the dump for later.",
+  "$comment": "Brainfab: the skills and personas that node scripts/build-brainfab.js assembles into build/. Every skill a selected persona lists must be selected here; scripts/validate-agents.js checks it. A skill not listed stays in the dump for later.",
   "skills": [
     "development-setup",
     "adrs",

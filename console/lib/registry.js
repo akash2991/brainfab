@@ -7,11 +7,16 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { envValue } = require('./util');
 
-const home = () => process.env.CONSOLE_HOME || path.join(os.homedir(), '.config', 'agent-brain', 'console');
+const { userPath } = require('../../scripts/lib/legacy-names');
+
+// The registry stays where an earlier console wrote it until it is moved by hand (migration, FAC-102).
+const home = () => process.env.CONSOLE_HOME || userPath(path.join(os.homedir(), '.config', 'brainfab', 'console'), path.join(os.homedir(), '.config', 'agent-brain', 'console'));
 const file = () => path.join(home(), 'factories.json');
 
 function load() {
-  try { return JSON.parse(fs.readFileSync(file(), 'utf8')).factories || []; } catch (e) {
+  // migration (FAC-102): a registry written before 7.0.0 marks the brainfab source with `brain`.
+  const normalize = f => (f && f.brain !== undefined && f.brainfab === undefined ? (({ brain, ...rest }) => ({ ...rest, brainfab: brain }))(f) : f);
+  try { return (JSON.parse(fs.readFileSync(file(), 'utf8')).factories || []).map(normalize); } catch (e) {
     if (e.code === 'ENOENT') return [];
     throw new Error(`cannot read ${file()}: ${e.message}`);
   }
@@ -49,7 +54,7 @@ function register(root, opts = {}) {
     // Where the Linear key is read from at collection time. The key is never stored here.
     linearKeyFrom: path.resolve(opts.linearKeyFrom || path.join(root, '.env')),
     langfuseProject: opts.langfuseProject || path.basename(root),
-    brain: !!opts.brain,
+    brainfab: !!opts.brainfab,
   };
   const i = factories.findIndex(f => f.id === id || f.root === root);
   if (i >= 0) factories[i] = entry; else factories.push(entry);

@@ -84,7 +84,7 @@ if (process.argv[2] === '--worker') {
 } else {
   const dependencyRoot = require('./lib/langfuse-test-dependencies.js').testDependencyRoot();
   function fixture(t) {
-    const stateDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-outbox-publication-'));
+    const stateDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-outbox-publication-'));
     fs.chmodSync(stateDir, 0o700);
     t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
     const [revision] = api.reserveRevisions([record()], { stateDir });

@@ -24,15 +24,15 @@ const LITERAL = 'opaque-SYNTHETIC-flow-literal';
 const payload = () => ({ ...PII, text: `hello\n${SECRET}`, token: 'SYNTHETIC_TOKEN_VALUE', literal: LITERAL,
   args: [{ prompt: PII.email, content: [null, '', false, 0], authorization: 'Bearer SYNTHETIC_BEARER' }] });
 function marker(cwd, policy) {
-  fs.mkdirSync(path.join(cwd, '.agent-brain/observability'), { recursive: true });
-  fs.writeFileSync(path.join(cwd, '.agent-brain/observability/pi.js'), 'throw new Error("NO_PROJECT_CODE");');
-  const file = path.join(cwd, '.agent-brain/tracing.json');
+  fs.mkdirSync(path.join(cwd, '.brainfab/observability'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.brainfab/observability/pi.js'), 'throw new Error("NO_PROJECT_CODE");');
+  const file = path.join(cwd, '.brainfab/tracing.json');
   if (policy === undefined) fs.rmSync(file, { force: true });
   else fs.writeFileSync(file, typeof policy === 'string' ? policy : JSON.stringify(policy));
   return file;
 }
 function fixture(t, policy = FULL) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-content-flow-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-content-flow-'));
   t.after(() => { configurePrivacy(); fs.rmSync(root, { recursive: true, force: true }); });
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'); fs.mkdirSync(cwd);
   marker(cwd, policy);
@@ -128,7 +128,7 @@ test('dispatch exact-binding helper refuses guessed parent edges, wrong parent, 
 });
 
 test('schema-2 consent requires every versioned fact; shared discovery preserves old API tri-state', t => {
-  const f = fixture(t), entry = path.join(f.cwd, '.agent-brain/observability/pi.js');
+  const f = fixture(t), entry = path.join(f.cwd, '.brainfab/observability/pi.js');
   assert.equal(bootstrap.findPolicySync(f.cwd), entry);
   assert.equal(bootstrap.findRuntimeSync(f.cwd), entry);
   assert.deepEqual(bootstrap.findCapturePolicySync(f.cwd), FULL);
@@ -169,7 +169,7 @@ test('full-content discovery retains Git/principal boundaries, explicit refusals
   assert.equal(bootstrap.findCapturePolicySync(child), null, 'no principal fallback on refusal');
   fs.writeFileSync(file, '{'); assert.equal(bootstrap.findCapturePolicySync(child), null);
   fs.unlinkSync(file);
-  fs.symlinkSync(path.join(f.cwd, '.agent-brain/tracing.json'), file);
+  fs.symlinkSync(path.join(f.cwd, '.brainfab/tracing.json'), file);
   assert.equal(bootstrap.findCapturePolicySync(child), null, 'no-follow declaration read');
   fs.unlinkSync(file);
   const fifo = spawnSync('mkfifo', [file], { encoding: 'utf8', timeout: 5000 }); assert.equal(fifo.status, 0, fifo.stderr);
@@ -177,7 +177,7 @@ test('full-content discovery retains Git/principal boundaries, explicit refusals
   assert.ok(Date.now() - before < 1000, 'FIFO declaration cannot block'); fs.unlinkSync(file);
   fs.unlinkSync(path.join(child, '.git')); fs.mkdirSync(path.join(child, '.git'));
   assert.equal(bootstrap.findCapturePolicySync(child), undefined, 'normal Git boundary stops parent search');
-  for (const key of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
+  for (const key of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
     const flow = f.flow({ env: { [key]: '0' } });
     assert.equal(flow.captureMode(), 'disabled'); assert.equal(flow.createContent({ input: payload() }), undefined);
   }
@@ -277,7 +277,7 @@ test('unresolved exact bindings and descendants retain capture facts, content an
   childFlow.writeObservation('child-open', childCapture);
   assert.equal(childFlow.closeObservation('child-open').pending, 1);
   const binding = childFlow.store.createLaunch(child, { launchId: 'exact-descendant', multiUse: true });
-  const grandFlow = f.flow({ harness: 'pi', env: { BRAIN_TRACE_LAUNCH_ID: binding.nonce } });
+  const grandFlow = f.flow({ harness: 'pi', env: { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce } });
   const grand = f.begin(grandFlow), grandCapture = grandFlow.captureObservation(grand, contentRecord(grandFlow, grand));
   assert.equal(grandFlow.submitCaptured([grandCapture]).pending, 1);
   assert.equal(f.outbox().length, 0); checkDisk(f);
@@ -440,7 +440,7 @@ test('typed content uses the aggregate byte ceiling, including the publication s
 test('kill switches stop typed closure and deferred delivery without deleting captured records', async t => {
   const f = fixture(t), flow = f.flow(), run = f.begin(flow);
   const capture = flow.captureObservation(run, contentRecord(flow, run)); flow.writeObservation('killed', capture);
-  for (const name of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
+  for (const name of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
     let sends = 0;
     const disabled = f.flow({ env: { [name]: 'false' }, queueObservation: () => { sends++; }, flushOutbox: async () => { sends++; } });
     assert.equal(disabled.closeObservation('killed').disabled, true);

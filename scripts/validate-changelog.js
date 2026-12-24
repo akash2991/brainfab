@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// The brain's version and changelog stay honest:
+// Brainfab's version and changelog stay honest:
 //   - package.json `version` is semver, and CHANGELOG.md's top section is that version;
 //   - with --base <ref>, a change to anything a project receives moves the version
 //     exactly one major, minor, or patch step past the base's, and the changelog is an
@@ -10,7 +10,7 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { parseVersion, compareVersions, nextVersions, readBrainVersion, parseChangelog, changelogErrors } = require('./lib/brain-version');
+const { parseVersion, compareVersions, nextVersions, readBrainfabVersion, parseChangelog, changelogErrors } = require('./lib/brainfab-version');
 
 function globToRegExp(glob) {
   // `**/` is zero or more whole directories, `**` anything, `*` anything within one path segment.
@@ -87,7 +87,7 @@ function appendOnlyErrors(baseText, headText, sameVersion, base) {
 function validate({ root, base }) {
   const errors = [];
   let version;
-  try { version = readBrainVersion(root); } catch (err) { return { errors: [err.message] }; }
+  try { version = readBrainfabVersion(root); } catch (err) { return { errors: [err.message] }; }
   const changelogPath = path.join(root, 'CHANGELOG.md');
   if (!fs.existsSync(changelogPath)) return { version, errors: ['CHANGELOG.md is missing'] };
   errors.push(...changelogErrors(fs.readFileSync(changelogPath, 'utf8'), version));
@@ -133,8 +133,8 @@ function main(argv) {
     return 1;
   }
   console.log(base
-    ? `brain ${result.version}: changelog matches; ${result.version === result.baseVersion ? `nothing a project receives changed since ${base}` : `one step past ${result.baseVersion} on ${base}`}.`
-    : `brain ${result.version}: changelog matches.`);
+    ? `brainfab ${result.version}: changelog matches; ${result.version === result.baseVersion ? `nothing a project receives changed since ${base}` : `one step past ${result.baseVersion} on ${base}`}.`
+    : `brainfab ${result.version}: changelog matches.`);
   return 0;
 }
 

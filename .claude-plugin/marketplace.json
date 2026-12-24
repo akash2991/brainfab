@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
-  "name": "addy-agent-skills",
+  "name": "brainfab",
   "description": "Production-grade engineering skills for AI coding agents — covering the full software development lifecycle from spec to ship.",
   "owner": {
     "name": "Addy Osmani",
@@ -8,14 +8,14 @@
   },
   "plugins": [
     {
-      "name": "agent-skills",
+      "name": "brainfab",
       "version": "0.6.11",
       "source": {
         "source": "github",
-        "repo": "addyosmani/agent-skills"
+        "repo": "akash2991/brainfab"
       },
       "description": "Production-grade engineering skills covering every phase of software development: spec, plan, build, verify, review, and ship.",
-      "homepage": "https://github.com/addyosmani/agent-skills",
+      "homepage": "https://github.com/akash2991/brainfab",
       "license": "MIT",
       "keywords": ["skills", "agents", "engineering", "spec", "tdd", "review", "ship"]
     }

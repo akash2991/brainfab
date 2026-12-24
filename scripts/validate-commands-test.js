@@ -16,7 +16,7 @@ const SKILL_LINT = path.join(__dirname, 'lib', 'skill-lint.js');
 const sandboxes = [];
 
 function makeSandbox() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-validate-commands-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-validate-commands-test-'));
   const scriptsDir = path.join(root, 'scripts');
   fs.mkdirSync(scriptsDir, { recursive: true });
   fs.copyFileSync(VALIDATOR, path.join(scriptsDir, 'validate-commands.js'));

@@ -30,7 +30,7 @@ const PROMPT = { messages: [{ role: 'user', content: [{ type: 'text', text: 'Hel
 const RESPONSE = [{ type: 'text', text: PII.email }, { type: 'tool_call', id: 'call-1', arguments: { names: ['Zoë', '王'], ssn: PII.ssn } },
   { type: 'tool_result', content: [null, '', false, 0, { ...PII }] }];
 function sandbox(t) {
-  const stateDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brain-content-test-'));
+  const stateDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'brainfab-content-test-'));
   fs.chmodSync(stateDir, 0o700);
   t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
   return stateDir;
@@ -194,15 +194,15 @@ test('per-capture runtime literals and command grammar redact values only, prese
   configurePrivacy({ sensitiveLiterals: ['GLOBAL_SYNTHETIC_LITERAL'] });
   try {
     const capability = 'RuntimeCapability_'.repeat(3), other = 'OtherCapability_'.repeat(3);
-    const command = `export BRAIN_TRACE_LAUNCH_ID='${capability}'\nbrain-trace --actor "${other}" status; echo person@example.invalid`;
+    const command = `export BRAINFAB_TRACE_LAUNCH_ID='${capability}'\nbrain-trace --actor "${other}" status; echo person@example.invalid`;
     const payload = { command, echo: capability, nested: [null, 0, false, '', ...Object.values(PII)],
-      BRAIN_TRACE_LAUNCH_ID: other, prose: 'Use --actor ACTOR or --actor NONCE; BRAIN_TRACE_LAUNCH_ID=NONCE. data: ordinary prose.',
+      BRAINFAB_TRACE_LAUNCH_ID: other, prose: 'Use --actor ACTOR or --actor NONCE; BRAINFAB_TRACE_LAUNCH_ID=NONCE. data: ordinary prose.',
       global: 'GLOBAL_SYNTHETIC_LITERAL' };
     const options = { additionalSensitiveLiterals: [capability] };
     const safe = projectContent(payload, options);
     assert.equal(safe.status, 'credential_redacted');
-    assert.equal(safe.value.command, `export BRAIN_TRACE_LAUNCH_ID='[REDACTED]'\nbrain-trace --actor "[REDACTED]" status; echo person@example.invalid`);
-    assert.equal(safe.value.echo, '[REDACTED]'); assert.equal(safe.value.BRAIN_TRACE_LAUNCH_ID, '[REDACTED]');
+    assert.equal(safe.value.command, `export BRAINFAB_TRACE_LAUNCH_ID='[REDACTED]'\nbrain-trace --actor "[REDACTED]" status; echo person@example.invalid`);
+    assert.equal(safe.value.echo, '[REDACTED]'); assert.equal(safe.value.BRAINFAB_TRACE_LAUNCH_ID, '[REDACTED]');
     assert.deepEqual(safe.value.nested, payload.nested); assert.equal(safe.value.prose, payload.prose);
     assert.equal(safe.value.global, '[REDACTED]');
     assert.deepEqual(projectContent(safe.value, options).value, safe.value);
@@ -211,8 +211,8 @@ test('per-capture runtime literals and command grammar redact values only, prese
     assert.equal(projectContent('GLOBAL_SYNTHETIC_LITERAL').value, '[REDACTED]');
     assert.equal(projectContent({ [capability]: 1, '[REDACTED]': 2 }, options).status, 'unsupported');
     for (const token of ['x'.repeat(32), 'y'.repeat(128)]) {
-      assert.equal(projectContent(`--actor=${token}; BRAIN_TRACE_LAUNCH_ID=${token}`).value,
-        '--actor=[REDACTED]; BRAIN_TRACE_LAUNCH_ID=[REDACTED]');
+      assert.equal(projectContent(`--actor=${token}; BRAINFAB_TRACE_LAUNCH_ID=${token}`).value,
+        '--actor=[REDACTED]; BRAINFAB_TRACE_LAUNCH_ID=[REDACTED]');
     }
   } finally { configurePrivacy(); }
 });
