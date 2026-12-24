@@ -22,8 +22,8 @@ function shellQuote(value) {
 // A checkout that predates brainfab pull has no check script: warn and let the commit or push through,
 // instead of failing every command with MODULE_NOT_FOUND.
 function hookBody(name, checkPath) {
-  // FAC-102: a worktree that has not merged the 7.0.0 pull has the checker only under its old folder and name.
-  const legacy = checkPath.replace(/^\.brainfab\//, '.agent-brain/').replace(/brainfab-git-check\.js$/, 'brain-git-check.js');
+  // FAC-102: a worktree that has not merged the 7.0.0 pull has the checker in the same folder under its old name.
+  const legacy = checkPath.replace(/brainfab-git-check\.js$/, 'brain-git-check.js');
   const run = name === 'commit-msg'
     ? `node "$CHECK" commit-msg "$1"`
     : `node "$CHECK" push`;

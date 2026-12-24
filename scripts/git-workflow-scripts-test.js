@@ -225,7 +225,7 @@ test('a hook written before the rename is replaced, and the old script name stil
 
 // FAC-102: a worktree or base branch that has not merged the 7.0.0 pull has only the old checker.
 test('a new hook and the new workflow run the old checker where only that exists', () => {
-  const OLD_DIR = '.agent-brain/skills/git-workflow-and-versioning/scripts'; // FAC-102
+  const OLD_DIR = '.agents/skills/git-workflow-and-versioning/scripts'; // FAC-102
   const OLD_FILE = 'brain-git-check.js'; // FAC-102
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-checker-'));
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
@@ -233,7 +233,7 @@ test('a new hook and the new workflow run the old checker where only that exists
   fs.mkdirSync(path.join(repo, OLD_DIR), { recursive: true });
   fs.writeFileSync(path.join(repo, OLD_DIR, OLD_FILE), 'console.log("old checker", process.argv[2]);\n');
   const hook = path.join(repo, 'pre-push');
-  fs.writeFileSync(hook, hookBody('pre-push', '.brainfab/skills/git-workflow-and-versioning/scripts/brainfab-git-check.js'), { mode: 0o755 });
+  fs.writeFileSync(hook, hookBody('pre-push', `${OLD_DIR}/brainfab-git-check.js`), { mode: 0o755 });
   const ran = spawnSync('sh', [hook], { cwd: repo, encoding: 'utf8' });
   assert.strictEqual(ran.status, 0, ran.stderr);
   assert.match(ran.stdout, /old checker push/);
@@ -244,7 +244,7 @@ test('a new hook and the new workflow run the old checker where only that exists
   const lines = yml.split('\n');
   const start = lines.findIndex(l => l.trim() === 'run: |') + 1;
   const find = lines.slice(start, lines.findIndex((l, i) => i >= start && l.includes('CHECK="$RUNNER_TEMP'))).map(l => l.trim()).join('\n');
-  const found = spawnSync('bash', ['-c', `${find}\necho "$CHECK_PATH"`], { cwd: repo, encoding: 'utf8', env: { ...process.env, BASE_REF: 'main' } });
+  const found = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', `${find}\necho "$CHECK_PATH"`], { cwd: repo, encoding: 'utf8', env: { ...process.env, BASE_REF: 'main' } });
   assert.strictEqual(found.status, 0, found.stdout + found.stderr);
   assert.strictEqual(found.stdout.trim(), `${OLD_DIR}/${OLD_FILE}`);
   fs.rmSync(repo, { recursive: true });

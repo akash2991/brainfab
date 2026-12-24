@@ -132,7 +132,7 @@ function legacyGuardOnPath(env = process.env) {
 
 const guardPathNotice = entries => `PATH lists ${entries.join(', ')}, which no longer exists: a pull moved ${LEGACY_STATE_DIR}/ to ${STATE_DIR}/, so change it to ${STATE_DIR}/guard/bin wherever it is set (shell profile, .envrc, harness config), or git and gh run there without the branch guard.`;
 
-const TRACING_NOTICE = 'Langfuse tracing was registered before the rename and traces nothing until it is registered again: run `brainfab pull --langfuse` once (it keeps the capture policy).';
+const TRACING_NOTICE = 'Langfuse tracing was registered before the rename and traces nothing until it is registered again: run `brainfab pull --langfuse` once on each machine that works on the project (it keeps the capture policy).';
 
 function upgradeTracing(marker) {
   if (!marker || typeof marker !== 'object' || marker.runtime === undefined) return marker;
