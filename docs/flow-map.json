@@ -1105,7 +1105,7 @@
         ["Report --waiting or --needs-owner before going idle on a review, another PR, or the owner", "judgment", null, ""],
         ["Print PR opened/merged/closed (artifact PRs left out), resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
         ["Turn each Pi event into one message that starts a turn", "det", "skills/orchestrator/scripts/pi-watch.ts", ""],
-        ["Route the event: relay, deliver, settle, stop, or ask the stalled worker", "judgment", null, ""]
+        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""]
       ]
     },
     {

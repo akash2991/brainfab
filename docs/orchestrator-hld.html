@@ -167,8 +167,8 @@
       <span class="chip">Schema <b>v6</b></span>
     </div>
     <div class="panel lead" id="lead">
-      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 2,900 lines when the pattern it follows is simple?</p>
-      <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702. Completion receipts, harness-checked delivery and deferred pane cleanup brought it to 2,465, and opt-in scheduled updates to 2,881.</p>
+      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 2,750 lines when the pattern it follows is simple?</p>
+      <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702. Completion receipts, harness-checked delivery and deferred pane cleanup brought it to 2,465. Opt-in scheduled updates took it to 2,881; the quiet watcher that replaced them leaves about 2,750.</p>
     </div>
   </header>
 </div>
@@ -199,7 +199,7 @@
       <ul class="tight">
         <li>Doing work. The orchestrator never reads or edits project code, tickets or PRs.</li>
         <li>Sessions the user started by hand. They have no hooks, are not in the record, and are never touched.</li>
-        <li>Supervising workers: no heartbeat, no polling, no merge pipeline. The user asks for status when they want it.</li>
+        <li>Supervising workers: no model-driven heartbeat and no merge pipeline. <code>orch watch</code> polls the record, Herdr and GitHub without a model and wakes the orchestrator only on a change; otherwise the user asks for status when they want it.</li>
         <li>Parallel subagents inside one task. That is <code>herdr-fanout</code>, used by a worker.</li>
         <li>Tracking whether a worktree still exists, or which session uses it. A later conversation gets the worktree only as a hint.</li>
       </ul>
@@ -364,7 +364,7 @@
   <p class="sub" style="font-size:13px;margin-top:8px">Firstmate counts are <code>wc -l</code> of the named scripts. Counts marked ~ are sums of the functions and commands named in that row, from definition to closing brace; they leave out shared helpers.</p>
   <div class="panel" style="margin-top:14px">
     <h3>Left out on purpose</h3>
-    <p class="sub" style="margin:0">Supervision daemon and heartbeat · the no-mistakes pipeline and PR polling · secondmates and remote homes · quota and dispatch profiles · landed-work teardown checks · backends other than Herdr · mail, voice and X follow-ups.</p>
+    <p class="sub" style="margin:0">Supervision daemon and heartbeat · the no-mistakes pipeline · secondmates and remote homes · quota and dispatch profiles · landed-work teardown checks · backends other than Herdr · mail, voice and X follow-ups.</p>
   </div>
 </section>
 

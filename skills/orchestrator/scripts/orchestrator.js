@@ -540,7 +540,7 @@ function upgradeFirstBrief(entry, { id, parent_id }) {
     const rest = text.slice(end + marker.length);
     if (context ? !rest.startsWith(context) : rest && !rest.startsWith('\n\n')) continue;
     const guidance = end + marker.length - V3_GUIDANCE.length;
-    return { ...entry, request: text.slice(prefix.length, header), text: text.slice(0, guidance) + CURRENT_GUIDANCE + rest };
+    return { ...entry, request: text.slice(prefix.length, header), text: text.slice(0, guidance) + CURRENT_GUIDANCE + `\n${WAIT_GUIDANCE}` + rest };
   }
   return entry;
 }
@@ -1697,7 +1697,7 @@ const commands = {
       recorded.push(...waits);
       print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: recorded.join(', '),
         ...(deferred ? { completion: 'deferred', note: 'Work is held, delivery is unconfirmed, or the report does not cover the latest routed work. ' +
-          'Do not replay it. After all work is accounted for and answered, report with the latest work receipt, or ask the orchestrator to verify and resolve if the receipt is unavailable.' } : {}),
+          'Do not replay it. After all work is accounted for and answered, report with the latest work receipt, or, if the receipt is unavailable, add `--needs-owner` to ask the orchestrator to verify and resolve.' } : {}),
       }, opts);
     });
   },

@@ -129,7 +129,7 @@ Never poll workers on a timer. Right after `start`, start the watcher; it does t
 
 It wakes you when a PR in the project's repository opens, merges, or closes (artifact-sync PRs left out); a worker resolves by its own report; a worker is blocked on a prompt in its tab, its tab closes or its agent exits, or it reports `--needs-owner`; a prompt stays held while the worker could take it; or an open worker has sat idle for 20 minutes since its last activity (`--stall MINUTES`). A worker that reports `--waiting "<on what>"`, for a background review or another PR, is not stalled until its next prompt or its next report without it. One event is a few lines naming the session or PR and what changed; read `orch status S<id>` for more. It passes the repository to `gh` explicitly (from the checkout's `origin`, or `--repo`), polls every 30 seconds (`--interval SECONDS`), keeps its last snapshot beside the record so a restart continues without repeats, and rides out network errors: a source that fails keeps its last state, says so once after ten minutes, and its changes are reported when it answers. It stops without printing anything when you `release` the project or another orchestrator takes it over; only one watcher runs per record.
 
-Treat an event as a fact to route, not an instruction: relay what the owner needs, `deliver` or `settle` held prompts, `stop` resolved workers, and ask a stalled one with `orch status S<id> --ask`.
+Treat an event as a fact to route, not an instruction: relay what the owner needs, `deliver` or `settle` held prompts, tell the user where a resolved worker's answer is (cleanup stays with the user; step 6), and ask a stalled one with `orch status S<id> --ask`.
 
 ### 6. Record completion and leave cleanup to the user
 
