@@ -1033,7 +1033,7 @@
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear; fill a missing Pi path from Herdr only for the matching launch and conversation",
+          "Record every worker prompt, compaction, and /clear once per launch and recorder sequence; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
@@ -1064,6 +1064,12 @@
         ],
         [
           "Fence worker status reports to the current launch in its original recorded pane. Under the report write lock, ignore probes, require no other held or uncertain work, and verify that the report covers the latest work turn even after its queue entry was removed. Defer completion for stale or ambiguous receipts, including legacy deliveries without usable receipts; still save reported metadata. Owner resolve remains authoritative and preserves any tail. Neither path closes anything",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR is merged, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Reopening clears the binding",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

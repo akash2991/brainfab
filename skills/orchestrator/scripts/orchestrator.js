@@ -276,6 +276,21 @@ function claimOwnership(db) {
   return { owner: result.owner, tookOver: result.tookOver };
 }
 
+// Git decides: the path's working tree is recorded by its top level, and a
+// main working tree, or the project checkout the orchestrator started in, is
+// never a worker's worktree (DS1, DS2).
+function workerWorktree(db, given, hint = 'report your own worktree, and create one beside the checkout only if you have none') {
+  const dir = String(given).trim();
+  const tree = dir ? workingTree(path.resolve(dir)) : null;
+  if (!tree) throw usageError(`--worktree needs the path of your git worktree${dir ? `; ${path.resolve(dir)} is in none` : ''}`);
+  const root = store.getProjectRoot(db);
+  const shown = tree.top === realPath(path.resolve(dir)) ? tree.top : `${path.resolve(dir)} (in ${tree.top})`;
+  if (tree.main || (root && tree.top === realPath(root))) {
+    throw usageError(`${shown} is the project checkout, not a worktree: ${hint}`);
+  }
+  return tree.top;
+}
+
 function requireReportingLaunch(row) {
   const token = process.env.ORCHESTRATOR_LAUNCH;
   if (!token || Number(process.env.ORCHESTRATOR_SESSION) !== row.id || token !== row.launch_token ||
@@ -1064,10 +1079,47 @@ function reconcileTabOnly(db, row, owner) {
 // The record is the truth about intent; Herdr is the truth about what is
 // present. Reconcile placements; never close a resolved pane or replace its
 // recorded placement with one the user opened by hand.
+// An explicitly bound final deliverable, not a branch name or the latest PR.
+const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/;
+
+function prMerged(url) {
+  try {
+    const pr = JSON.parse(execFileSync('gh', ['pr', 'view', url, '--json', 'url,state,mergedAt'], {
+      encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+    }));
+    return pr?.url === url && pr.state === 'MERGED' && Number.isFinite(Date.parse(pr.mergedAt));
+  } catch { return false; } // offline, unauthorized or unknown: keep the binding and check again later
+}
+
+// GitHub is asked outside the write lock; the completion fence runs inside it.
+// A merge finishes the assignment only if nothing routed since the bound
+// receipt is outstanding, as for report --resolved.
+function verifyCompletion(db, row, owner) {
+  if (row.status !== 'open' || !row.completion_pr || !prMerged(row.completion_pr)) return null;
+  return store.transaction(db, () => {
+    if (!store.sameOwner(store.getOwner(db), owner)) return null;
+    const current = store.getSession(db, row.id);
+    if (!current || current.status !== 'open' || current.succession !== row.succession ||
+        current.completion_pr !== row.completion_pr || current.completion_claim !== row.completion_claim) return null;
+    if (store.hasAdditionalWork(current, current.completion_claim ?? undefined)) return 'deferred';
+    store.updateSession(db, row.id, { status: 'resolved', resolved_at: store.now() });
+    store.addEvent(db, row.id, 'merge-verified', row.completion_pr);
+    return 'resolved';
+  }, 'merge-verified');
+}
+
 function reconcile(db, owner) {
+  const merged = [];
+  const mergeDeferred = [];
+  for (const row of store.listSessions(db)) {
+    const outcome = verifyCompletion(db, row, owner);
+    if (outcome === 'resolved') merged.push(`S${row.id}`);
+    else if (outcome === 'deferred') mergeDeferred.push(`S${row.id}`);
+  }
+  const verified = { ...(merged.length ? { merge_verified: merged } : {}), ...(mergeDeferred.length ? { merge_deferred: mergeDeferred } : {}) };
   const rows = store.listSessions(db);
   const agents = liveAgents();
-  if (agents === null) return { skipped: 'herdr agent list failed', closed: [], adopted: [] };
+  if (agents === null) return { skipped: 'herdr agent list failed', closed: [], adopted: [], ...verified };
   const byPane = new Map(agents.map(a => [a.pane_id, a]));
   const closed = [];
   const adopted = [];
@@ -1099,7 +1151,7 @@ function reconcile(db, owner) {
     if (row.pane_id) closed.push(`S${row.id}`);
     if (match) adopted.push(`S${row.id}`);
   }
-  return { closed, adopted, ...(unchecked.length ? { unchecked } : {}) };
+  return { closed, adopted, ...verified, ...(unchecked.length ? { unchecked } : {}) };
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
@@ -1201,7 +1253,10 @@ const commands = {
     const defaults = DEFAULTS[harness] || { model: null, effort: null };
     return withDb(opts, (db, file) => {
       const owner = requireOwner(db);
-      const cwd = path.resolve(opts.cwd || projectRoot());
+      if (opts.worktree !== undefined && opts.cwd !== undefined) throw usageError('pass --worktree or --cwd, not both');
+      // An assigned checkout is recorded with the ticket before the worker starts.
+      const worktree = opts.worktree !== undefined ? workerWorktree(db, opts.worktree, 'assign a linked worktree, or omit --worktree and let the worker create its own') : null;
+      const cwd = worktree || path.resolve(opts.cwd || projectRoot());
       const { row, prompts } = store.transaction(db, () => {
         if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
         const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
@@ -1215,6 +1270,7 @@ const commands = {
           ticket: opts.ticket || (parent && parent.ticket) || null,
           native_session_id: TRACKED.has(harness) ? crypto.randomUUID() : null,
           cwd,
+          worktree,
           parent_id: parent ? parent.id : null,
         });
         if (parent && opts.ticket) store.recordTabTicket(db, id, opts.ticket);
@@ -1656,7 +1712,7 @@ const commands = {
       const fields = {};
       if (opts.summary) Object.assign(fields, { summary: opts.summary.trim(), summary_at: store.now() });
       const checkIn = Object.hasOwn(opts, 'check-in');
-      if (checkIn && (!opts['check-in'].trim() || !fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket)) {
+      if (checkIn && (!opts['check-in'].trim() || !fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket || opts['finish-on-merge'])) {
         throw usageError('--check-in requires --summary alone');
       }
       if (checkIn) {
@@ -1673,28 +1729,23 @@ const commands = {
       }
       if (opts.title) fields.title = opts.title.trim();
       if (opts.ticket) fields.ticket = opts.ticket.trim();
-      if (opts.worktree !== undefined) {
-        // Git decides: the path's working tree is recorded by its top level, and
-        // a main working tree, or the project checkout the orchestrator started
-        // in, is never a worker's worktree (DS1, DS2).
-        const dir = String(opts.worktree).trim();
-        const tree = dir ? workingTree(path.resolve(dir)) : null;
-        if (!tree) throw usageError(`--worktree needs the path of your git worktree${dir ? `; ${path.resolve(dir)} is in none` : ''}`);
-        const root = store.getProjectRoot(db);
-        const shown = tree.top === realPath(path.resolve(dir)) ? tree.top : `${path.resolve(dir)} (in ${tree.top})`;
-        if (tree.main || (root && tree.top === realPath(root))) {
-          throw usageError(`${shown} is the project checkout, not a worktree: report your own worktree, and create one beside the checkout only if you have none`);
-        }
-        fields.worktree = tree.top;
+      if (opts.worktree !== undefined) fields.worktree = workerWorktree(db, opts.worktree);
+      const finish = opts['finish-on-merge'];
+      if (finish !== undefined) {
+        if (opts.resolved || opts.open) throw usageError('--finish-on-merge, --resolved and --open are exclusive');
+        if (!PR_URL.test(finish)) throw usageError('--finish-on-merge needs the final https://github.com/OWNER/REPO/pull/NUMBER');
+        // The receipt names the work the merge finishes; later routed work keeps it open.
+        Object.assign(fields, { completion_pr: finish, completion_claim: opts['prompt-claim'] ?? null });
       }
       if (!Object.keys(fields).length && !opts.resolved && !opts.open) {
-        throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
+        throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --finish-on-merge, --resolved, or --open');
       }
       // Check launch, held queue, and latest routed turn under the completion
       // lock. Save useful metadata even if the worker cannot complete yet.
       const { updated, deferred } = store.transaction(db, () => {
         const row = getRow(db, id);
-        if (opts.resolved || opts.open) requireReportingLaunch(row);
+        if (opts.resolved || opts.open || finish !== undefined) requireReportingLaunch(row);
+        if (finish !== undefined && row.status !== 'open') throw new CliError(`S${id} is ${row.status}: only an open assignment binds a final PR`);
         const deferred = !!opts.resolved && store.hasAdditionalWork(row, opts['prompt-claim']);
         if (opts.resolved && !deferred) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
         if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null });
@@ -1770,7 +1821,7 @@ Orchestrator (needs ownership; run inside Herdr):
   start                      own this project's orchestration, reconcile, list open sessions
   release                    give ownership up
   new --title T --request R --reason W [--intent I] [--persona P] [--ticket T]
-      [--harness claude|pi|<herdr kind>] [--model M] [--effort E] [--cwd DIR] [--from S<id>] [--considered S1,S2]
+      [--harness claude|pi|<herdr kind>] [--model M] [--effort E] [--cwd DIR|--worktree DIR] [--from S<id>] [--considered S1,S2]
   resume S<id> [--request R] --reason W [--considered ...]  reopen an open session's conversation in a new tab
   relaunch S<id> --request R --reason W [--considered ...]  give an open session a new conversation, seeded from the record
       An earlier pane without a verified worker may need manual cleanup before either command.
@@ -1797,6 +1848,8 @@ Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
                                      completion defers while other work is held or unconfirmed
                                      keep --prompt-claim from the latest answered work message when reporting completion
+  report [S<id>] --finish-on-merge URL [--prompt-claim C]   bind the GitHub PR whose merge finishes the assignment;
+                                     start and reconcile resolve it once GitHub reports it merged and no later work is outstanding
 
 Requires ${store.NODE_REQUIREMENT}.
 Defaults: ${Object.entries(DEFAULTS).map(([h, d]) => `${h} ${[d.model || 'its own model', d.effort].join(' ')}`).join('; ')}; harness ${DEFAULT_HARNESS}.

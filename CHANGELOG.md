@@ -2,6 +2,15 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 3.1.0 - 2026-12-24
+
+### Added
+- FAC-86 — `/orchestrator new --worktree DIR` assigns an existing linked checkout. The CLI checks that it is a linked worktree, not the project checkout, starts the worker there, and records it with the ticket before launch. `--cwd` cannot be combined with it.
+- FAC-86 — `report --finish-on-merge <PR URL> --prompt-claim <receipt>` binds the one GitHub PR whose merge finishes an assignment. `orch start` and `orch reconcile` ask `gh` whether that exact PR is merged. They resolve the session only if no work routed after the bound receipt is outstanding; otherwise they list it under `merge_deferred`. Reopening clears the binding. The check needs `gh` authenticated on the orchestrator's machine; without it, bound sessions stay open.
+
+### Changed
+- FAC-86 — The orchestrator record moves to schema v7. The upgrade runs on the first open and needs no action. A process still running a 3.0.0 copy (an old CLI or a Pi process that loaded it) refuses the newer record and fails closed, so restart such processes after pulling. The Pi recorder's replayed events are now recorded once per launch and sequence.
+
 ## 3.0.0 - 2026-12-24
 
 ### Changed
