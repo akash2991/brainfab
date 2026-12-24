@@ -20,30 +20,42 @@ const NOW = Date.parse('2026-12-24T12:00:00Z');
 const ago = m => new Date(NOW - m * MIN).toISOString();
 const session = (id, extra = {}) => ({ id, status: 'open', title: `work ${id}`, ticket: `FAC-${id}`, pane_id: `p${id}`,
   held: 0, waiting: null, last_active_at: ago(1), ...extra });
-const seen = ({ sessions = [], asks = [], prs = {}, agents = {} } = {}) =>
-  ({ record: { sessions, asks }, repo: 'o/r', prs, agents });
+const seen = ({ sessions = [], asks = [], open = {}, ended = {}, agents = {}, repo = 'o/r' } = {}) =>
+  ({ record: { sessions, asks }, repo, prs: repo ? { open, ended } : null, agents });
+const pr = title => ({ title });
 const step = (prev, s, now = NOW) => diff(prev, s, now, { stallMs: 20 * MIN });
 
 test('the first poll takes a baseline and says nothing', () => {
   const { lines } = step({}, seen({ sessions: [session(1, { held: 2 })], asks: [{ id: 5, session_id: 1, detail: 'old ask' }],
-    prs: { 7: { state: 'OPEN', title: 'x' } }, agents: { p1: 'blocked' } }));
+    open: { 7: pr('x') }, agents: { p1: 'blocked' } }));
   assert.deepStrictEqual(lines, []);
 });
 
 test('nothing changed: no lines', () => {
-  const s = seen({ sessions: [session(1)], prs: { 7: { state: 'OPEN', title: 'x' } }, agents: { p1: 'working' } });
+  const s = seen({ sessions: [session(1)], open: { 7: pr('x') }, agents: { p1: 'working' } });
   const { next } = step({}, s);
   assert.deepStrictEqual(step(next, s).lines, []);
   assert.deepStrictEqual(step(step(next, s).next, s).lines, []);
 });
 
-test('PR opened, merged, closed', () => {
-  const base = step({}, seen({ prs: { 7: { state: 'OPEN', title: 'seven' }, 6: { state: 'OPEN', title: 'six' } } })).next;
-  const { lines } = step(base, seen({ prs: {
-    8: { state: 'OPEN', title: 'eight' }, 7: { state: 'MERGED', title: 'seven' }, 6: { state: 'CLOSED', title: 'six' },
-    3: { state: 'MERGED', title: 'old one that scrolled into the window' },
-  } }));
-  assert.deepStrictEqual(lines.sort(), ['PR #6 closed: six', 'PR #7 merged: seven', 'PR #8 open: eight']);
+test('PR opened, merged, closed; an older PR that was open is still followed', () => {
+  const base = step({}, seen({ open: { 7: pr('seven'), 6: pr('six'), 2: pr('long-lived') } })).next;
+  const { lines, next } = step(base, seen({
+    open: { 8: pr('eight'), 2: pr('long-lived'), 1: pr('reopened old one, not new') },
+    ended: { 7: { state: 'MERGED', title: 'seven' }, 6: { state: 'CLOSED', title: 'six' } },
+  }));
+  assert.deepStrictEqual(lines.sort(), ['PR #6 closed: six', 'PR #7 merged: seven', 'PR #8 opened: eight']);
+  // #2 stays followed however many PRs open after it.
+  assert.deepStrictEqual(step(next, seen({ open: { 9: pr('nine') }, ended: { 2: { state: 'MERGED', title: 'long-lived' } } })).lines.sort(),
+    ['PR #2 merged: long-lived', 'PR #9 opened: nine']);
+  // A lookup that failed leaves the PR followed.
+  assert.ok(step(next, seen({ open: {} })).next.prs.open[2]);
+});
+
+test('no repository: said once, then quiet', () => {
+  const base = step({}, seen({ repo: null }));
+  assert.deepStrictEqual(base.lines, ['watch: no GitHub repository for this checkout; PR events are off (pass --repo OWNER/NAME)']);
+  assert.deepStrictEqual(step(base.next, seen({ repo: null })).lines, []);
 });
 
 test('resolved, blocked, needs the owner', () => {
@@ -59,13 +71,28 @@ test('resolved, blocked, needs the owner', () => {
     asks: [{ id: 9, session_id: 2, detail: 'merge now or after #60?' }] })).lines, []);
 });
 
-test('a held prompt is reported once it is still held on the next poll', () => {
+test('a held prompt is reported once the worker could take it, and again each time it settles', () => {
   let { next } = step({}, seen({ sessions: [session(1)], agents: { p1: 'idle' } }));
-  const held = seen({ sessions: [session(1, { held: 1 })], agents: { p1: 'idle' } });
-  ({ next } = step(next, held));
-  const second = step(next, held);
+  const held = agent => seen({ sessions: [session(1, { held: 1 })], agents: { p1: agent } });
+  // While starting or busy, a held prompt is not news.
+  for (let i = 0; i < 3; i++) { const r = step(next, held('working')); assert.deepStrictEqual(r.lines, []); next = r.next; }
+  ({ next } = step(next, held('idle')));
+  const second = step(next, held('idle'));
   assert.deepStrictEqual(second.lines, ['S1 FAC-1 holds 1 undelivered prompt(s): see status S1']);
-  assert.deepStrictEqual(step(second.next, held).lines, []);
+  ({ next } = step(second.next, held('idle')));
+  assert.deepStrictEqual(step(next, held('idle')).lines, []);
+  // deliver failed because it was busy; once it settles again, it is news again.
+  ({ next } = step(next, held('working')));
+  ({ next } = step(next, held('idle')));
+  assert.deepStrictEqual(step(next, held('idle')).lines, ['S1 FAC-1 holds 1 undelivered prompt(s): see status S1']);
+});
+
+test('a placed worker whose agent vanished is reported; the orchestrator\'s own resolve is not', () => {
+  const base = step({}, seen({ sessions: [session(1), session(2)], agents: { p1: 'working', p2: 'idle' } })).next;
+  const { lines } = step(base, seen({ sessions: [session(1), session(2, { status: 'resolved', byOrchestrator: true })], agents: {} }));
+  assert.deepStrictEqual(lines, ['S1 FAC-1: its tab closed or its agent exited']);
+  // `stop` clears the placement: not news.
+  assert.deepStrictEqual(step(base, seen({ sessions: [session(1, { pane_id: null }), session(2)], agents: { p2: 'idle' } })).lines, []);
 });
 
 test('stalled: idle past the window with no report; waiting is not a stall', () => {
@@ -78,13 +105,13 @@ test('stalled: idle past the window with no report; waiting is not a stall', () 
   const { lines, next } = step(base, later);
   assert.deepStrictEqual(lines, ['S1 FAC-1 stalled: idle 25m']);
   assert.deepStrictEqual(step(next, later).lines, []);
-  // A wait that has lasted six windows is a stall after all.
-  const long = seen({ agents: { p2: 'idle' }, sessions: [session(2, { last_active_at: ago(130), waiting: ago(125) })] });
-  assert.deepStrictEqual(step(next, long).lines, ['S2 FAC-2 stalled: idle 130m']);
+  // However long it waits on another PR, it is not stalled.
+  const long = seen({ agents: { p2: 'idle' }, sessions: [session(2, { last_active_at: ago(600), waiting: ago(599) })] });
+  assert.deepStrictEqual(step(next, long).lines, []);
 });
 
 test('a source that fails keeps its last snapshot and is reported once after 10 minutes', () => {
-  const base = step({}, seen({ sessions: [session(1)], prs: { 7: { state: 'OPEN', title: 'seven' } }, agents: { p1: 'working' } })).next;
+  const base = step({}, seen({ sessions: [session(1)], open: { 7: pr('seven') }, agents: { p1: 'working' } })).next;
   let { lines, next } = step(base, { ...seen({ sessions: [session(1)], agents: { p1: 'working' } }), prs: null });
   assert.deepStrictEqual(lines, []);
   assert.deepStrictEqual(next.prs, base.prs);
@@ -93,7 +120,7 @@ test('a source that fails keeps its last snapshot and is reported once after 10 
   ({ lines } = step(next, { ...seen({ sessions: [session(1)], agents: { p1: 'working' } }), prs: null }, NOW + 12 * MIN));
   assert.deepStrictEqual(lines, []);
   // Back: the change made during the outage is reported.
-  ({ lines } = step(next, seen({ sessions: [session(1)], prs: { 7: { state: 'MERGED', title: 'seven' } }, agents: { p1: 'working' } }), NOW + 13 * MIN));
+  ({ lines } = step(next, seen({ sessions: [session(1)], ended: { 7: { state: 'MERGED', title: 'seven' } }, agents: { p1: 'working' } }), NOW + 13 * MIN));
   assert.deepStrictEqual(lines, ['PR #7 merged: seven']);
 });
 
@@ -111,13 +138,15 @@ function fixture() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-watch-')));
   const file = path.join(dir, 'orchestrator.db');
   const state = path.join(dir, 'fake.json');
-  fs.writeFileSync(state, JSON.stringify({ prs: [{ number: 1, state: 'OPEN', title: 'one' }], agents: [], ghFails: false, ghArgs: [] }));
+  fs.writeFileSync(state, JSON.stringify({ prs: [{ number: 1, state: 'OPEN', title: 'one', headRefName: 'b1' }], agents: [], ghFails: false, ghArgs: [] }));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   const fake = body => `#!/usr/bin/env node\nconst fs = require('fs'); const f = ${JSON.stringify(state)}; const s = JSON.parse(fs.readFileSync(f, 'utf8'));\n${body}\n`;
   fs.writeFileSync(path.join(bin, 'gh'), fake(`s.ghArgs.push(process.argv.slice(2)); fs.writeFileSync(f, JSON.stringify(s));
 if (s.ghFails) { process.stderr.write('HTTP 502'); process.exit(1); }
-process.stdout.write(JSON.stringify(s.prs));`), { mode: 0o755 });
+const a = process.argv.slice(2);
+if (a[1] === 'list') process.stdout.write(JSON.stringify(s.prs.filter(p => p.state === 'OPEN')));
+else process.stdout.write(JSON.stringify(s.prs.find(p => String(p.number) === a[2])));`), { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'herdr'), fake(`const [g, v, id] = process.argv.slice(2);
 if (g === 'agent' && v === 'list') process.stdout.write(JSON.stringify({ result: { agents: s.agents } }));
 else if (g === 'pane' && v === 'get') process.stdout.write(JSON.stringify({ result: { pane: { pane_id: id, agent: 'claude' } } }));
@@ -162,9 +191,10 @@ test('watch --once: silent until a change, then a few lines and exit; names the 
   const pr = start(fx, ['--once', '--repo', 'owner/name']);
   fx.set({ ghFails: true });
   await pause(400);
-  fx.set({ ghFails: false, prs: [{ number: 2, state: 'OPEN', title: 'two' }, { number: 1, state: 'MERGED', title: 'one' }] });
+  fx.set({ ghFails: false, prs: [{ number: 3, state: 'OPEN', title: 'sync', headRefName: 'b2-artifacts' },
+    { number: 2, state: 'OPEN', title: 'two', headRefName: 'b2' }, { number: 1, state: 'MERGED', title: 'one', headRefName: 'b1' }] });
   assert.strictEqual(await pr.exited, 0);
-  assert.deepStrictEqual(pr.out().trim().split('\n').sort(), ['PR #1 merged: one', 'PR #2 open: two']);
+  assert.deepStrictEqual(pr.out().trim().split('\n').sort(), ['PR #1 merged: one', 'PR #2 opened: two']);
   assert.ok(fx.read().ghArgs.every(a => a.includes('--repo') && a[a.indexOf('--repo') + 1] === 'owner/name'));
   // Re-armed, it continues from the kept snapshot: no repeat.
   const again = start(fx, ['--once', '--repo', 'owner/name']);
@@ -175,15 +205,15 @@ test('watch --once: silent until a change, then a few lines and exit; names the 
   assert.strictEqual(again.out().trim(), 'S1 FAC-9 resolved: watched');
 });
 
-test('watch stops silently when the orchestrator releases the project; a newer watcher replaces an older one', async () => {
+test('watch stops silently when the orchestrator releases the project (exit 4); a newer watcher replaces an older one (exit 5)', async () => {
   const fx = fixture();
-  const older = start(fx, []);
+  const older = start(fx, ['--once', '--repo', 'owner/name']);
   await pause(300);
-  const newer = start(fx, []);
-  assert.strictEqual(await older.exited, 0);
+  const newer = start(fx, ['--once', '--repo', 'owner/name']);
+  assert.strictEqual(await older.exited, 5);
   assert.strictEqual(older.out(), '');
   fx.orch(['release']);
-  assert.strictEqual(await newer.exited, 0);
+  assert.strictEqual(await newer.exited, 4);
   assert.strictEqual(newer.out(), '');
 });
 
@@ -202,4 +232,14 @@ test('report --waiting suppresses the stall until a later report without it', ()
   assert.ok(readRecord(fx.file).sessions[0].waiting);
   fx.orch(['report', `S${fx.id}`, '--summary', 'review done']);
   assert.strictEqual(readRecord(fx.file).sessions[0].waiting, null);
+});
+
+test("the record tells the orchestrator's resolve from a worker's", () => {
+  const fx = fixture();
+  const { readRecord } = require(path.join(SCRIPTS, 'watch.js'));
+  fx.orch(['resolve', `S${fx.id}`]);
+  assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, true);
+  fx.orch(['reopen', `S${fx.id}`]);
+  fx.orch(['report', `S${fx.id}`, '--resolved']);
+  assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, false);
 });

@@ -30,14 +30,26 @@ function repoOf(root) {
 
 // Each source returns null when it cannot be read this poll; the previous
 // snapshot of that source then stands and nothing is reported from it.
+// PRs: the open ones (artifact-sync PRs left out), and for each PR seen open
+// before that is no longer listed, its final state. A lookup that fails
+// leaves that PR open in the snapshot, to be looked up again next poll.
 const sources = {
-  prs(repo, bin = process.env.ORCHESTRATOR_GH || 'gh') {
+  prs(repo, wasOpen = [], bin = process.env.ORCHESTRATOR_GH || 'gh') {
     if (!repo) return null;
-    try {
-      const out = execFileSync(bin, ['pr', 'list', '--repo', repo, '--state', 'all', '--limit', '30',
-        '--json', 'number,state,title'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
-      return Object.fromEntries(JSON.parse(out).map(p => [p.number, { state: p.state, title: p.title }]));
-    } catch { return null; }
+    const gh = args => JSON.parse(execFileSync(bin, [...args, '--repo', repo],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 }));
+    let listed;
+    try { listed = gh(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName']); } catch { return null; }
+    const open = Object.fromEntries(listed.filter(p => !/-artifacts$/.test(p.headRefName || '')).map(p => [p.number, { title: p.title }]));
+    const ended = {};
+    for (const n of wasOpen) {
+      if (open[n]) continue;
+      try {
+        const pr = gh(['pr', 'view', String(n), '--json', 'state,title']);
+        if (pr.state !== 'OPEN') ended[n] = { state: pr.state, title: pr.title };
+      } catch { /* looked up again next poll */ }
+    }
+    return { open, ended };
   },
   agents(bin = process.env.ORCHESTRATOR_HERDR || 'herdr') {
     try {
@@ -58,7 +70,9 @@ function readRecord(file) {
       const waitingId = last(r.id, ['waiting', 'needs-owner']);
       const waiting = waitingId > last(r.id, ['report']) && db.prepare('SELECT at FROM events WHERE id = ?').get(waitingId)?.at;
       const prompt = db.prepare('SELECT MAX(at) AS at FROM prompts WHERE session_id = ?').get(r.id).at;
-      return { ...r, held: store.pendingOf(r).length, waiting: waiting && (!prompt || prompt < waiting) ? waiting : null };
+      // The orchestrator's own `resolve` logs 'resolved'; a worker's logs 'report'.
+      const byOrchestrator = last(r.id, ['resolved']) > last(r.id, ['report']);
+      return { ...r, held: store.pendingOf(r).length, byOrchestrator, waiting: waiting && (!prompt || prompt < waiting) ? waiting : null };
     });
     const asks = db.prepare("SELECT id, session_id, detail FROM events WHERE kind = 'needs-owner' ORDER BY id").all();
     return { owner: store.getOwner(db), root: store.getProjectRoot(db), sessions, asks };
@@ -69,35 +83,41 @@ function readRecord(file) {
 // lines to print and the snapshot to keep. A first poll only takes a baseline.
 function diff(prev, seen, now, { stallMs }) {
   const lines = [];
-  const next = { prs: seen.prs ?? prev.prs ?? null, sessions: {}, lastAsk: prev.lastAsk ?? 0, down: { ...prev.down } };
+  const next = { prs: prev.prs ?? null, sessions: {}, lastAsk: prev.lastAsk ?? 0, down: { ...prev.down }, noRepo: !seen.repo };
   const baseline = !prev.sessions;
-  if (seen.prs && prev.prs) {
-    const top = Math.max(0, ...Object.keys(prev.prs).map(Number));
-    for (const [n, pr] of Object.entries(seen.prs)) {
-      const was = prev.prs[n];
-      if (was ? was.state !== pr.state : Number(n) > top) lines.push(`PR #${n} ${pr.state.toLowerCase()}: ${oneLine(pr.title, 90)}`);
+  if (seen.prs) {
+    const top = prev.prs?.top ?? 0;
+    const stillOpen = Object.fromEntries(Object.entries(prev.prs?.open ?? {}).filter(([n]) => !seen.prs.ended[n]));
+    next.prs = { open: { ...stillOpen, ...seen.prs.open }, top: Math.max(top, ...Object.keys(seen.prs.open).map(Number)) };
+    if (prev.prs) {
+      for (const [n, pr] of Object.entries(seen.prs.open)) if (Number(n) > top) lines.push(`PR #${n} opened: ${oneLine(pr.title, 90)}`);
+      for (const [n, pr] of Object.entries(seen.prs.ended)) lines.push(`PR #${n} ${pr.state.toLowerCase()}: ${oneLine(pr.title, 90)}`);
     }
   }
+  if (!seen.repo && !prev.noRepo) lines.push('watch: no GitHub repository for this checkout; PR events are off (pass --repo OWNER/NAME)');
   const names = new Map(seen.record.sessions.map(r => [r.id, `S${r.id}${r.ticket ? ` ${oneLine(r.ticket, 20)}` : ''}`]));
   for (const r of seen.record.sessions) {
     const was = prev.sessions?.[r.id] ?? {};
     const name = names.get(r.id);
     const agent = seen.agents ? (r.pane_id ? seen.agents[r.pane_id] ?? 'gone' : 'gone') : was.agent;
     const idleFor = r.last_active_at ? now - Date.parse(r.last_active_at) : 0;
-    // Waiting (on a background review, another PR, or the owner) is not a stall,
-    // unless it has lasted six stall windows.
-    const waiting = r.waiting && now - Date.parse(r.waiting) < 6 * stallMs;
+    const settled = ['idle', 'done'].includes(agent);
     const s = {
       status: r.status, agent,
-      held: r.held > 0 && r.status === 'open' ? Math.min((was.held || 0) + 1, 3) : 0,
-      stalled: r.status === 'open' && ['idle', 'done'].includes(agent) && !waiting && idleFor >= stallMs,
+      // Counted only while the worker could take the prompt, so a launch or a
+      // busy worker is not news, and each time it settles again it is.
+      held: r.held > 0 && r.status === 'open' && settled ? Math.min((was.held || 0) + 1, 3) : 0,
+      // Waiting (on a background review, another PR, or the owner) is not a stall.
+      stalled: r.status === 'open' && settled && !r.waiting && idleFor >= stallMs,
     };
     next.sessions[r.id] = s;
     if (baseline || !prev.sessions[r.id]) continue;
-    if (was.status === 'open' && r.status === 'resolved') lines.push(`${name} resolved: ${oneLine(r.title, 80)}`);
+    if (was.status === 'open' && r.status === 'resolved' && !r.byOrchestrator) lines.push(`${name} resolved: ${oneLine(r.title, 80)}`);
     if (r.status !== 'open') continue;
     if (agent === 'blocked' && was.agent !== 'blocked') lines.push(`${name} is blocked on a prompt in its tab`);
-    // Held on two polls in a row: not the moment between a launch and its delivery.
+    // `stop` clears the placement, so a placed session whose agent vanished was not stopped.
+    if (agent === 'gone' && r.pane_id && was.agent && was.agent !== 'gone') lines.push(`${name}: its tab closed or its agent exited`);
+    // Held on two settled polls in a row: not the moment before a delivery.
     if (s.held === 2) lines.push(`${name} holds ${r.held} undelivered prompt(s): see status S${r.id}`);
     if (s.stalled && !was.stalled) lines.push(`${name} stalled: idle ${Math.round(idleFor / MINUTE)}m`);
   }
@@ -143,7 +163,9 @@ async function run(file, { pane, repo, once = false, intervalMs = 30_000, stallM
     const state = load(file);
     if (record) {
       const r = repo || (state.repo ??= repoOf(record.root));
-      const { lines, next } = diff(state.snapshot ?? {}, { record, repo: r, prs: sources.prs(r), agents: sources.agents() }, Date.now(), { stallMs });
+      const prev = state.snapshot ?? {};
+      const prs = sources.prs(r, Object.keys(prev.prs?.open ?? {}));
+      const { lines, next } = diff(prev, { record, repo: r, prs, agents: sources.agents() }, Date.now(), { stallMs });
       if (load(file).token !== token) return 'replaced';
       save(file, { token, repo: state.repo, snapshot: next });
       if (lines.length) {

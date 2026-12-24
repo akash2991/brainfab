@@ -37,7 +37,8 @@ export default function (pi: ExtensionAPI) {
       proc.on('exit', code => {
         if (child !== proc) return;
         child = undefined;
-        if (code) pi.sendMessage({ customType: 'orchestrator-watch', content: `[orchestrator watch] stopped: ${err.trim() || `exit ${code}`}`, display: true },
+        // 4: released or taken over, 5: replaced. Neither is news.
+        if (code && code !== 4 && code !== 5) pi.sendMessage({ customType: 'orchestrator-watch', content: `[orchestrator watch] stopped: ${err.trim() || `exit ${code}`}`, display: true },
           { triggerTurn: true, deliverAs: 'followUp' });
       });
       return { content: [{ type: 'text', text: 'Watching. You will get a message only when something changes.' }], details: {} };

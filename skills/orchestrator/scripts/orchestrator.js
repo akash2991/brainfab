@@ -46,7 +46,7 @@ const ACCEPTED = new Set(['timeout', 'agent_prompt_stalled']);
 const NOT_SENT = new Set(['agent_blocked', 'agent_not_found', 'pane_not_found', 'agent_not_ready']);
 const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS) || 330000;
 const HOOK_BUSY_MS = { claude: 1500, pi: 5000 };
-const EXIT = { error: 1, usage: 2, lock: 3 };
+const EXIT = { error: 1, usage: 2, lock: 3, released: 4, replaced: 5 };
 
 class CliError extends Error {
   constructor(message, code = EXIT.error) { super(message); this.exitCode = code; }
@@ -854,7 +854,11 @@ const commands = {
       pane: process.env.HERDR_PANE_ID, repo: opts.repo, once: !!opts.once,
       ...(opts.interval ? { intervalMs: minutes('interval') * 1000 } : {}),
       ...(opts.stall ? { stallMs: minutes('stall') * 60_000 } : {}),
-    }).catch(err => {
+    }).then(end => {
+      // Printed nothing: the project was released or taken over, or a newer
+      // watcher replaced this one. Either way, do not start it again.
+      if (end === 'released' || end === 'replaced') process.exitCode = EXIT[end];
+    }, err => {
       process.stderr.write(`orchestrator: watch stopped: ${err.message}\n`);
       process.exitCode = EXIT.error;
     });
@@ -1320,7 +1324,8 @@ Orchestrator (needs ownership; run inside Herdr):
   status S<id> [--ask]       the record, its prompts, events, and recent decisions with outcomes; --ask asks an idle worker to update it first (best effort)
   reconcile                  match the record to live Herdr tabs
   watch [--once] [--interval SECONDS] [--stall MINUTES] [--repo OWNER/NAME]
-                             print a few lines only when a PR, worker, or held prompt changes; silent otherwise
+                             print a few lines only when a PR, worker, or held prompt changes; silent otherwise.
+                             Exit 0 after an event (--once), 4 released or taken over, 5 replaced by a newer watcher
 
 Anyone:
   find [--query TEXT] [--all] [--limit N]   rank sessions against a request
