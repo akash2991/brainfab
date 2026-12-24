@@ -561,9 +561,9 @@ function pullInstall(options = {}) {
     const initialSettings = settingsScope.settingsInputs();
     assertInitialSettings(initialSettings);
     if (!dryRun) {
-      written = true;
       preflightManagedModes(targetRoot, plan);
       assertInitialSettings(initialSettings);
+      written = true;
       applyPlan(targetRoot, plan, settingsScope, installed.files);
       assertInitialSettings(initialSettings);
       applyArtifactSyncSettings(plan.settings);

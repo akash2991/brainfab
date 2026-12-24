@@ -172,6 +172,14 @@ function migrateProjectState(targetRoot, { dryRun = false } = {}) {
   const moved = moving.map(name => `${LEGACY_STATE_DIR}/${name} -> ${STATE_DIR}/${name}`);
   if (dryRun) return { action: 'moved', moved, kept, dryRun: true, message: kept.length ? orchestratorNote(kept) : undefined };
 
+  // Read and upgrade the state before anything moves, so a file that does not parse refuses with the folder in place.
+  const upgrades = [];
+  for (const [name, upgrade] of [['install-state.json', upgradeState], ['tracing.json', upgradeTracing]]) {
+    const file = path.join(legacy, name);
+    if (!lstatIfPresent(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    upgrades.push([name, text, upgrade(JSON.parse(text))]);
+  }
   const whole = kept.length === 0;
   if (whole) {
     fs.renameSync(legacy, current); // One atomic step when there is no live record to leave behind.
@@ -180,12 +188,10 @@ function migrateProjectState(targetRoot, { dryRun = false } = {}) {
     for (const name of moving) fs.renameSync(path.join(legacy, name), path.join(current, name));
   }
   const originals = new Map();
-  for (const [name, upgrade] of [['install-state.json', upgradeState], ['tracing.json', upgradeTracing]]) {
+  for (const [name, text, upgraded] of upgrades) {
     const file = path.join(current, name);
-    if (!lstatIfPresent(file)) continue;
-    const text = fs.readFileSync(file, 'utf8');
     originals.set(file, text);
-    writeJsonAtomic(file, upgrade(JSON.parse(text)));
+    writeJsonAtomic(file, upgraded);
   }
   // Puts everything back as it was, for a pull that refuses after the move and before it writes a file.
   const undo = () => {

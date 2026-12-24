@@ -73,6 +73,15 @@ test('migrateProjectState renames the folder and rewrites what it records', () =
   assert.equal(migrateProjectState(root).action, 'none', 'a second run finds nothing to do');
 });
 
+test('migrateProjectState refuses state that does not parse, with the folder where it was', () => {
+  const root = tmp();
+  write(root, '.agent-brain/install-state.json', '{ not json');
+  write(root, '.agent-brain/guard/pi.cjs', '// guard');
+  assert.throws(() => migrateProjectState(root), SyntaxError);
+  assert.equal(fs.readFileSync(path.join(root, '.agent-brain/install-state.json'), 'utf8'), '{ not json');
+  assert.equal(fs.existsSync(path.join(root, '.brainfab')), false);
+});
+
 test('migrateProjectState leaves the orchestrator record behind and says how to move it', () => {
   const root = tmp();
   write(root, '.agent-brain/install-state.json', SCHEMA_1);

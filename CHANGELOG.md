@@ -10,12 +10,12 @@ Every version of brainfab a project can install, newest first. The version is `v
   - restart agent sessions in the project, which hold the old hook paths;
   - where you put `.agent-brain/guard/bin` on `PATH` for a harness without native hooks (Codex, Gemini CLI, Hermes, OpenCode, Cursor), change it to `.brainfab/guard/bin`; until then git and gh run unguarded there, and `pull` and `status` warn;
   - approve the rewritten telemetry hooks when Codex asks;
-  - if Langfuse tracing is on, run `npx brainfab pull --langfuse` once;
+  - if Langfuse tracing is on, run `npx brainfab pull --langfuse` once on each machine that works on the project (it installs the tracing bootstrap under your home folder);
   - pin CI's `status --check` to this release, since an older CLI reports the moved install as missing.
   
   Commit the move on its own: `git revert` of that commit restores `.agent-brain/`.
-- FAC-102 — `brain-git-check.js` is now `brainfab-git-check.js`. Git hooks and copies of `templates/pr-rules.yml` made earlier still run the old name, which forwards to the new one with a warning until a major release after 7.x. Rerun `install-hooks.js` (it replaces its old hooks) and recopy the workflow.
-- FAC-102 — **Orchestrator record:** a pull leaves `.agent-brain/orchestrator.db` (and its companions) where it is, because running sessions hold it open; the orchestrator keeps reading it there. When no orchestrator, worker tab or status probe is live, `orch migrate-db` moves it to `.brainfab/`.
+- FAC-102 — `brain-git-check.js` is now `brainfab-git-check.js`. Git hooks and copies of `templates/pr-rules.yml` made earlier still run the old name, which forwards to the new one with a warning until a major release after 7.x. Rerun `install-hooks.js` (it replaces its old hooks; the new hooks also find the old checker in a worktree that has not merged the pull). Recopy the workflow in the upgrade PR or later: the new copy also runs the old checker while the base branch has only that.
+- FAC-102 — **Orchestrator record:** a pull leaves `.agent-brain/orchestrator.db` (and its companions) where it is, because running sessions hold it open; the orchestrator keeps reading it there. When no orchestrator, worker tab or status probe is live, `orch migrate-db` moves it to `.brainfab/`. A worker started with `orch new --worktree` in a worktree from before the pull opens with `/brainfab`, which that worktree lacks: merge the pull into it first.
 
 ### Deprecated
 - FAC-102 — The `agent-brain` command, the `BRAIN_*` and `AGENT_BRAIN_*` variables, and the console's `--brain` flag still work, each with a warning, and are removed in a major release after 7.x (FAC-128). Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved, because projects on earlier versions share them; brainfab keeps using them where they exist.
