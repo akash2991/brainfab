@@ -7,6 +7,7 @@ What each persona reads, and what it does not. Context is finite; every document
 | `product-manager` | the ticket, `docs/PRD.md`, `docs/ARCHITECTURE.md` | `docs/DOMAIN.md` | HLD, LLD, the coding conventions, code |
 | an engineer | the ticket, the convention skills the task needs, the `docs/` and code of what the task scopes: the whole project, one service, or several | `docs/ARCHITECTURE.md` for how the pieces connect; the contract of a service it calls but does not own | code and internals the task does not need, the project PRD in full |
 | `scout` | whatever is inside the scope given | | anything outside it |
+| `researcher` | the question and its constraints | the project files that frame the question | the project's code and internals beyond that |
 | `code-reviewer` | the diff, the ticket, the design section it implements, the review framework in its persona | the contract a change moves | unrelated services |
 | `test-engineer` | the story, its acceptance criteria, the service's test strategy | the contract under test | implementation internals it verifies from outside |
 | `security-auditor`, `web-performance-auditor` | the surface under audit and its contract | what a finding forces open | everything outside the audit |

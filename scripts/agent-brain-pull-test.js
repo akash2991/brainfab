@@ -86,7 +86,7 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
     assert.equal(fs.readFileSync(path.join(target, host, 'agents/backend-engineer.md'), 'utf8'), nativePersona(sourceBackend, harness));
   }
   const personaFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'));
-  assert.equal(personaFiles.length, 9, 'the pull fixture covers every shipped persona');
+  assert.equal(personaFiles.length, 10,'the pull fixture covers every shipped persona');
   for (const file of personaFiles) {
     const installed = fs.readFileSync(path.join(target, '.pi', 'agents', file), 'utf8');
     const toolsLine = installed.match(/^tools: (.*)$/m);

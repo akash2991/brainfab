@@ -59,6 +59,15 @@ const LABELS = {
   shell: SHELL,
   'shell (read-only)': { ...SHELL, readOnly: true },
   linear: server('linear'),
+  // Search and page reading, verified 2026-12-24. Pi 1.10.0 has no built-in
+  // web tool, so a Pi copy gets none: the persona says so and stops.
+  // `(read-only)` here, as on the shell, means the persona writes no files.
+  'web (read-only)': {
+    claude: ['WebSearch', 'WebFetch'],
+    gemini: ['google_web_search', 'web_fetch'],
+    pi: [],
+    readOnly: true,
+  },
   'linear (read)': {
     claude: LINEAR_READ.map(t => `mcp__linear__${t}`),
     gemini: LINEAR_READ.map(t => `mcp_linear_${t}`),

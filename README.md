@@ -17,7 +17,7 @@ you ──▶ /orchestrator [request]         optional: one agent that never wor
 |---|---|
 | `AGENTS.md` · `CLAUDE.md` | how to work on this repository; `CLAUDE.md` only points at `AGENTS.md` |
 | `project/` | files copied as they are to a project's root: `AGENTS.md`, the organization every agent runs under, with the installed skills and personas filled in by the build; `SOUL.md`, how every agent carries itself |
-| `agents/` | personas: root, product manager, backend, web, and mobile engineers, scout, the reviewers |
+| `agents/` | personas: root, product manager, backend, web, and mobile engineers, scout, researcher, the reviewers |
 | `skills/` | the flat skill dump, including the convention skills, each a table of rules with ids, none overridable; `manifest.json` names the ones in the brain |
 | `references/` | ticket anatomy, commit and PR anatomy, review guidelines, the development loop, the documentation map, context scope, the upstream checklists |
 | `templates/` | the documents a project fills in: ARCHITECTURE, PRD, HLD, LLD, DOMAIN, ADR, DEVELOPMENT, DEPLOYMENT, CHANGELOG, LEARNINGS |
