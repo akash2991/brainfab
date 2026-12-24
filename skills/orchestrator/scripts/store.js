@@ -335,6 +335,9 @@ function claimOwner(db, me, holderAlive) {
     const held = getOwner(db);
     if (!sameOwner(held, seen)) return { claimed: false, held, changed: true };
     if (alive) return { claimed: false, held };
+    if (held && ['pane_id', 'tab_id', 'workspace_id', 'agent_session'].every(key => held[key] === (me[key] ?? null))) {
+      return { claimed: true, tookOver: false, held };
+    }
     db.prepare(`INSERT INTO owner (id, pane_id, tab_id, workspace_id, agent_session, at) VALUES (1, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET pane_id = excluded.pane_id, tab_id = excluded.tab_id,
       workspace_id = excluded.workspace_id, agent_session = excluded.agent_session, at = excluded.at`)
@@ -411,7 +414,7 @@ function recordHookEvent(db, sessionId, event) {
 }
 
 module.exports = {
-  open, transaction, now, createSession, getSession, listSessions, updateSession,
+  loadSqlite, open, transaction, now, createSession, getSession, listSessions, updateSession,
   addEvent, recordTabTicket, assignedTabTicket, addPrompt, addDecision, setOutcome, recentDecisions, otherSuccessor,
   recentPrompts, promptCount, recentEvents, recordHookEvent,
   pendingOf, setPending, getOwner, claimOwner, releaseOwner, setProjectRoot, getProjectRoot, SCHEMA_VERSION, MIGRATIONS, setProbe,
