@@ -1,0 +1,153 @@
+'use strict';
+
+// Tests for the FAC-102 migration from the pre-3.0.0 agent-brain names to brainfab.
+
+const assert = require('assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const test = require('node:test');
+
+const {
+  upgradeState, upgradeTracing, migrateProjectState, migrateUserState, envValue, LEGACY_COMMAND_FILES,
+} = require('./lib/legacy-names');
+
+function tmp() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-legacy-'));
+}
+
+function write(root, rel, content) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, typeof content === 'string' ? content : JSON.stringify(content));
+}
+
+const read = (root, rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+
+const SCHEMA_1 = {
+  schema: 1,
+  brain: { version: '2.4.0' },
+  files: [
+    { path: '.agent-brain/CHANGELOG.md', sha256: 'a'.repeat(64), mode: '644' },
+    { path: '.agent-brain/guard/pi.cjs', sha256: 'b'.repeat(64), mode: '644' },
+    { path: 'AGENTS.md', sha256: 'c'.repeat(64), mode: '644', owned: 'd'.repeat(64) },
+    { path: '.agent-brainy/kept.md', sha256: 'e'.repeat(64), mode: '644' },
+  ],
+};
+
+test('upgradeState moves schema 1 paths and version under the new names', () => {
+  const next = upgradeState(SCHEMA_1);
+  assert.equal(next.schema, 2);
+  assert.deepEqual(next.brainfab, { version: '2.4.0' });
+  assert.equal(next.brain, undefined);
+  assert.deepEqual(next.files.map(f => f.path), ['.brainfab/CHANGELOG.md', '.brainfab/guard/pi.cjs', 'AGENTS.md', '.agent-brainy/kept.md']);
+  assert.equal(next.files[2].owned, 'd'.repeat(64));
+  assert.equal(upgradeState(next), next, 'schema 2 is returned unchanged');
+  assert.throws(() => upgradeState({ schema: 3, files: [] }), /unsupported schema 3/);
+});
+
+test('upgradeTracing rewrites only the runtime path', () => {
+  assert.deepEqual(upgradeTracing({ runtime: '.agent-brain/observability', captureMode: 'metadata-only' }),
+    { runtime: '.brainfab/observability', captureMode: 'metadata-only' });
+  assert.deepEqual(upgradeTracing({ runtime: 'runtime/langfuse' }), { runtime: 'runtime/langfuse' });
+  assert.deepEqual(upgradeTracing({ enabled: false }), { enabled: false });
+});
+
+test('migrateProjectState does nothing without the old folder', () => {
+  assert.equal(migrateProjectState(tmp()).action, 'none');
+});
+
+test('migrateProjectState renames the folder and rewrites what it records', () => {
+  const root = tmp();
+  write(root, '.agent-brain/install-state.json', SCHEMA_1);
+  write(root, '.agent-brain/tracing.json', { runtime: '.agent-brain/observability' });
+  write(root, '.agent-brain/guard/pi.cjs', '// guard');
+  const result = migrateProjectState(root);
+  assert.equal(result.action, 'moved');
+  assert.deepEqual(result.kept, []);
+  assert.equal(fs.existsSync(path.join(root, '.agent-brain')), false);
+  assert.equal(read(root, '.brainfab/install-state.json').files[1].path, '.brainfab/guard/pi.cjs');
+  assert.equal(read(root, '.brainfab/tracing.json').runtime, '.brainfab/observability');
+  assert.equal(fs.readFileSync(path.join(root, '.brainfab/guard/pi.cjs'), 'utf8'), '// guard');
+  assert.equal(migrateProjectState(root).action, 'none', 'a second run finds nothing to do');
+});
+
+test('migrateProjectState leaves the orchestrator record behind and says how to move it', () => {
+  const root = tmp();
+  write(root, '.agent-brain/install-state.json', SCHEMA_1);
+  for (const name of ['orchestrator.db', 'orchestrator.db-wal', 'orchestrator.db-shm', 'orchestrator.db.claude-settings.json']) {
+    write(root, `.agent-brain/${name}`, name);
+  }
+  const result = migrateProjectState(root);
+  assert.equal(result.action, 'moved');
+  assert.deepEqual(result.kept, ['orchestrator.db', 'orchestrator.db-shm', 'orchestrator.db-wal', 'orchestrator.db.claude-settings.json']);
+  assert.match(result.message, /migrate-db/);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.agent-brain')).sort(), result.kept);
+  assert.equal(read(root, '.brainfab/install-state.json').schema, 2);
+  const again = migrateProjectState(root);
+  assert.equal(again.action, 'db-pending');
+  assert.deepEqual(again.kept, result.kept);
+});
+
+test('migrateProjectState refuses when both folders hold state, and changes nothing', () => {
+  const root = tmp();
+  write(root, '.agent-brain/install-state.json', SCHEMA_1);
+  write(root, '.brainfab/install-state.json', { schema: 2, files: [] });
+  const result = migrateProjectState(root);
+  assert.equal(result.action, 'conflict');
+  assert.match(result.message, /install-state\.json/);
+  assert.equal(read(root, '.agent-brain/install-state.json').schema, 1);
+  assert.equal(read(root, '.brainfab/install-state.json').schema, 2);
+});
+
+test('migrateProjectState with dryRun reports the move and writes nothing', () => {
+  const root = tmp();
+  write(root, '.agent-brain/install-state.json', SCHEMA_1);
+  const result = migrateProjectState(root, { dryRun: true });
+  assert.equal(result.action, 'moved');
+  assert.deepEqual(result.moved, ['.agent-brain/install-state.json -> .brainfab/install-state.json']);
+  assert.equal(fs.existsSync(path.join(root, '.brainfab')), false);
+  assert.equal(read(root, '.agent-brain/install-state.json').schema, 1);
+});
+
+test('migrateProjectState refuses an old folder that is a symlink', () => {
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'elsewhere'));
+  fs.symlinkSync(path.join(root, 'elsewhere'), path.join(root, '.agent-brain'));
+  assert.throws(() => migrateProjectState(root), /not a directory/);
+});
+
+test('migrateUserState moves each old folder only when the new one is absent', () => {
+  const home = tmp();
+  const common = path.join(home, 'repo.git');
+  write(home, '.cache/agent-brain/bootstrap/bootstrap.js', 'x');
+  write(home, '.config/agent-brain/langfuse.json', '{}');
+  write(home, '.config/brainfab/langfuse.json', '{"current":true}');
+  write(home, '.agent-brain/port-claims.json', '{}');
+  write(home, 'repo.git/agent-brain/artifact-sync/main.json', '{}');
+  const dry = migrateUserState({ home, gitCommonDir: common, dryRun: true });
+  assert.equal(dry.moved.length, 3);
+  assert.equal(fs.existsSync(path.join(home, '.cache/brainfab')), false);
+  const result = migrateUserState({ home, gitCommonDir: common });
+  assert.equal(result.moved.length, 3);
+  assert.deepEqual(result.left, [path.join(home, '.config', 'agent-brain')]);
+  assert.equal(fs.readFileSync(path.join(home, '.cache/brainfab/bootstrap/bootstrap.js'), 'utf8'), 'x');
+  assert.ok(fs.existsSync(path.join(home, '.brainfab/port-claims.json')));
+  assert.ok(fs.existsSync(path.join(common, 'brainfab/artifact-sync/main.json')));
+  assert.equal(read(home, '.config/brainfab/langfuse.json').current, true);
+});
+
+test('envValue prefers the new name and warns once for the old one', () => {
+  const warnings = [];
+  const warn = message => warnings.push(message);
+  assert.equal(envValue('PR_MAX_LINES', { BRAINFAB_PR_MAX_LINES: '400', BRAIN_PR_MAX_LINES: '9' }, warn), '400');
+  assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
+  assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
+  assert.equal(envValue('WIP_ROOTS', {}, warn), undefined);
+  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in brainfab 4.0.0']);
+});
+
+test('every legacy command file is a /brain or /brain-status command in a harness folder', () => {
+  for (const rel of LEGACY_COMMAND_FILES) assert.match(rel, /^(\.claude\/commands|\.pi\/prompts|\.codex\/prompts|\.gemini\/commands|commands)\/brain(-status)?\.(md|toml)$/);
+  assert.equal(new Set(LEGACY_COMMAND_FILES).size, 10);
+});

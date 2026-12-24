@@ -1,0 +1,180 @@
+'use strict';
+
+// Migration code (FAC-102): the product was called agent-brain before 3.0.0 and is now brainfab.
+// This is the only module that may spell the old names. Every old name below exists to find and move what an
+// earlier install left behind, never to write it again. The whole module is removed in 4.0.0.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const STATE_DIR = '.brainfab';
+const LEGACY_STATE_DIR = '.agent-brain'; // migration: the pre-3.0.0 project state folder
+// The orchestrator's record can be open in live sessions. A pull never moves it; `orchestrator.js migrate-db` does,
+// when no session is live. These are the record's files: the database, its WAL and shared-memory files, and the
+// Claude settings the orchestrator writes beside it.
+const ORCHESTRATOR_RECORD = /^orchestrator\.db(?:-wal|-shm|-journal|\.claude-settings\.json)?$/;
+
+// Exact strings an earlier pull registered in native settings. A pull removes an entry only when it is exactly one of
+// these, the same rule the installers use for their own current entries.
+const LEGACY = Object.freeze({
+  claudeGuardCommand: 'node "$CLAUDE_PROJECT_DIR/.agent-brain/guard/claude-hook.cjs" || exit 2',
+  piGuardExtension: '../.agent-brain/guard/pi.cjs',
+  agyGuardHook: 'agent-brain-branch-guard',
+  agyArtifactSyncHook: 'agent-brain-artifact-sync',
+  piObservabilityPackages: ['../.agent-brain/observability', './.agent-brain/observability'],
+  piObservabilityExtensions: ['../.agent-brain/observability/pi.js', './.agent-brain/observability/pi.js'],
+  claudeTracingHook: 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"',
+  guardBin: '.agent-brain/guard/bin',
+  shimMarker: '# agent-brain-guard-shim',
+  bin: 'agent-brain',
+});
+
+// The /brain and /brain-status commands became /brainfab and /brainfab-status. The pull prunes these when a state
+// lists them; they are accepted as state paths for that reason only.
+const LEGACY_COMMAND_FILES = Object.freeze([
+  '.claude/commands/brain.md', '.claude/commands/brain-status.md',
+  '.pi/prompts/brain.md', '.pi/prompts/brain-status.md',
+  '.codex/prompts/brain.md', '.codex/prompts/brain-status.md',
+  '.gemini/commands/brain.toml', '.gemini/commands/brain-status.toml',
+  'commands/brain.toml', 'commands/brain-status.toml',
+]);
+
+function lstatIfPresent(file) {
+  try { return fs.lstatSync(file); }
+  catch (err) { if (err.code === 'ENOENT') return null; throw err; }
+}
+
+function readJsonFile(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function writeJsonAtomic(file, value) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  const mode = fs.statSync(file).mode & 0o777;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode });
+  fs.renameSync(tmp, file);
+}
+
+const renamePrefix = rel => (rel === LEGACY_STATE_DIR || rel.startsWith(`${LEGACY_STATE_DIR}/`))
+  ? STATE_DIR + rel.slice(LEGACY_STATE_DIR.length) : rel;
+
+// Schema 1 (`brain.version`, paths under .agent-brain/) to schema 2 (`brainfab.version`, paths under .brainfab/).
+// A schema 2 state is returned as it is.
+function upgradeState(state) {
+  if (!state || typeof state !== 'object') throw new Error('install state: expected an object');
+  if (state.schema === 2) return state;
+  if (state.schema !== 1 || !Array.isArray(state.files)) throw new Error(`install state: unsupported schema ${state.schema}`);
+  const { brain, ...rest } = state;
+  return {
+    ...rest,
+    schema: 2,
+    ...(brain ? { brainfab: brain } : {}),
+    files: state.files.map(entry => (entry && typeof entry.path === 'string' ? { ...entry, path: renamePrefix(entry.path) } : entry)),
+  };
+}
+
+function upgradeTracing(marker) {
+  if (!marker || typeof marker !== 'object' || marker.runtime === undefined) return marker;
+  return { ...marker, runtime: renamePrefix(marker.runtime) };
+}
+
+// Moves a project's .agent-brain/ to .brainfab/ and rewrites the paths recorded inside it.
+// Returns { action, moved, kept, message }:
+//   none        nothing to migrate
+//   moved       migrated; `kept` lists orchestrator record files left in .agent-brain/ for `migrate-db`
+//   db-pending  already migrated; only the orchestrator record is still in .agent-brain/
+//   conflict    both folders hold state; nothing was changed
+// With dryRun, reports what it would do and changes nothing.
+function migrateProjectState(targetRoot, { dryRun = false } = {}) {
+  const legacy = path.join(targetRoot, LEGACY_STATE_DIR);
+  const current = path.join(targetRoot, STATE_DIR);
+  const legacyStat = lstatIfPresent(legacy);
+  if (!legacyStat) return { action: 'none', moved: [], kept: [] };
+  if (legacyStat.isSymbolicLink() || !legacyStat.isDirectory()) {
+    throw new Error(`${LEGACY_STATE_DIR} is not a directory; move it aside, then pull`);
+  }
+  const entries = fs.readdirSync(legacy).sort();
+  const kept = entries.filter(name => ORCHESTRATOR_RECORD.test(name));
+  const moving = entries.filter(name => !ORCHESTRATOR_RECORD.test(name));
+  const currentStat = lstatIfPresent(current);
+  if (currentStat) {
+    if (currentStat.isSymbolicLink() || !currentStat.isDirectory()) throw new Error(`${STATE_DIR} is not a directory; move it aside, then pull`);
+    if (moving.length === 0) {
+      return { action: 'db-pending', moved: [], kept, message: orchestratorNote(kept) };
+    }
+    return {
+      action: 'conflict', moved: [], kept,
+      message: `both ${LEGACY_STATE_DIR}/ and ${STATE_DIR}/ exist; ${LEGACY_STATE_DIR}/ still holds ${moving.join(', ')}. `
+        + `Keep the one that is current, move the other aside, then pull.`,
+    };
+  }
+  const moved = moving.map(name => `${LEGACY_STATE_DIR}/${name} -> ${STATE_DIR}/${name}`);
+  if (dryRun) return { action: 'moved', moved, kept, dryRun: true, message: kept.length ? orchestratorNote(kept) : undefined };
+
+  if (kept.length === 0) {
+    fs.renameSync(legacy, current); // One atomic step when there is no live record to leave behind.
+  } else {
+    fs.mkdirSync(current, { mode: legacyStat.mode & 0o777 });
+    for (const name of moving) fs.renameSync(path.join(legacy, name), path.join(current, name));
+  }
+  const stateFile = path.join(current, 'install-state.json');
+  if (lstatIfPresent(stateFile)) writeJsonAtomic(stateFile, upgradeState(readJsonFile(stateFile)));
+  const tracingFile = path.join(current, 'tracing.json');
+  if (lstatIfPresent(tracingFile)) writeJsonAtomic(tracingFile, upgradeTracing(readJsonFile(tracingFile)));
+  return { action: 'moved', moved, kept, message: kept.length ? orchestratorNote(kept) : undefined };
+}
+
+function orchestratorNote(kept) {
+  return `the orchestrator record (${kept.join(', ')}) stays in ${LEGACY_STATE_DIR}/ until no session is live; `
+    + `then run: node .agents/skills/orchestrator/scripts/orchestrator.js migrate-db`;
+}
+
+// User-level folders an earlier version wrote, and where they live now. `gitCommonDir` adds the artifact sync's state.
+function userStatePairs(home = os.homedir(), gitCommonDir = null) {
+  const pairs = [
+    [path.join(home, '.cache', 'agent-brain'), path.join(home, '.cache', 'brainfab')],
+    [path.join(home, '.config', 'agent-brain'), path.join(home, '.config', 'brainfab')],
+    [path.join(home, '.local', 'state', 'agent-brain'), path.join(home, '.local', 'state', 'brainfab')],
+    [path.join(home, '.agent-brain'), path.join(home, '.brainfab')],
+  ];
+  if (gitCommonDir) pairs.push([path.join(gitCommonDir, 'agent-brain'), path.join(gitCommonDir, 'brainfab')]);
+  return pairs;
+}
+
+// Moves each old user-level folder to its new place when the new one does not exist yet. A folder whose new place
+// already exists is left where it is and reported: the new one is current.
+function migrateUserState({ home = os.homedir(), gitCommonDir = null, dryRun = false } = {}) {
+  const moved = [];
+  const left = [];
+  for (const [from, to] of userStatePairs(home, gitCommonDir)) {
+    const fromStat = lstatIfPresent(from);
+    if (!fromStat || fromStat.isSymbolicLink() || !fromStat.isDirectory()) continue;
+    if (lstatIfPresent(to)) { left.push(from); continue; }
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+      fs.renameSync(from, to);
+    }
+    moved.push(`${from} -> ${to}`);
+  }
+  return { moved, left };
+}
+
+// The BRAIN_* variables became BRAINFAB_*. The new name wins; the old one is read, with one warning per name, until
+// 4.0.0. `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
+const warned = new Set();
+function envValue(suffix, env = process.env, warn = message => process.stderr.write(`${message}\n`)) {
+  const current = env[`BRAINFAB_${suffix}`];
+  if (current !== undefined) return current;
+  const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-3.0.0 name
+  if (legacy !== undefined && !warned.has(suffix)) {
+    warned.add(suffix);
+    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab 4.0.0`);
+  }
+  return legacy;
+}
+
+module.exports = {
+  STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, ORCHESTRATOR_RECORD,
+  upgradeState, upgradeTracing, migrateProjectState, userStatePairs, migrateUserState, envValue,
+};
