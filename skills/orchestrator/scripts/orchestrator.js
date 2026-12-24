@@ -283,7 +283,7 @@ function runtimeName(row) {
 
 const TAB_ROLES = new Map([
   ['backend-engineer', 'Build'], ['mobile-engineer', 'Build'], ['web-engineer', 'Build'],
-  ['code-reviewer', 'Review'], ['product-manager', 'Plan'], ['scout', 'Scout'],
+  ['code-reviewer', 'Review'], ['product-manager', 'Plan'], ['scout', 'Scout'], ['researcher', 'Research'],
   ['test-engineer', 'Test'], ['security-auditor', 'Audit'], ['web-performance-auditor', 'Audit'],
 ]);
 
