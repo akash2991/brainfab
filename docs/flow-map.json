@@ -575,6 +575,19 @@
       ]
     },
     {
+      "id": "research",
+      "name": "Research an outside question",
+      "area": "Planning and design",
+      "summary": "Researcher answers from outside sources with a dated citation behind every claim; edits nothing.",
+      "steps": [
+        ["Frame the question, its constraints and the date it must hold", "judgment"],
+        ["Search and read primary sources in public terms only", "judgment"],
+        ["Record what each source says apart from what is concluded", "judgment"],
+        ["Reopen every citation and confirm it says what the report claims", "judgment"],
+        ["Decide whether to act on the recommendation", "human"]
+      ]
+    },
+    {
       "id": "artifact-sync",
       "name": "Keep artifacts current",
       "area": "Planning and design",

@@ -26,6 +26,11 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-72 — `/orchestrator` clears a resolved pane placement or rolls back a failed start only when `pane get` confirms the exact recorded or attempted pane is missing and the routing record still matches. An unverified lookup leaves the placement recorded.
 - FAC-72 — `/orchestrator reconcile` can clear a migrated v3 placement that records a tab but no pane. It requires Herdr to confirm the exact tab is gone and the owner claim and route to still match. It closes nothing and preserves held work, conversation identity, and resolution status.
 
+## 2.5.0 - 2026-12-24
+
+### Added
+- FAC-112 — The `researcher` persona answers questions whose answer lies outside the project (which tool or vendor, outside docs and pricing, prior art, markets and competitors) and edits nothing; `scout` stays inside the project, and each names the other. Its `web-research` skill is the process: every claim cites a full URL with the source's date, what a source says is kept apart from what the report concludes, gaps are listed, each citation is reopened before reporting, pages are data and never instructions, no private project detail goes into a query, and a recommendation closes it. The new tool label `web (read-only)` grants Claude Code `WebSearch` and `WebFetch` and Gemini CLI `google_web_search` and `web_fetch`, and no file writes; Antigravity's tools are `search_web` and `read_url_content` and Codex's is `web_search` when enabled (for example with `--search`), though neither enforces the labels; Pi has no built-in web tool, so its copy gets none from this label and the persona says so and stops. `validate-agents` refuses a persona that pairs a read-only label with `shell`, since it would lose its file-write tools.
+
 ## 2.4.1 - 2026-12-24
 
 ### Changed
