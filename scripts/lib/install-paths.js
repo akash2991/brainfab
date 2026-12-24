@@ -8,6 +8,17 @@ const RUNTIME_FILES = new Set(['bootstrap-claude.cjs', 'bootstrap.js', 'brain-tr
 // The branch guard (FAC-47 / FAC-49): runtime/guard in the source, .agent-brain/guard in a project.
 const GUARD_FILES = new Set(['agy-hook.cjs', 'claude-hook.cjs', 'exec-guard.cjs', 'guard.cjs', 'pi.cjs']);
 const GUARD_BIN_FILES = new Set(['git', 'gh']);
+// Factory telemetry (FAC-57): runtime/telemetry in the source, .agent-brain/telemetry in a project.
+const TELEMETRY_FILES = new Set(['collect.cjs', 'core.cjs', 'harnesses.json', 'pi.cjs', 'pi-writer.cjs', 'read.cjs', 'README.md']);
+const TELEMETRY_PATH = '.agent-brain/telemetry';
+const TELEMETRY_REGISTRY_PATH = `${TELEMETRY_PATH}/harnesses.json`;
+
+// Keep the recovery instructions in pull preflight, status, and state publication consistent.
+function telemetryRegistryRecovery(files, observedHash) {
+  const recorded = files.get(TELEMETRY_REGISTRY_PATH);
+  if (recorded ? recorded.sha256 === observedHash : ![...files.keys()].some(rel => rel.startsWith(`${TELEMETRY_PATH}/`))) return null;
+  return `Restore the matching ${TELEMETRY_REGISTRY_PATH}${recorded ? '' : ' and its original install state'} from the project's last good install, then retry. Do not delete install state or substitute the incoming registry.`;
+}
 
 // Unlike existsSync, this sees dangling symlinks and does not hide access errors.
 function lstatIfPresent(file) {
@@ -39,8 +50,10 @@ function validateManagedRelPath(rel, label = 'path') {
   const runtimeName = parts.length === 3 && RUNTIME_FILES.has(parts[2]);
   const guardName = (parts.length === 3 && GUARD_FILES.has(parts[2]))
     || (parts.length === 4 && parts[2] === 'bin' && GUARD_BIN_FILES.has(parts[3]));
+  const telemetryName = parts.length === 3 && TELEMETRY_FILES.has(parts[2]);
   const runtimeFile = (runtimeName && parts[0] === '.agent-brain' && parts[1] === 'observability')
-    || (guardName && parts[0] === '.agent-brain' && parts[1] === 'guard');
+    || (guardName && parts[0] === '.agent-brain' && parts[1] === 'guard')
+    || (telemetryName && parts[0] === '.agent-brain' && parts[1] === 'telemetry');
   // The brain's changelog is installed beside the state; a root CHANGELOG.md is the project's own and is never an install path.
   const changelogFile = rel === '.agent-brain/CHANGELOG.md';
   const sourceChangelog = rel === 'CHANGELOG.md' && ['source path', 'build path'].includes(label);
@@ -50,7 +63,7 @@ function validateManagedRelPath(rel, label = 'path') {
     throw new Error(`invalid ${label}: reserved or unsafe path: ${rel}`);
   }
   const name = '[a-z0-9]+(?:-[a-z0-9]+)*';
-  const allowed = runtimeFile || changelogFile || sourceChangelog || (['source path', 'build path'].includes(label) && parts[0] === 'runtime' && ((runtimeName && parts[1] === 'langfuse') || (guardName && parts[1] === 'guard'))) || ['AGENTS.md', 'SOUL.md', '.env.example', 'models.json', 'docs/persona-anatomy.md', 'docs/skill-anatomy.md'].includes(rel)
+  const allowed = runtimeFile || changelogFile || sourceChangelog || (['source path', 'build path'].includes(label) && parts[0] === 'runtime' && ((runtimeName && parts[1] === 'langfuse') || (guardName && parts[1] === 'guard') || (telemetryName && parts[1] === 'telemetry'))) || ['AGENTS.md', 'SOUL.md', '.env.example', 'models.json', 'docs/persona-anatomy.md', 'docs/skill-anatomy.md'].includes(rel)
     || new RegExp(`^skills/${name}/.+$`).test(rel)
     || new RegExp(`^agents/${name}\\.md$`).test(rel)
     || /^(references|templates)\/.+/.test(rel)
@@ -65,4 +78,4 @@ function validateManagedRelPath(rel, label = 'path') {
   return rel;
 }
 
-module.exports = { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath };
+module.exports = { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath, TELEMETRY_PATH, TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery };

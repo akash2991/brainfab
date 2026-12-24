@@ -9,7 +9,7 @@
   "artifacts": [
     {
       "path": "docs/flow-map.json",
-      "sources": ["skills/*/SKILL.md", "skills/*/scripts/**", "agents/*.md", "scripts/**/*.js", "runtime/**", "hooks/**", "references/**", "AGENTS.md", "project/AGENTS.md", ".claude/settings.json", ".pi/settings.json", ".agents/hooks.json", ".github/workflows/**"],
+      "sources": ["skills/*/SKILL.md", "skills/*/scripts/**", "agents/*.md", "scripts/**/*.js", "runtime/**", "hooks/**", "references/**", "AGENTS.md", "project/AGENTS.md", ".claude/settings.json", ".codex/hooks.json", ".pi/settings.json", ".agents/hooks.json", ".github/workflows/**"],
       "then": "node scripts/build-flow-map.js",
       "outputs": ["docs/flow-map.html"]
     },

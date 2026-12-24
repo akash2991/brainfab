@@ -1219,7 +1219,7 @@
           ""
         ],
         [
-          "Pull the brain into a repository, recording the version and printing the changes, and register the branch guard, artifact sync, and mapped-read freshness notes (Claude Code and Pi) in .claude/settings.json, .pi/settings.json, and .agents/hooks.json (plus `.agent-brain/guard/bin/` PATH shims)",
+          "Pull the brain into a repository, recording the version and printing the changes; register the branch guard (including PATH shims), artifact sync, mapped-read freshness notes (Claude Code and Pi), and factory telemetry. Telemetry also registers .codex/hooks.json",
           "det",
           "scripts/agent-brain.js",
           ""
@@ -1290,6 +1290,72 @@
       "area": "Brain upkeep",
       "summary": "Pi and Claude sessions in an opted-in project become Langfuse observations: bounded local state, then a flushed outbox.",
       "steps": [
+        [
+          "Resolve the Pi profile once (relative to the target, or expand tilde against the home directory); validate that profile and pass the same absolute path to all Pi subprocesses",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Refuse an apparently external Pi profile that aliases the target, even with an absent suffix; bind directly selected project-local parent directories for managed-file preflight",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Refuse plain tracing and dry-run when a known legacy Pi exporter remains in the effective personal profile; do not write an ineffective project package delta",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Reject equal, aliased or nested personal Pi and project settings roles in plain setup and bootstrap, including absent paths and unchanged custom files; bootstrap also checks the personal Claude input. Recheck consent and settings inputs after version checks and cache preparation",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Plan managed assets after native version checks, test executable-bit support before mutations on POSIX, and verify installed bytes and supported modes before recording install state",
+          "det",
+          "scripts/lib/pull-install.js",
+          ""
+        ],
+        [
+          "Prepare the private SDK and bootstrap cache from invoking release bytes without loading project modules; refuse readiness when the manifests drift",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Retain the selected Pi profile's resolved directory, ancestor identities, and absent suffix; verify placement before each package mutation and before accepting the refreshed snapshot",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Recheck the tracing marker and unaffected settings around each Pi removal or install; accept a fresh personal-profile snapshot without restoring stale bytes",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Choose the next Pi removal from the refreshed profile; proceed when no known legacy packages remain and refuse no-progress or over-limit removal attempts",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
+        [
+          "Register new project tracing hooks and write consent only after successful bootstrap reconciliation; recheck project and personal settings before each project write",
+          "det",
+          "scripts/lib/langfuse.js",
+          ""
+        ],
         [
           "Admit a checkpoint within the 2,048-file / 32 MiB adapter cap, reclaiming expired unreferenced state first",
           "det",
@@ -1423,6 +1489,284 @@
           "det",
           "runtime/langfuse/claude.cjs",
           null
+        ]
+      ]
+    },
+    {
+      "id": "factory-telemetry",
+      "name": "Factory telemetry",
+      "area": "Brain upkeep",
+      "summary": "What a session did, recorded by each harness's own hooks: no model, no instruction, nothing shown to the agent.",
+      "steps": [
+        [
+          "Before planning a write, validate the hook format, event map, optional session-start and notes fields, and merged settings; require the native Pi settings path and shutdown mapping",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Reject registry keys outside Codex 0.172.0's native event set or using Antigravity's reserved enabled flag; leave unrelated project settings alone",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Validate Codex registry SessionEnd timeout and check the generated handler alongside existing handlers before planning registration",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Preserve project hooks and Antigravity's enabled flag, migrate Claude telemetry to PostCompact, keep Codex approval indices stable, and refuse ambiguous Windows command ownership",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Reject Claude local override paths and descendants regardless of case before authoring or loading any custom harness definition",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Reject duplicate members and decoded unpaired surrogates in Codex JSON; keep valid Unicode and exact native numeric spellings",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Set onFailure to continue only for the managed Claude telemetry PermissionRequest command; leave permission decisions and other handlers unchanged",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Verify candidate collector bytes for Codex and other installation-layout hooks against command pins before reading native input; decline if verification fails",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Normalize native events to metadata; classify Git from a verified subcommand slot, count dispatch attempts only, and keep Pi's final reported tool status",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Derive checkout from session location; establish SHA-1 repository format before reading the bounded Git index for a positive main-checkout witness, retain the observed root otherwise, and omit Herdr lookup for pinned adapters and inline Pi callbacks",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Use the home-directory store unless an absolute override is set; native hooks silently skip relative overrides",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Resolve and validate Pi's native event mapping before attaching any handler; silently skip optional telemetry if the registry is missing or invalid",
+          "det",
+          "runtime/telemetry/pi.cjs",
+          ""
+        ],
+        [
+          "Select the current plain Node.js 22+ executable for the Pi writer with no inherited Node flags or environment; standalone/Bun Pi skips recording without launching a worker",
+          "det",
+          "runtime/telemetry/pi-writer.cjs",
+          ""
+        ],
+        [
+          "Preserve validated native Pi session ID spelling and hand off the absolute store and minimized events asynchronously to the ordered writer, with bounded pending work and a shutdown deadline",
+          "det",
+          "runtime/telemetry/pi-writer.cjs",
+          ""
+        ],
+        [
+          "Verify ownership, modes and current Darwin ACLs on the directory chain and opened shard; allow verified deny-only ACLs and refuse grants or inconclusive checks",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Reject unsupported stored versions and kinds before building summary rows or metrics; supported historical kinds keep their existing semantics",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Keep owner persona independent of tab fallback and tab tickets independent of Git; preserve attribution across child or sparse events and count continuations from native evidence and prefer canonical compaction completions over historical attempts",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Ignore malformed act and target lists in history without losing other event evidence or promoting partial lists to act counts or launch matches",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Group summaries by harness and native session ID; exclude shared-child activity from owner occupancy and launch evidence, and exclude child turn failures from the owner's failure count and idle boundary. Retain separate Codex child occupancy and discard ambiguous or cyclic links",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Use the inherited Claude or Codex compaction contract to preserve the process, pane occupancy and timing; discard open prompt and permission gaps on a restart without resetting measured totals",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Count Pi completions only from final settlement; report time gaps only with mapped input and settlement evidence. Successful, failed or aborted compaction drops the open gap without resetting totals or counting a failure as a completion",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Require usable native Stop mappings for continuation prompt proxies, prefer direct prompts, and start an Antigravity idle gap only when the latest Stop reports fullyIdle",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "On an owner process restart, discard open invocation and predecessor attempt evidence without resolving the old invocation or resetting measured activity",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Skip telemetry registration when safe reads or ownership checks are unsupported, while leaving base pull available",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Initialize telemetry only for commands that use it; read registries nonblocking through verified regular descriptors and read pins only when needed",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Use the recorded install manifest to require the exact bounded prior telemetry registry; refuse a missing or damaged registry, or a retired pinned declaration, before replacement. First installs and 2.x upgrades need no prior telemetry registry",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "When a registry no longer matches recorded install state, status and a pre-state-publication conflict direct the operator to restore the last good registry, not retry the pull blindly",
+          "det",
+          "scripts/lib/pull-install.js",
+          ""
+        ],
+        [
+          "Before target writes, compare the registry bytes and pinned collector and core digests used for registration with the staged managed-file plan; keep onboarding's release pins independent",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Preflight the serialized UTF-8 bytes of each successive settings write, including optional tracing, before mutating the target",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Keep the first bounded settings bytes and binding even for no-op stages, project only actual writes, and recheck expected settings before and after applying stages",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Use the same size limit for verified reads and writes; leave unchanged inputs untouched and refuse drift from the expected predecessor bytes or absence before replacement",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Reject conflicting spellings of settings parents; before dry-run success or writes, refuse managed file or install-state paths needed as settings directories, including case-folded collisions",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Bind project settings to the selected root and parent directory identities; check before creating directories, staging or replacing, allowing only installer-created directories to advance an absent binding",
+          "det",
+          "scripts/lib/native-settings.js",
+          ""
+        ],
+        [
+          "Preflight settings and runtime pins; compare linked-worktree Codex declarations read-only, skip disabled or unconsented probes, and distinguish the Node-only Pi writer probe from native delivery",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Before defining a new harness, recheck the settings predecessors and the exact source-registry bytes read; refuse a concurrent edit instead of reserving the name or overwriting the registry",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Use a known adapter/native-event payload before checking whether a tool or tool-failure map normalizes to a test act; skip incompatible maps without claiming delivery",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Check probe records for retained command text while allowing only exact fixture location metadata to contain the same words",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Bind default probe tools before spawning with a minimal environment",
+          "det",
+          "scripts/lib/telemetry-install.js",
+          ""
+        ],
+        [
+          "Stream bounded lines from each verified shard descriptor up to its observed size; skip oversized lines and distinguish absence from an unreadable shard",
+          "det",
+          "runtime/telemetry/core.cjs",
+          ""
+        ],
+        [
+          "Diagnose a relative store override instead of reporting no delivery; --target scopes the records, not the store location",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Stream only recognized stored versions and kinds, including supported historical kinds absent from today's registry; keep delivery separate from metric semantics",
+          "det",
+          "runtime/telemetry/read.cjs",
+          ""
+        ],
+        [
+          "Filter by selected harness and checkout while reading; retain only counts, session IDs, and the latest timestamp, and qualify incomplete history",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Check history without target execution; read the installed registry without needing the collector, report unattributed activity, and require an identified in-scope session for each selected harness",
+          "det",
+          "scripts/agent-brain.js",
+          ""
+        ],
+        [
+          "Trust a project's hooks in Codex, so its events start arriving",
+          "human",
+          null,
+          ""
+        ],
+        [
+          "Update the shipped telemetry guide in its versioned code PR; W12 cannot edit it",
+          "judgment",
+          null,
+          ""
         ]
       ]
     }
