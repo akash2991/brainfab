@@ -10,6 +10,7 @@
 // mailbox has a short lock budget and fails open so the worker can continue.
 
 const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const updates = require('./updates.js');
 
@@ -25,10 +26,13 @@ module.exports = function orchestratorRecorder(pi) {
   // process, not on one factory.
   const launch = env.ORCHESTRATOR_LAUNCH;
   const SEQ = Symbol.for('orchestrator.recorder.seq');
+  // Names this process's sequence, which starts again in another Pi process.
+  const RECORDER = Symbol.for('orchestrator.recorder.id');
+  globalThis[RECORDER] = globalThis[RECORDER] || randomUUID();
 
   const record = (fields) => {
     globalThis[SEQ] = (globalThis[SEQ] || 0) + 1;
-    const event = { ...fields, launch, seq: globalThis[SEQ], at: new Date().toISOString() };
+    const event = { ...fields, launch, recorder: globalThis[RECORDER], seq: globalThis[SEQ], at: new Date().toISOString() };
     try {
       const child = spawn(node, [cli, 'hook', 'pi'], { stdio: ['pipe', 'ignore', 'ignore'], detached: true, env });
       child.on('error', () => {});

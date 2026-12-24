@@ -291,6 +291,19 @@ function workerWorktree(db, given, hint = 'report your own worktree, and create 
   return tree.top;
 }
 
+// An assignment's checkout belongs to the project's repository and to no other
+// open session: two workers must not edit one tree at once.
+function assignedWorktree(db, given, parent) {
+  const top = workerWorktree(db, given, 'assign a linked worktree, or omit --worktree and let the worker create its own');
+  const root = store.getProjectRoot(db);
+  const commonDir = dir => { try { return realPath(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], dir)); } catch { return null; } };
+  const project = root ? commonDir(root) : null;
+  if (project && commonDir(top) !== project) throw usageError(`${top} is a worktree of another repository, not of ${root}`);
+  const holder = store.listSessions(db).find(r => r.status === 'open' && r.worktree === top && r.id !== parent?.id);
+  if (holder) throw usageError(`${top} is already assigned to open session S${holder.id}`);
+  return top;
+}
+
 function requireReportingLaunch(row) {
   const token = process.env.ORCHESTRATOR_LAUNCH;
   if (!token || Number(process.env.ORCHESTRATOR_SESSION) !== row.id || token !== row.launch_token ||
@@ -1080,27 +1093,36 @@ function reconcileTabOnly(db, row, owner) {
 // present. Reconcile placements; never close a resolved pane or replace its
 // recorded placement with one the user opened by hand.
 // An explicitly bound final deliverable, not a branch name or the latest PR.
+// Only an explicit reopen drops it; restoring a parent after a failed launch keeps it.
+const NO_BINDING = { completion_pr: null, completion_claim: null, completion_bound_at: null };
 const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d*$/;
 
-function prMerged(url) {
+// When GitHub says that exact PR merged, or null. GitHub's owner and repository
+// names are case-insensitive, and gh returns the canonical spelling.
+function prMergedAt(url) {
   try {
     const pr = JSON.parse(execFileSync('gh', ['pr', 'view', url, '--json', 'url,state,mergedAt'], {
       encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GH_PROMPT_DISABLED: '1' },
     }));
-    return pr?.url === url && pr.state === 'MERGED' && Number.isFinite(Date.parse(pr.mergedAt));
-  } catch { return false; } // offline, unauthorized or unknown: keep the binding and check again later
+    const at = Date.parse(pr?.mergedAt);
+    return typeof pr?.url === 'string' && pr.url.toLowerCase() === url.toLowerCase() && pr.state === 'MERGED' && Number.isFinite(at) ? at : null;
+  } catch { return null; } // offline, unauthorized or unknown: keep the binding and check again later
 }
 
 // GitHub is asked outside the write lock; the completion fence runs inside it.
 // A merge finishes the assignment only if nothing routed since the bound
-// receipt is outstanding, as for report --resolved.
+// receipt is outstanding, as for report --resolved. A merge from before the
+// binding is some other work's and never counts.
 function verifyCompletion(db, row, owner) {
-  if (row.status !== 'open' || !row.completion_pr || !prMerged(row.completion_pr)) return null;
+  if (row.status !== 'open' || !row.completion_pr) return null;
+  const mergedAt = prMergedAt(row.completion_pr);
+  if (mergedAt === null || !(mergedAt >= Date.parse(row.completion_bound_at))) return null;
   return store.transaction(db, () => {
     if (!store.sameOwner(store.getOwner(db), owner)) return null;
     const current = store.getSession(db, row.id);
     if (!current || current.status !== 'open' || current.succession !== row.succession ||
-        current.completion_pr !== row.completion_pr || current.completion_claim !== row.completion_claim) return null;
+        current.completion_pr !== row.completion_pr || current.completion_claim !== row.completion_claim ||
+        current.completion_bound_at !== row.completion_bound_at) return null;
     if (store.hasAdditionalWork(current, current.completion_claim ?? undefined)) return 'deferred';
     store.updateSession(db, row.id, { status: 'resolved', resolved_at: store.now() });
     store.addEvent(db, row.id, 'merge-verified', row.completion_pr);
@@ -1192,6 +1214,8 @@ const commands = {
         open_sessions: open.length,
         live_tabs: open.filter(r => r.pane_id).length,
         reconciled: changes.skipped ? `skipped (${changes.skipped})` : `${changes.closed.length} closed, ${changes.adopted.length} adopted`,
+        ...(changes.merge_verified ? { merge_verified: changes.merge_verified.join(', ') } : {}),
+        ...(changes.merge_deferred ? { merge_deferred: changes.merge_deferred.join(', ') } : {}),
         ...(changes.unchecked ? { reconcile_unchecked: changes.unchecked.join('; ') } : {}),
       }, opts);
       if (!opts.json && open.length) print(`\n${candidates(db, { limit: 10 }).map(c => describe(c, file)).join('\n\n')}`, opts);
@@ -1255,11 +1279,14 @@ const commands = {
       const owner = requireOwner(db);
       if (opts.worktree !== undefined && opts.cwd !== undefined) throw usageError('pass --worktree or --cwd, not both');
       // An assigned checkout is recorded with the ticket before the worker starts.
-      const worktree = opts.worktree !== undefined ? workerWorktree(db, opts.worktree, 'assign a linked worktree, or omit --worktree and let the worker create its own') : null;
+      const from = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
+      const worktree = opts.worktree !== undefined ? assignedWorktree(db, opts.worktree, from) : null;
       const cwd = worktree || path.resolve(opts.cwd || projectRoot());
       const { row, prompts } = store.transaction(db, () => {
         if (!store.sameOwner(store.getOwner(db), owner)) throw new CliError(ownerChanged, EXIT.lock);
         const parent = opts.from ? getRow(db, sessionArg({ _: [opts.from] })) : null;
+        const holder = worktree && store.listSessions(db).find(r => r.status === 'open' && r.worktree === worktree && r.id !== parent?.id);
+        if (holder) throw usageError(`${worktree} is already assigned to open session S${holder.id}`);
         const id = store.createSession(db, {
           title,
           intent: (opts.intent || request).trim(),
@@ -1695,7 +1722,7 @@ const commands = {
       store.transaction(db, () => {
         requireOwner(db);
         getRow(db, id);
-        store.updateSession(db, id, { status: 'open', resolved_at: null });
+        store.updateSession(db, id, { status: 'open', resolved_at: null, ...NO_BINDING });
       }, 'reopen');
       logEvent(db, id, 'reopened', opts.reason || 'orchestrator');
       print({ session: `S${id}`, status: 'open' }, opts);
@@ -1735,7 +1762,7 @@ const commands = {
         if (opts.resolved || opts.open) throw usageError('--finish-on-merge, --resolved and --open are exclusive');
         if (!PR_URL.test(finish)) throw usageError('--finish-on-merge needs the final https://github.com/OWNER/REPO/pull/NUMBER');
         // The receipt names the work the merge finishes; later routed work keeps it open.
-        Object.assign(fields, { completion_pr: finish, completion_claim: opts['prompt-claim'] ?? null });
+        Object.assign(fields, { completion_pr: finish, completion_claim: opts['prompt-claim'] ?? null, completion_bound_at: store.now() });
       }
       if (!Object.keys(fields).length && !opts.resolved && !opts.open) {
         throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --finish-on-merge, --resolved, or --open');
@@ -1746,9 +1773,9 @@ const commands = {
         const row = getRow(db, id);
         if (opts.resolved || opts.open || finish !== undefined) requireReportingLaunch(row);
         if (finish !== undefined && row.status !== 'open') throw new CliError(`S${id} is ${row.status}: only an open assignment binds a final PR`);
-        const deferred = !!opts.resolved && store.hasAdditionalWork(row, opts['prompt-claim']);
+        const deferred = (!!opts.resolved || finish !== undefined) && store.hasAdditionalWork(row, opts['prompt-claim']);
         if (opts.resolved && !deferred) Object.assign(fields, { status: 'resolved', resolved_at: store.now() });
-        if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null });
+        if (opts.open) Object.assign(fields, { status: 'open', resolved_at: null, ...NO_BINDING });
         store.updateSession(db, id, { ...fields, last_active_at: store.now() });
         if (row.parent_id && fields.ticket) store.recordTabTicket(db, id, fields.ticket);
         return { updated: store.getSession(db, id), deferred };
@@ -1756,7 +1783,8 @@ const commands = {
       const recorded = Object.keys(fields).filter(k => k !== 'summary_at');
       logEvent(db, id, 'report', recorded.join(','));
       print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: recorded.join(', '),
-        ...(deferred ? { completion: 'deferred', note: 'Work is held, delivery is unconfirmed, or the report does not cover the latest routed work. ' +
+        ...(deferred ? { completion: 'deferred', note: `${finish !== undefined ? 'The binding is saved, but its merge would not resolve the session yet: ' : ''}` +
+          'Work is held, delivery is unconfirmed, or the report does not cover the latest routed work. ' +
           'Do not replay it. After all work is accounted for and answered, report with the latest work receipt, or ask the orchestrator to verify and resolve if the receipt is unavailable.' } : {}),
       }, opts);
     });

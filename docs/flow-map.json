@@ -1033,7 +1033,7 @@
           ""
         ],
         [
-          "Record every worker prompt, compaction, and /clear once per launch and recorder sequence; fill a missing Pi path from Herdr only for the matching launch and conversation",
+          "Record every worker prompt, compaction, and /clear once per launch, recorder process and sequence; fill a missing Pi path from Herdr only for the matching launch and conversation",
           "det",
           "skills/orchestrator/scripts/store.js",
           ""
@@ -1069,7 +1069,7 @@
           ""
         ],
         [
-          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR is merged, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Reopening clears the binding",
+          "Bind one final GitHub PR from the current worker launch with its work receipt. At start and reconcile, ask gh whether that exact PR merged after the binding, outside the write lock; under it, resolve only an unchanged open session with no work outstanding after the bound receipt. Only reopen and report --open clear the binding",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

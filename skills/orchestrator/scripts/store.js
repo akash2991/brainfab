@@ -140,20 +140,23 @@ ALTER TABLE sessions ADD COLUMN work_receipt_required INTEGER NOT NULL DEFAULT 0
 -- A drained legacy queue tells us nothing about work already submitted.
 UPDATE sessions SET work_receipt_required = 1 WHERE launches > 0 OR launch_token IS NOT NULL;
 `, `
--- The one GitHub merge that finishes an assignment, and the work receipt the
--- worker gave when it bound it. Reopening clears both.
+-- The one GitHub merge that finishes an assignment, the work receipt the
+-- worker gave when it bound it, and when it bound it: an earlier merge never
+-- counts. Reopening clears all three.
 ALTER TABLE sessions ADD COLUMN completion_pr TEXT;
 ALTER TABLE sessions ADD COLUMN completion_claim TEXT;
--- Each recorder event once per launch: Pi numbers its events per process.
-CREATE TABLE recorder_receipts (session_id INTEGER NOT NULL, launch TEXT NOT NULL, seq INTEGER NOT NULL,
-  PRIMARY KEY (session_id, launch, seq));
+ALTER TABLE sessions ADD COLUMN completion_bound_at TEXT;
+-- Each recorder event once: Pi numbers its events per recorder process, and
+-- several processes can share one launch's tab.
+CREATE TABLE recorder_receipts (session_id INTEGER NOT NULL, launch TEXT NOT NULL, recorder TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY (session_id, launch, recorder, seq));
 `];
 
 const UPDATABLE = new Set([
   'title', 'intent', 'summary', 'status', 'model', 'effort', 'persona', 'ticket', 'native_session_id',
   'transcript_path', 'cwd', 'tab_id', 'pane_id', 'agent_name', 'last_active_at', 'resolved_at',
   'last_compacted_at', 'launches', 'identity_seq', 'launch_token', 'launch_pane_id', 'summary_at', 'pending', 'parent_generation', 'worktree',
-  'completion_pr', 'completion_claim',
+  'completion_pr', 'completion_claim', 'completion_bound_at',
 ]);
 
 const ROUTING_FIELDS = [
@@ -258,7 +261,7 @@ function updateSession(db, id, fields) {
   for (const key of keys) if (!UPDATABLE.has(key)) throw new Error(`not an updatable session field: ${key}`);
   if (!keys.length) return;
   const sets = keys.map(k => `${k} = ?`);
-  if (fields.status === 'open') sets.push('succession = succession + 1', 'completion_pr = NULL', 'completion_claim = NULL');
+  if (fields.status === 'open') sets.push('succession = succession + 1');
   const values = keys.map(k => fields[k] ?? null);
   if (keys.includes('pending')) sets.push('pending_rev = pending_rev + 1');
   if (keys.some(k => ROUTING_FIELDS.includes(k))) sets.push('routing_rev = routing_rev + 1');
@@ -584,18 +587,20 @@ function releaseOwner(db, owner) {
 // session's current one (`launch`, a token never reused, so a failed launch's
 // late writer cannot pass for its retry), or a start older than the last one
 // applied (`seq`, from Pi's independent writers), does not change them. Prompts are
-// always kept; they are what the user said.
+// kept, as what the user said; an event a recorder process sends again for the
+// current launch (same recorder id and sequence) is applied once.
 function recordHookEvent(db, sessionId, event) {
   return transaction(db, () => {
     const row = getSession(db, sessionId);
     if (!row) return false;
     const at = now();
     const current = event.launch == null || String(event.launch) === String(row.launch_token);
-    // A replayed event of this launch is recorded once. Events without a launch
-    // and sequence cannot be told apart by text or time, so they are kept.
+    // A replayed event of this launch and recorder process is recorded once.
+    // Events without a launch, recorder id and sequence cannot be told apart by
+    // text or time, so they are kept.
     const seq = Number(event.seq);
-    if (event.launch != null && current && Number.isSafeInteger(seq) && seq > 0 &&
-        !db.prepare('INSERT OR IGNORE INTO recorder_receipts VALUES (?, ?, ?)').run(row.id, String(event.launch), seq).changes) {
+    if (event.launch != null && current && typeof event.recorder === 'string' && event.recorder && Number.isSafeInteger(seq) && seq > 0 &&
+        !db.prepare('INSERT OR IGNORE INTO recorder_receipts VALUES (?, ?, ?, ?)').run(row.id, String(event.launch), event.recorder, seq).changes) {
       return false;
     }
     switch (event.kind) {
