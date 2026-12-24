@@ -549,7 +549,7 @@ function normalize(harness, payload, entry = nativeRegistry().harnesses[harness]
 }
 
 function storeDir(env = process.env) {
-  // migration (FAC-102): AGENT_BRAIN_TELEMETRY_DIR was the pre-7.0.0 name, read until 8.0.0.
+  // migration (FAC-102): AGENT_BRAIN_TELEMETRY_DIR was the pre-7.0.0 name, read until a major release after 7.x.
   const override = env.BRAINFAB_TELEMETRY_DIR ?? env.AGENT_BRAIN_TELEMETRY_DIR;
   if (!override) {
     // FAC-102: shared with projects still on an earlier version, so never moved: the new store when it exists, otherwise the pre-7.0.0 one when

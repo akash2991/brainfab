@@ -94,7 +94,7 @@ function shellQuote(value) {
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
 const SHIM_MARKER = '# brainfab-guard-shim';
-const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in 8.0.0
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in a major release after 7.x
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -154,7 +154,7 @@ function repoKey(root) {
 }
 
 // migration (FAC-102): before 7.0.0 these files were brain-env-*. A repository whose ledger still has the old name keeps
-// both old names, so an earlier checkout and a current one read the same ledger and take the same lock. Removed in 8.0.0.
+// both old names, so an earlier checkout and a current one read the same ledger and take the same lock. Removed in a major release after 7.x.
 function envFilePrefix(common) {
   const current = path.join(common, 'brainfab-env-ledger.json');
   return fs.existsSync(current) || !fs.existsSync(path.join(common, 'brain-env-ledger.json')) ? 'brainfab-env' : 'brain-env';
@@ -362,7 +362,7 @@ function adminDir(root, worktree) {
 // the directory exists, the checkout there points back to that same registration.
 const MARK = 'brainfab-env-mark';
 const LOCK_PREFIX = 'brainfab-env:';
-// migration (FAC-102): a registration an earlier spawn made carries these names. Removed in 8.0.0.
+// migration (FAC-102): a registration an earlier spawn made carries these names. Removed in a major release after 7.x.
 const LEGACY_MARK = 'brain-env-mark';
 const LEGACY_LOCK_PREFIX = 'brain-env:';
 

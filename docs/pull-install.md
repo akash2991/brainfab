@@ -25,7 +25,7 @@ Before 7.0.0, brainfab was published as agent-brain: its state was in `.agent-br
 - `/brain` and `/brain-status` are removed; `/brainfab` and `/brainfab-status` replace them. The template's line naming them in `## This project` is updated; the rest of that section is untouched.
 - The orchestrator's record (`orchestrator.db` and its companions) stays in `.agent-brain/`, because running sessions hold it open, and is still found there. When no orchestrator or worker is running, move it with the orchestrator skill's `migrate-db` (`node .claude/skills/orchestrator/scripts/orchestrator.js migrate-db`, or the `.agents/skills/` copy); it refuses while the project has an owner or a session with a tab.
 - Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved: projects still on an earlier version share them. brainfab keeps using them where they exist.
-- `agent-brain` still runs brainfab, and the old variables still work, each with a warning, until 8.0.0.
+- `agent-brain` still runs brainfab, and the old variables still work, each with a warning, until a major release after 7.x.
 
 <!-- FAC-102 -->
 

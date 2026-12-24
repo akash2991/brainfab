@@ -54,7 +54,7 @@ const HARNESSES = {
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
 const SHIM_MARKER = '# brainfab-guard-shim';
-const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in 8.0.0
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): an earlier shim, removed in a major release after 7.x
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -168,7 +168,7 @@ function safeName(branch) {
 
 function stateDir(root) {
   const common = path.resolve(root, git(['rev-parse', '--git-common-dir'], root));
-  // migration (FAC-102): state an earlier sync wrote stays where it is while only that folder exists. Removed in 8.0.0.
+  // migration (FAC-102): state an earlier sync wrote stays where it is while only that folder exists. Removed in a major release after 7.x.
   const current = path.join(common, 'brainfab', 'artifact-sync');
   const legacy = path.join(common, 'agent-brain', 'artifact-sync');
   return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;

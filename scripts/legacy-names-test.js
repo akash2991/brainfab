@@ -132,8 +132,8 @@ test('userPath prefers the new location, then an existing old one', () => {
 
 test('legacyEnvWarnings names each old variable that is set', () => {
   assert.deepEqual(legacyEnvWarnings({ BRAIN_TRACING_ENABLED: 'false', AGENT_BRAIN_TELEMETRY: 'off', BRAINFAB_PR_MAX_LINES: '1' }), [
-    'BRAIN_TRACING_ENABLED is now BRAINFAB_TRACING_ENABLED; the old name stops working in brainfab 8.0.0',
-    'AGENT_BRAIN_TELEMETRY is now BRAINFAB_TELEMETRY; the old name stops working in brainfab 8.0.0',
+    'BRAIN_TRACING_ENABLED is now BRAINFAB_TRACING_ENABLED; the old name stops working in a major release after 7.x',
+    'AGENT_BRAIN_TELEMETRY is now BRAINFAB_TELEMETRY; the old name stops working in a major release after 7.x',
   ]);
 });
 
@@ -144,7 +144,7 @@ test('envValue prefers the new name and warns once for the old one', () => {
   assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
   assert.equal(envValue('PR_MAX_FILES', { BRAIN_PR_MAX_FILES: '12' }, warn), '12');
   assert.equal(envValue('WIP_ROOTS', {}, warn), undefined);
-  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in brainfab 8.0.0']);
+  assert.deepEqual(warnings, ['BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in a major release after 7.x']);
 });
 
 test('every legacy command file is a /brain or /brain-status command in a harness folder', () => {

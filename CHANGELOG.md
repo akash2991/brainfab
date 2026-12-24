@@ -13,11 +13,11 @@ Every version of brainfab a project can install, newest first. The version is `v
   - pin CI's `status --check` to this release, since an older CLI reports the moved install as missing.
   
   Commit the move on its own: `git revert` of that commit restores `.agent-brain/`.
-- FAC-102 — `brain-git-check.js` is now `brainfab-git-check.js`. Git hooks and copies of `templates/pr-rules.yml` made earlier still run the old name, which forwards to the new one with a warning until 8.0.0. Rerun `install-hooks.js` (it replaces its old hooks) and recopy the workflow.
+- FAC-102 — `brain-git-check.js` is now `brainfab-git-check.js`. Git hooks and copies of `templates/pr-rules.yml` made earlier still run the old name, which forwards to the new one with a warning until a major release after 7.x. Rerun `install-hooks.js` (it replaces its old hooks) and recopy the workflow.
 - FAC-102 — **Orchestrator record:** a pull leaves `.agent-brain/orchestrator.db` (and its companions) where it is, because running sessions hold it open; the orchestrator keeps reading it there. When no orchestrator, worker tab or status probe is live, `orch migrate-db` moves it to `.brainfab/`.
 
 ### Deprecated
-- FAC-102 — The `agent-brain` command, the `BRAIN_*` and `AGENT_BRAIN_*` variables, and the console's `--brain` flag still work, each with a warning, and are removed in 8.0.0 (FAC-128). Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved, because projects on earlier versions share them; brainfab keeps using them where they exist.
+- FAC-102 — The `agent-brain` command, the `BRAIN_*` and `AGENT_BRAIN_*` variables, and the console's `--brain` flag still work, each with a warning, and are removed in a major release after 7.x (FAC-128). Files outside the project (`~/.cache/agent-brain`, `~/.local/state/agent-brain`, `~/.config/agent-brain`) are not moved, because projects on earlier versions share them; brainfab keeps using them where they exist.
 
 ### Added
 - FAC-102 — `node scripts/validate-names.js` fails a change that uses another name for brainfab outside its listed exceptions (the upstream credit, released changelog sections, the Langfuse tracer names and launch ids kept on the owner's hold, `infra/` until FAC-127, and migration code citing FAC-102).

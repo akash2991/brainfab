@@ -4,7 +4,7 @@
 // Migration code (FAC-102): brainfab-git-check.js was named brain-git-check.js before 7.0.0. Git hooks written
 // by install-hooks.js then, and the pr-rules workflow copied from templates/pr-rules.yml then, still run this name:
 // the hooks from the installed skill, the workflow from a copy in $RUNNER_TEMP taken from the base branch. This runs
-// the real check either way, and is removed in 8.0.0; rerun install-hooks.js and recopy the workflow before then.
+// the real check either way, and is removed in a major release after 7.x; rerun install-hooks.js and recopy the workflow before then.
 
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');

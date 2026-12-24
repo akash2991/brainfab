@@ -33,8 +33,8 @@ const EXEMPT_FILES = [
   /^scripts\/lib\/legacy-names\.js$/,          // the migration itself
   /^scripts\/legacy-names-test\.js$/,
   /^scripts\/brainfab-migration-test\.js$/,    // installs the old releases and checks the move
-  /^skills\/git-workflow-and-versioning\/scripts\/brain-git-check\.js$/, // the old checker name, kept until 8.0.0
-  /^scripts\/legacy-agent-brain\.js$/,         // the old command, kept until 8.0.0
+  /^skills\/git-workflow-and-versioning\/scripts\/brain-git-check\.js$/, // the old checker name, kept until the major after 7.x
+  /^scripts\/legacy-agent-brain\.js$/,         // the old command, kept until the major after 7.x
   /^scripts\/validate-names(-test)?\.js$/,     // this check
 ];
 

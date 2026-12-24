@@ -2,7 +2,7 @@
 
 // Migration code (FAC-102): the product was called agent-brain before 7.0.0 and is now brainfab.
 // This is the only module that may spell the old names. Every old name below exists to find and move what an
-// earlier install left behind, never to write it again. The whole module is removed in 8.0.0.
+// earlier install left behind, never to write it again. The whole module is removed in a major release after 7.x.
 
 const fs = require('fs');
 const path = require('path');
@@ -210,7 +210,7 @@ const LEGACY_ENV_NAMES = Object.freeze({
 // One line per old name that is set, for the CLI to print.
 function legacyEnvWarnings(env = process.env) {
   return Object.entries(LEGACY_ENV_NAMES).filter(([old]) => env[old] !== undefined)
-    .map(([old, now]) => `${old} is now ${now}; the old name stops working in brainfab 8.0.0`);
+    .map(([old, now]) => `${old} is now ${now}; the old name stops working in a major release after 7.x`);
 }
 
 const warned = new Set();
@@ -220,7 +220,7 @@ function envValue(suffix, env = process.env, warn = message => process.stderr.wr
   const legacy = env[`BRAIN_${suffix}`]; // migration: the pre-7.0.0 name
   if (legacy !== undefined && !warned.has(suffix)) {
     warned.add(suffix);
-    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in brainfab 8.0.0`);
+    warn(`BRAIN_${suffix} is now BRAINFAB_${suffix}; the old name stops working in a major release after 7.x`);
   }
   return legacy;
 }
