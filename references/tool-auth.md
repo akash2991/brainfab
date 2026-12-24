@@ -1,13 +1,13 @@
 # Tool Authentication for Linear and GitHub
 
-Every persona reaches Linear and GitHub through an MCP server or a CLI. Credentials are never in the repository: they come from a CLI login, an OAuth store, or environment variables on the machine running the agent. The `linear` and `github` skills each carry the server entry in an `mcp.json`; copy it into your tool's config with that tool's own variable syntax. Tools that only have a global config get the snippet below.
+Every persona reaches Linear and GitHub through an MCP server or a CLI. Credentials are never in the repository: they come from a CLI login, an OAuth store, or environment variables on the machine running the agent. The server entries are below. For Claude Code and Pi, copy them as they are. Other tools understand neither command-based key, so build `Authorization: Bearer <token>` from `GITHUB_PAT` in that tool's own variable syntax (the per-tool table). Tools that only have a global config get the snippets below.
 
 ## Servers and credentials
 
 | Server | URL | Auth |
 |---|---|---|
 | Linear | `https://mcp.linear.app/mcp` | OAuth on first use (browser prompt); no variable needed. Headless fallback: `LINEAR_API_KEY` against the GraphQL API |
-| GitHub | `https://api.githubcopilot.com/mcp/` | `Authorization: Bearer <token>`. Default: the `gh` CLI login, read when the server connects (`gh auth token`), so no token is stored in a file or the environment. Fallback for tools that cannot run a command: `$GITHUB_PAT`, a fine-grained token with `contents`, `pull_requests`, `metadata`, `actions:read` (add `issues` if used) |
+| GitHub | `https://api.githubcopilot.com/mcp/` | `Authorization: Bearer <token>`. Default: the `gh` CLI login, read when the server connects (`gh auth token`), so no token is stored in a file or the environment. The MCP server then has the scopes and the account of that login: check them with `gh auth status`. `gh auth switch` changes the account the server uses. Fallback, for tools that cannot run a command or when narrower access or a fixed identity is needed: `$GITHUB_PAT`, a fine-grained token with `contents`, `pull_requests`, `metadata`, `actions:read` (add `issues` if used) |
 
 Set once per machine: `gh auth login` for GitHub. Only the fallbacks need variables, for example in the shell profile:
 
@@ -18,14 +18,34 @@ export LINEAR_API_KEY=lin_api_...   # only for CLI/API fallbacks
 
 An empty variable is not a missing one: `Bearer ${GITHUB_PAT}` with `GITHUB_PAT` unset sends `Bearer ` and the server answers 400 "Authorization header is badly formatted".
 
-A project's `.mcp.json` is local and stays out of git, so a worktree does not have it. An agent that works in worktrees also needs the servers in its tool's user-level config (Pi: `~/.pi/agent/mcp.json`; Claude Code: `claude mcp add --scope user`).
+### GitHub entry for Claude Code and Pi
+
+One entry serves both. Claude Code runs `headersHelper` and ignores `auth` and `bearerToken`. Pi (`pi-mcp-adapter`) runs the `!` command in `bearerToken` when it connects and ignores `headersHelper`. Neither stores the token.
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headersHelper": "t=$(gh auth token) && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\"",
+      "auth": "bearer",
+      "bearerToken": "!gh auth token"
+    }
+  }
+}
+```
+
+If `gh` is missing or logged out, the server does not connect: Pi reports that the command failed, and Claude Code reports that the `headersHelper` returned no valid value. Run `gh auth login`, or use the `GITHUB_PAT` form for that tool.
+
+If a project gitignores `.mcp.json`, a worktree does not have it. An agent that works in worktrees then also needs the servers in its tool's user-level config: in Pi, the `mcpServers` entries above in `~/.pi/agent/mcp.json`; in Claude Code, `claude mcp add-json --scope user github '<the github entry above>'` (`claude mcp add` takes only static headers).
 
 ## Per tool
 
 | Tool | Repo-level file | Variable syntax | Notes |
 |---|---|---|---|
-| Claude Code | `.mcp.json` | `headersHelper` (gh token), or `${GITHUB_PAT}` | The `github` skill's `mcp.json` entry works as it is: Claude Code runs `headersHelper` and ignores Pi's `bearerToken` |
-| Pi (`pi-mcp-adapter`) | `.mcp.json`, read from the project | `"bearerToken": "!gh auth token"`, or `${GITHUB_PAT}` | The same entry: the adapter runs the `!` command at connect time and ignores `headersHelper`. Linear needs `"auth": "oauth"` or the adapter does not start the OAuth flow; the build writes it, and Claude Code accepts the key |
+| Claude Code | `.mcp.json` | `headersHelper` (gh token), or `${GITHUB_PAT}` | The GitHub entry above works as it is |
+| Pi (`pi-mcp-adapter`) | `.mcp.json`, read from the project | `"bearerToken": "!gh auth token"`, or `${GITHUB_PAT}` | The GitHub entry above works as it is. Linear needs `"auth": "oauth"` or the adapter does not start the OAuth flow; the build writes it, and Claude Code accepts the key |
 | Cursor | `.cursor/mcp.json` | `${env:GITHUB_PAT}` | Enable the servers in Settings → MCP after opening the repo |
 | Gemini CLI | `.gemini/settings.json` | `$GITHUB_PAT` | `httpUrl` form; or `gemini mcp add --transport http github <url> --header ...` |
 | OpenCode | `opencode.json` | `{env:GITHUB_PAT}` | `type: remote` servers |

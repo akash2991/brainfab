@@ -3,7 +3,7 @@
     "github": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",
-      "headersHelper": "printf '{\"Authorization\":\"Bearer %s\"}' \"$(gh auth token)\"",
+      "headersHelper": "t=$(gh auth token) && [ -n \"$t\" ] && printf '{\"Authorization\":\"Bearer %s\"}' \"$t\"",
       "auth": "bearer",
       "bearerToken": "!gh auth token"
     }
