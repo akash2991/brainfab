@@ -1095,17 +1095,17 @@
       ]
     },
     {
-      "id": "orchestrate-updates",
-      "name": "Post scheduled orchestrator chat updates",
+      "id": "orchestrate-watch",
+      "name": "Wake the orchestrator only on a change",
       "area": "Brain upkeep",
-      "summary": "An approved Sheprd heartbeat gates the project's configurable interval (default 10m). It posts one bounded entry to the bound Pi conversation without starting a turn.",
+      "summary": "A watcher polls the record, Herdr and GitHub and prints a few lines only when a PR, a worker or a held prompt changed. Nothing changed means no output, no wake and no model call.",
       "steps": [
-        ["Bind the exact Pi owner session and prepare its local Sheprd plan", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
-        ["Review the checked plan, approve it on the intended host, and ask to resume", "human", null, ""],
-        ["Gate each pulse on pause, interval and one pending digest", "det", "skills/orchestrator/scripts/updates.js", ""],
-        ["When idle and still the same owner, claim the pulse and post one chat entry; only after it posts, offer one passive check-in per eligible worker", "det", "skills/orchestrator/scripts/pi-updates.ts", ""],
-        ["Surface a request only on a worker's natural turn via the Pi recorder or Claude hook", "det", "skills/orchestrator/scripts/updates.js", ""],
-        ["Report progress and already received delegated updates; mark missing replies without polling", "judgment", null, ""]
+        ["Start the watcher after start: a background orch watch --once (Claude, re-armed after each wake) or the orchestrator_watch tool (Pi)", "judgment", null, ""],
+        ["Poll every 30s; diff against the snapshot kept beside the record; keep a failing source's last state", "det", "skills/orchestrator/scripts/watch.js", ""],
+        ["Report --waiting or --needs-owner before going idle on a review, another PR, or the owner", "judgment", null, ""],
+        ["Print PR opened/merged/closed (artifact PRs left out), resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
+        ["Turn each Pi event into one message that starts a turn", "det", "skills/orchestrator/scripts/pi-watch.ts", ""],
+        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""]
       ]
     },
     {

@@ -2,6 +2,14 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 5.0.0 - 2026-12-24
+
+### Added
+- FAC-111 — `/orchestrator` has a quiet watcher, `orch watch`. It stays silent and makes no model call while nothing changes, and wakes the orchestrator with a few lines when a PR opens, merges or closes, a worker resolves, is blocked on a prompt, needs the owner, holds an undelivered prompt, or stalls. A Claude Code orchestrator runs `orch watch --once` in the background and re-arms it after each event (exit 4, released, and 5, replaced, mean do not re-arm); a Pi one loads `scripts/pi-watch.ts` and calls `orchestrator_watch`. Workers report `--waiting "<on what>"` (a background review, another PR) so a wait is not taken for a stall, and `--needs-owner "<question>"` to reach the owner.
+
+### Removed
+- FAC-111 — The scheduled chat digest from 2.4.0 (`orch updates plan|status|pause|resume|interval`, `scripts/updates.js`, `scripts/pi-updates.ts`, and the passive worker check-ins with `report --check-in`). The watcher replaces it. A project that set up the digest must pause it before pulling, then remove `.herdr/automations/orchestrator-updates.luau` from its checkout and its approval from Sheprd (`sheprd-automate`); the `<record>.updates.db` sidecar can be deleted.
+
 ## 4.0.0 - 2026-12-24
 
 ### Changed

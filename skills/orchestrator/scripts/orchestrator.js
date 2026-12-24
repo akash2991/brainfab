@@ -26,7 +26,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const store = require('./store.js');
-const updates = require('./updates.js');
+const watch = require('./watch.js');
 
 const CLI = __filename;
 const WORKER_REPORT = '"$ORCHESTRATOR_NODE" "$ORCHESTRATOR_CLI" report';
@@ -49,7 +49,7 @@ const DEFAULT_HERDR_TIMEOUT_MS = 330000;
 const HERDR_TIMEOUT_MS = Number(process.env.ORCHESTRATOR_HERDR_TIMEOUT_MS ?? DEFAULT_HERDR_TIMEOUT_MS);
 const STATUS_TRANSPORT_MARGIN_MS = 1000;
 const HOOK_BUSY_MS = { claude: 1500, pi: 5000 };
-const EXIT = { error: 1, usage: 2, lock: 3 };
+const EXIT = { error: 1, usage: 2, lock: 3, released: 4, replaced: 5 };
 
 class CliError extends Error {
   constructor(message, code = EXIT.error) { super(message); this.exitCode = code; }
@@ -497,12 +497,16 @@ const reportGuidance = (command, completion) =>
 const COMPLETE = 'its ticket is Done, its PR is merged, or a ticketless assignment is fully answered with no follow-up pending. ' +
   'Idle, blocked, or waiting for review is not finished.';
 const CURRENT_GUIDANCE = reportGuidance(WORKER_REPORT, COMPLETE);
+// Kept apart from CURRENT_GUIDANCE so held briefs still match it exactly.
+const WAIT_GUIDANCE = 'Before you go idle waiting on a background review or another PR, add `--waiting "<on what>"` to a report; ' +
+  'when you need the owner, add `--needs-owner "<the question>"`.';
 const V3_GUIDANCE = reportGuidance('node "$ORCHESTRATOR_CLI" report', 'its ticket is Done or its PR is merged.');
 
 function brief(row, request, { context } = {}) {
   const lines = [
     `[orchestrator S${row.id}] ${request}${briefHeader(row.id)}${row.title}".`,
     CURRENT_GUIDANCE,
+    WAIT_GUIDANCE,
   ];
   // Only a hint: the record cannot know whether that worktree still exists or
   // whether another session uses it now.
@@ -536,7 +540,7 @@ function upgradeFirstBrief(entry, { id, parent_id }) {
     const rest = text.slice(end + marker.length);
     if (context ? !rest.startsWith(context) : rest && !rest.startsWith('\n\n')) continue;
     const guidance = end + marker.length - V3_GUIDANCE.length;
-    return { ...entry, request: text.slice(prefix.length, header), text: text.slice(0, guidance) + CURRENT_GUIDANCE + rest };
+    return { ...entry, request: text.slice(prefix.length, header), text: text.slice(0, guidance) + CURRENT_GUIDANCE + `\n${WAIT_GUIDANCE}` + rest };
   }
   return entry;
 }
@@ -1154,32 +1158,28 @@ const commands = {
     });
   },
 
-  updates(argv) {
-    const opts = parseArgs(argv, ['json']);
-    const [action = 'status', minutes, extra] = opts._;
-    if (extra || (minutes && action !== 'interval')) throw usageError('use updates plan|status|pause|resume|interval MINUTES');
-    const file = dbPath(opts);
-    if (action === 'tick') {
-      if (!opts.db) throw usageError('the automation tick requires an explicit --db');
-      return print(updates.tick(file), opts);
+  // Quiet until something changed; see watch.js. Run by the orchestrator in
+  // the background (Claude, with --once, re-armed after each wake) or by the
+  // Pi watch extension.
+  watch(argv) {
+    const opts = parseArgs(argv, ['once', 'json']);
+    const minutes = key => (opts[key] === undefined ? undefined : Number(opts[key]));
+    for (const key of ['interval', 'stall']) {
+      if (opts[key] !== undefined && !(minutes(key) > 0)) throw usageError(`--${key} takes a positive number of ${key === 'interval' ? 'seconds' : 'minutes'}`);
     }
-    if (action === 'status' || action === 'pause') return print(updates.configure(file, action), opts);
-    if (!['plan', 'interval', 'resume'].includes(action)) throw usageError('use updates plan|status|pause|resume|interval MINUTES');
-    return withDb(opts, db => {
-      requireOwner(db);
-      const owner = store.getOwner(db);
-      if (!owner.agent_session || paneInfo(owner.pane_id)?.agent_session?.value !== owner.agent_session) {
-        throw new CliError('orchestrator conversation changed; start and bind it again');
-      }
-      if (action === 'plan') {
-        const root = store.getProjectRoot(db);
-        const plan = updates.plan(root, file, CLI);
-        excludeFromGit(root, plan);
-        return print({ plan }, opts);
-      }
-      const result = updates.configure(file, action, Number(minutes), owner);
-      if (result.receiver === 'not bound' && action === 'resume') throw new CliError(result.outcome);
-      print(result, opts);
+    const file = dbPath(opts);
+    withDb(opts, requireOwner);
+    return watch.run(file, {
+      pane: process.env.HERDR_PANE_ID, repo: opts.repo, once: !!opts.once,
+      ...(opts.interval ? { intervalMs: minutes('interval') * 1000 } : {}),
+      ...(opts.stall ? { stallMs: minutes('stall') * 60_000 } : {}),
+    }).then(end => {
+      // Printed nothing: the project was released or taken over, or a newer
+      // watcher replaced this one. Either way, do not start it again.
+      if (end === 'released' || end === 'replaced') process.exitCode = EXIT[end];
+    }, err => {
+      process.stderr.write(`orchestrator: watch stopped: ${err.message}\n`);
+      process.exitCode = EXIT.error;
     });
   },
 
@@ -1655,22 +1655,10 @@ const commands = {
       const row = getRow(db, id);
       const fields = {};
       if (opts.summary) Object.assign(fields, { summary: opts.summary.trim(), summary_at: store.now() });
-      const checkIn = Object.hasOwn(opts, 'check-in');
-      if (checkIn && (!opts['check-in'].trim() || !fields.summary || opts.resolved || opts.open || opts.title || opts.worktree || opts.ticket)) {
-        throw usageError('--check-in requires --summary alone');
-      }
-      if (checkIn) {
-        if (!updates.worker(file, {
-          id: process.env.ORCHESTRATOR_SESSION === String(id) ? id : null,
-          launch: process.env.ORCHESTRATOR_LAUNCH,
-          // Claude's shell does not carry the hook's session_id. Its receipt
-          // proves the identified hook offered the token; the reply also needs the launch token.
-          native: row.harness === 'pi' ? process.env.PI_SESSION_ID : row.native_session_id,
-        }, { token: opts['check-in'], summary: fields.summary })) {
-          throw new CliError('scheduled check-in is no longer active; use report --summary to update the ordinary record');
-        }
-        return print({ session: `S${id}`, recorded: 'scheduled check-in only' }, opts);
-      }
+      // What the worker waits on, for the watcher: a background review or
+      // another PR (not a stall), or the owner (an event of its own).
+      const waits = ['waiting', 'needs-owner'].filter(k => opts[k] !== undefined);
+      for (const k of waits) if (!String(opts[k]).trim()) throw usageError(`--${k} needs a short reason`);
       if (opts.title) fields.title = opts.title.trim();
       if (opts.ticket) fields.ticket = opts.ticket.trim();
       if (opts.worktree !== undefined) {
@@ -1687,8 +1675,8 @@ const commands = {
         }
         fields.worktree = tree.top;
       }
-      if (!Object.keys(fields).length && !opts.resolved && !opts.open) {
-        throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --resolved, or --open');
+      if (!Object.keys(fields).length && !opts.resolved && !opts.open && !waits.length) {
+        throw usageError('nothing to report: pass --summary, --title, --ticket, --worktree, --waiting, --needs-owner, --resolved, or --open');
       }
       // Check launch, held queue, and latest routed turn under the completion
       // lock. Save useful metadata even if the worker cannot complete yet.
@@ -1703,10 +1691,13 @@ const commands = {
         return { updated: store.getSession(db, id), deferred };
       }, 'report');
       const recorded = Object.keys(fields).filter(k => k !== 'summary_at');
-      logEvent(db, id, 'report', recorded.join(','));
+      // The report event comes first: a later report without --waiting ends the wait.
+      if (recorded.length || opts.resolved || opts.open) logEvent(db, id, 'report', recorded.join(','));
+      for (const k of waits) logEvent(db, id, k, oneLine(opts[k], 300));
+      recorded.push(...waits);
       print({ session: `S${id}`, status: updated.status, ...cleanupResult(updated), recorded: recorded.join(', '),
         ...(deferred ? { completion: 'deferred', note: 'Work is held, delivery is unconfirmed, or the report does not cover the latest routed work. ' +
-          'Do not replay it. After all work is accounted for and answered, report with the latest work receipt, or ask the orchestrator to verify and resolve if the receipt is unavailable.' } : {}),
+          'Do not replay it. After all work is accounted for and answered, report with the latest work receipt, or, if the receipt is unavailable, add `--needs-owner` to ask the orchestrator to verify and resolve.' } : {}),
       }, opts);
     });
   },
@@ -1721,8 +1712,8 @@ const commands = {
 
   // A worker's recorder: the Claude hook (registered only through the settings
   // file the orchestrator passes its workers) and the Pi extension's detached
-  // writer. Only opens an existing record and waits a bounded time. Claude
-  // may get passive check-in context on UserPromptSubmit; failures never stop a worker.
+  // writer. Only opens an existing record and waits a bounded time; failures
+  // never stop a worker.
   hook(argv) {
     const harness = argv[0];
     const file = process.env.ORCHESTRATOR_DB;
@@ -1750,10 +1741,6 @@ const commands = {
       const db = store.open(file, { create: false, busyTimeout: HOOK_BUSY_MS[harness] });
       if (!db) return;
       try { store.recordHookEvent(db, sessionId, event); } finally { db.close(); }
-      if (harness === 'claude' && event.kind === 'prompt') {
-        const additionalContext = updates.worker(file, { id: sessionId, launch: event.launch, native: event.nativeSessionId });
-        if (additionalContext) print({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }, { json: true });
-      }
     } catch (err) {
       try {
         if (fs.statSync(path.dirname(file)).isDirectory()) {
@@ -1786,12 +1773,13 @@ Orchestrator (needs ownership; run inside Herdr):
   status S<id> [--ask [--timeout MS]]  show the record; --ask asks an idle worker for an update and waits for its turn (best effort)
   reconcile                  update recorded placements from Herdr without closing anything
       Clear a legacy tab-only placement only when Herdr confirms the exact recorded tab is gone.
-  updates plan|pause|resume|interval MINUTES   prepare/control scheduled Pi chat updates
-  updates status             show schedule configuration and local delivery state
+  watch [--once] [--interval SECONDS] [--stall MINUTES] [--repo OWNER/NAME]
+                             print a few lines only when a PR, worker, or held prompt changes; silent otherwise.
+                             Exit 0 after an event (--once), 4 released or taken over, 5 replaced by a newer watcher
 
 Anyone:
   find [--query TEXT] [--all] [--limit N]   rank sessions against a request
-  report [S<id>] [--summary S] [--title T] [--ticket T] [--worktree DIR]
+  report [S<id>] [--summary S] [--title T] [--ticket T] [--worktree DIR] [--waiting WHY] [--needs-owner WHAT]
 
 Current worker launch in its original recorded pane only:
   report [S<id>] --resolved|--open   record a status change; does not close anything
