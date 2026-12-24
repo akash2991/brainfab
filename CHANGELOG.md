@@ -2,10 +2,10 @@
 
 Every version of the brain a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brain repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 3.0.0 - 2026-12-21
+## 3.0.0 - 2026-12-24
 
 ### Changed
-- FAC-57 — **Upgrade:** move CI and scheduled `agent-brain status --check` invocations pinned to `brain-v2.0.0`, `brain-v2.1.0`, `brain-v2.1.1`, or `brain-v2.2.0` to the same 3.0.0 revision used for `pull`. All four tested readers reject the new managed telemetry paths before comparing versions. To **roll back** instead, revert the standalone upgrade commit containing managed files, install state, and all four native settings, then use the original pre-upgrade CLI pin. If plain `pull --langfuse` refuses a known legacy exporter in your personal Pi profile, remove it deliberately, select a clean profile, or explicitly opt into `--worktree-bootstrap`. If a real POSIX pull refuses a filesystem that cannot preserve executable bits, move the checkout to a filesystem that preserves them before retrying.
+- FAC-57 — **Upgrade:** move CI and scheduled `agent-brain status --check` invocations pinned to `brain-v2.0.0`, `brain-v2.1.0`, `brain-v2.1.1`, `brain-v2.2.0`, or `brain-v2.3.0` to the same 3.0.0 revision used for `pull`. All five tested readers reject the new managed telemetry paths before comparing versions. To **roll back** instead, revert the standalone upgrade commit containing managed files, install state, and all four native settings, then use the original pre-upgrade CLI pin. If plain `pull --langfuse` refuses a known legacy exporter in your personal Pi profile, remove it deliberately, select a clean profile, or explicitly opt into `--worktree-bootstrap`. If a real POSIX pull refuses a filesystem that cannot preserve executable bits, move the checkout to a filesystem that preserves them before retrying.
 - FAC-57 — Set `AGENT_BRAIN_TELEMETRY_DIR` to an absolute path if you override the store. Relative overrides no longer write telemetry and `onboard --check` reports the invalid configuration. The default store is unchanged.
 
 ### Added
@@ -31,6 +31,11 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-57 — Pull requires manual reconciliation of retired pinned hook declarations before replacing the registry, without moving project hook approval positions. If the recorded registry is missing or damaged, restore it from the last good install before retrying. Pi summaries omit prompt gaps if input is not mapped; compactions count the canonical completion rather than the native event name.
 - FAC-57 — Protected worktree bootstrap binds the selected personal Pi profile's placement, reconciles the legacy exporter and verifies the bootstrap before writing new project tracing registrations or consent.
 - FAC-57 — `agent-brain status` and pre-state-write conflicts tell you how to restore a recorded telemetry registry, including after an interrupted upgrade. Child-tagged turn failures no longer change the owner's failure count or prompt gap.
+
+## 2.3.0 - 2026-12-21
+
+### Added
+- FAC-76 — Install from the public npm `brainfab` package with `npx brainfab pull`, or run the same CLI after a project-local npm install. The `agent-brain` bin and existing `.agent-brain/` installs keep working.
 
 ## 2.2.0 - 2026-12-21
 

@@ -355,6 +355,22 @@
       ]
     },
     {
+      "id": "publish-brainfab-npm",
+      "name": "Publish the Brainfab CLI to npm",
+      "area": "Git and delivery",
+      "summary": "Release the reviewed brain version to the official public `brainfab` package, retaining the `agent-brain` bin and install state.",
+      "steps": [
+        ["Authorize the public release and confirm the registry and publisher", "human", null, null],
+        ["Choose the next brain version", "judgment", null, null],
+        ["Validate the new changelog section", "det", "scripts/validate-changelog.js", null],
+        ["Audit the tarball contents and lifecycle scripts", "judgment", null, null],
+        ["Test the fresh and project-local CLI from the tarball", "det", "scripts/agent-brain-pull-test.js", null],
+        ["Complete both independent reviews and synthesis on the final revision, merge, and tag the merge commit", "judgment", null, null],
+        ["Publish the audited tarball from the tagged tree to npm latest, with the maintainer approving auth or 2FA as needed", "human", null, null],
+        ["Verify npm latest then run a fresh registry-only `npx brainfab pull` and `status --check`", "det", "scripts/agent-brain.js", null]
+      ]
+    },
+    {
       "id": "linear-intake",
       "name": "Take in a request",
       "area": "Linear",

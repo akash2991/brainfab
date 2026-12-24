@@ -559,7 +559,8 @@ test('case-alias source output is rejected when filesystem resolves it', (t) => 
 test('package tarball includes dot assets and CLI works from extracted package', () => {
   const packDir = tmpDir('pack');
   const out = execFileSync('npm', ['pack', '--json', '--pack-destination', packDir], { cwd: ROOT, encoding: 'utf8' });
-  const tarball = path.join(packDir, JSON.parse(out)[0].filename);
+  const packed = JSON.parse(out)[0];
+  const tarball = path.join(packDir, packed.filename);
   const list = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' });
   assert.match(list, /package\/\.claude\/commands\/brain\.md/);
   assert.match(list, /package\/\.gemini\/commands\/brain\.toml/);
@@ -581,10 +582,34 @@ test('package tarball includes dot assets and CLI works from extracted package',
   assert.ok(fs.existsSync(path.join(target, 'AGENTS.md')));
   assert.ok(fs.existsSync(path.join(target, '.agents', 'skills', 'coding-standards', 'SKILL.md')));
 
+  const manifest = JSON.parse(fs.readFileSync(path.join(extract, 'package', 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'brainfab');
+  assert.equal(manifest.bin.brainfab, manifest.bin['agent-brain']);
   const binTarget = tmpDir('npm-bin-target');
-  const binResult = spawnSync('npm', ['exec', '--yes', '--offline', '--cache', tmpDir('npm-cache'), '--package', tarball, '--', 'agent-brain', 'pull'], { cwd: binTarget, encoding: 'utf8' });
-  assert.equal(binResult.status, 0, binResult.stderr);
-  assert.ok(fs.existsSync(path.join(binTarget, STATE_PATH)));
+  const cache = tmpDir('npm-cache');
+  const npx = args => execFileSync('npx', ['--yes', '--offline', '--cache', cache, ...args], { cwd: binTarget, encoding: 'utf8' });
+  assert.match(npx(['--package', tarball, 'brainfab', 'pull']), /installed \d+ managed file\(s\)/);
+  assert.match(npx(['--package', tarball, 'agent-brain', 'status', '--check']), /up to date/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(binTarget, STATE_PATH), 'utf8')).brain.version, manifest.version);
+
+  const localTarget = tmpDir('npm-local-target');
+  const npm = args => execFileSync('npm', ['--offline', '--cache', cache, ...args], { cwd: localTarget, encoding: 'utf8' });
+  fs.writeFileSync(path.join(localTarget, 'package.json'), '{"name":"test-consumer","private":true}\n');
+  npm(['install', '--save-dev', '--no-audit', '--no-fund', tarball]);
+  assert.ok(!fs.existsSync(path.join(localTarget, STATE_PATH)), 'npm install does not pull');
+  const sourceSoul = path.join(localTarget, 'node_modules', 'brainfab', 'project', 'SOUL.md');
+  const localSoul = path.join(localTarget, 'SOUL.md');
+  fs.linkSync(sourceSoul, localSoul);
+  const hardLink = spawnSync('npm', ['exec', '--offline', '--', 'brainfab', 'pull'], { cwd: localTarget, encoding: 'utf8' });
+  assert.equal(hardLink.status, 1, hardLink.stderr);
+  assert.match(hardLink.stderr, /cannot adopt a hard-linked file/);
+  assert.ok(!fs.existsSync(path.join(localTarget, STATE_PATH)), 'conflict does not write state');
+  fs.unlinkSync(localSoul);
+  const sourceBefore = fs.readFileSync(sourceSoul);
+  assert.match(npm(['exec', '--', 'brainfab', 'pull']), /installed \d+ managed file\(s\)/);
+  assert.match(npm(['exec', '--', 'agent-brain', 'status', '--check']), /up to date/);
+  assert.deepEqual(fs.readFileSync(sourceSoul), sourceBefore);
+  assert.deepEqual(fs.readFileSync(localSoul), sourceBefore);
 });
 
 test('foreign state cannot claim Git internals or arbitrary project files', () => {

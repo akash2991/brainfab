@@ -1,12 +1,18 @@
 {
-  "name": "agent-brain",
+  "name": "brainfab",
   "version": "3.0.0",
-  "private": true,
+  "license": "MIT",
+  "repository": "git+https://github.com/akash2991/brainfab.git",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "engines": {
     "node": ">=22"
   },
   "description": "Pull installer for the agent brain bundle.",
   "bin": {
+    "brainfab": "scripts/agent-brain.js",
     "agent-brain": "scripts/agent-brain.js"
   },
   "files": [
