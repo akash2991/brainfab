@@ -130,7 +130,7 @@ test('many changes are capped to a few lines', () => {
   const base = step({}, seen({ sessions: ids.map(i => session(i)) })).next;
   const { lines } = step(base, seen({ sessions: ids.map(i => session(i, { status: 'resolved' })) }));
   assert.strictEqual(lines.length, 8);
-  assert.strictEqual(lines[7], '…and 5 more: orch find');
+  assert.strictEqual(lines[7], '…and 5 more: orch find, and orch history for handoffs');
 });
 
 // ─── The command, end to end, against a real record and fake gh/herdr ────────
@@ -273,12 +273,12 @@ test('handoffs are reported once when they end, a dead runner once, and a delega
   assert.deepStrictEqual(r.lines, ['S2 FAC-2 delegated by S1: footer', 'handoff H1 (new S2, from S1) delivered: S2 · new · tab FAC-2 S2']);
   const two = [session(1), session(2, { delegated_by: 1 })];
   r = step(r.next, seen({ sessions: two, agents, handoffs: [h(3, 'failed', { action: 'send', session_id: 1, outcome: 'no live tab' }), h(4, 'running', { dead: true, session_id: 2 })] }));
-  assert.deepStrictEqual(r.lines, ['handoff H3 (send S1) failed: no live tab; read status S1 before routing again',
+  assert.deepStrictEqual(r.lines, ['handoff H3 (send S1) failed: no live tab; read status S1 and orch history (its full reason) before routing again',
     'handoff H4 (new S2): its runner exited without finishing; check status S2, then recover-handoff H4']);
   r = step(r.next, seen({ sessions: two, agents, handoffs: [h(3, 'failed', { action: 'send', session_id: 1, outcome: 'no live tab' }), h(4, 'running', { dead: true, session_id: 2 })] }));
   assert.deepStrictEqual(r.lines, [], 'each ending is told once');
   r = step(r.next, seen({ sessions: two, agents, handoffs: [h(4, 'interrupted', { session_id: 2, outcome: 'checked' })] }));
-  assert.deepStrictEqual(r.lines, ['handoff H4 (new S2) interrupted: checked; read status S2 before routing again']);
+  assert.deepStrictEqual(r.lines, ['handoff H4 (new S2) interrupted: checked; read status S2 and orch history (its full reason) before routing again']);
 });
 
 test('the record marks a running handoff whose runner process is gone', () => {

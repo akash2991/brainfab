@@ -949,7 +949,7 @@
           ""
         ],
         [
-          "Let a worker delegate only a new child, from its own current launch with its conversation verified live in its recorded pane: Claude or Pi, one level, three open at most",
+          "Let a worker delegate only a new child, from its own current launch with its conversation verified live in its recorded pane: Claude or Pi, one level, three open or queued at most",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
           ""

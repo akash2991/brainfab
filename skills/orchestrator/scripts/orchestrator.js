@@ -327,6 +327,8 @@ function requireReportingLaunch(row) {
 function requireOwner(db) {
   requireHerdr();
   const owner = store.getOwner(db);
+  // A handoff runs only under the claim it was queued with.
+  if (dispatch && owner && owner.claim_id !== dispatch.claim) throw new CliError('the orchestrator changed after this handoff was queued; nothing was routed', EXIT.lock);
   if (!owner || owner.pane_id !== process.env.HERDR_PANE_ID) {
     throw new CliError(owner
       ? `this pane is not the orchestrator; pane ${owner.pane_id} is. Only the orchestrator launches, resumes, messages, or reconciles workers.`
@@ -1248,19 +1250,26 @@ function handoffCaller(db, verb, opts) {
   return delegatingWorker(db).id;
 }
 
-// Delegation is bounded: one level, a few open children per worker, and a
-// harness whose worker reports back.
+// Delegation is bounded: one level, a few open children per worker (its open
+// children and the delegations still queued or running, across its successors),
+// and a harness whose worker reports back. Called inside a write transaction.
 const MAX_OPEN_CHILDREN = 3;
-function checkDelegation(db, parentId, opts) {
+function checkDelegation(db, parentId, opts, { exceptHandoff = null } = {}) {
   const harness = (opts.harness || DEFAULT_HARNESS).toLowerCase();
   if (!TRACKED.has(harness)) throw usageError(`a delegated child runs on ${[...TRACKED].join(' or ')}, whose workers report back`);
-  const open = db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE delegated_by = ? AND status = 'open'").get(parentId).n;
-  if (open >= MAX_OPEN_CHILDREN) throw new CliError(`S${parentId} already has ${open} open delegated children; finish one or ask the orchestrator`, EXIT.lock);
+  const worker = getRow(db, parentId).worker_id;
+  const open = db.prepare(`SELECT
+      (SELECT COUNT(*) FROM sessions c JOIN sessions p ON p.id = c.delegated_by WHERE p.worker_id = ? AND c.status = 'open') +
+      (SELECT COUNT(*) FROM handoffs h JOIN sessions p ON p.id = h.delegated_by
+        WHERE p.worker_id = ? AND h.action = 'new' AND h.state IN ('queued', 'running') AND h.session_id IS NULL AND h.id IS NOT ?) AS n`)
+    .get(worker, worker, exceptHandoff).n;
+  if (open >= MAX_OPEN_CHILDREN) throw new CliError(`W${worker} already has ${open} open or queued delegated children; finish one or ask the orchestrator`, EXIT.lock);
 }
 
 function delegationOwner(db) {
   const owner = store.getOwner(db);
   if (!owner || !holderAlive(owner)) throw new CliError('no orchestrator is running in this project, so a worker cannot delegate', EXIT.lock);
+  if (dispatch && owner.claim_id !== dispatch.claim) throw new CliError('the orchestrator changed after this handoff was queued; nothing was routed', EXIT.lock);
   return owner;
 }
 
@@ -1282,7 +1291,7 @@ function handoffResult(action, result) {
 // recovery it gave.
 function failedHandoff(db, id, err) {
   const decision = db.prepare('SELECT d.outcome FROM handoffs h JOIN decisions d ON d.id = h.decision_id WHERE h.id = ?').get(id)?.outcome;
-  const kind = decision ? decision.split(':')[0] : 'refused';
+  const kind = decision ? decision.split(':')[0] : err.outcome || 'refused';
   return { state: ['failed', 'refused', 'error'].includes(kind) ? 'failed' : 'uncertain', outcome: oneLine(err.message, 2000) };
 }
 
@@ -1327,15 +1336,19 @@ const commands = {
     const json = !!opts.json;
     return withDb({}, (db, file) => {
       const parent = handoffCaller(db, verb, opts);
-      if (parent) checkDelegation(db, parent, opts);
       const target = checkRoute(db, verb, opts);
-      const owner = store.getOwner(db);
-      const at = store.now();
+      // A worker delegates only while an orchestrator runs to hear the result.
+      const owner = parent ? delegationOwner(db) : store.getOwner(db);
       let id;
       try {
-        id = Number(db.prepare(`INSERT INTO handoffs (action, state, delegated_by, session_id, caller_pane, owner_claim, created_at, updated_at, args)
-          VALUES (?, 'queued', ?, ?, ?, ?, ?, ?, ?)`).run(verb, parent, target, process.env.HERDR_PANE_ID, owner?.claim_id ?? null, at, at,
-          JSON.stringify({ ...opts, json: true })).lastInsertRowid);
+        // The delegation count and the insert are one transaction, so delegations queued together are all counted.
+        id = store.transaction(db, () => {
+          if (parent) checkDelegation(db, parent, opts);
+          const at = store.now();
+          return Number(db.prepare(`INSERT INTO handoffs (action, state, delegated_by, session_id, caller_pane, owner_claim, created_at, updated_at, args)
+            VALUES (?, 'queued', ?, ?, ?, ?, ?, ?, ?)`).run(verb, parent, target, process.env.HERDR_PANE_ID, owner?.claim_id ?? null, at, at,
+            JSON.stringify({ ...opts, json: true })).lastInsertRowid);
+        }, 'handoff');
       } catch (err) {
         if (/UNIQUE/.test(err.message)) throw new CliError(`S${target} already has a handoff in progress; see history`);
         throw err;
@@ -1351,7 +1364,12 @@ const commands = {
       }
       // A runner that never starts is failed; one that dies is found by its pid.
       runner.on('error', err => finishHandoff(id, { state: 'failed', outcome: `its runner could not start: ${err.message}` }));
-      if (runner.pid) db.prepare("UPDATE handoffs SET runner_pid = ? WHERE id = ? AND state = 'queued'").run(runner.pid, id);
+      // Best effort: the runner records its own pid, and the watcher fails one that never does.
+      try {
+        if (runner.pid) db.prepare("UPDATE handoffs SET runner_pid = ? WHERE id = ? AND state = 'queued'").run(runner.pid, id);
+      } catch (err) {
+        process.stderr.write(`orchestrator: warning: H${id}'s runner pid was not recorded (${err.message})\n`);
+      }
       runner.unref();
       print({ handoff: `H${id}`, state: 'queued', ...(target ? { session: `S${target}` } : {}), ...(parent ? { delegated_by: `S${parent}` } : {}),
         note: 'Accepted, not yet launched or delivered. The watcher reports how it ends; history shows it meanwhile.' }, { json });
@@ -1376,7 +1394,7 @@ const commands = {
         if ((owner?.claim_id ?? null) !== job.owner_claim) throw new CliError('the orchestrator changed after this handoff was queued; nothing was routed');
         if (handoffCaller(db, job.action, opts) !== job.delegated_by) throw new CliError('the handoff\'s caller changed before it ran; nothing was routed');
       });
-      dispatch = { id, parent: job.delegated_by, opts };
+      dispatch = { id, parent: job.delegated_by, opts, claim: job.owner_claim };
       commands[job.action]([]);
       ended = handoffResult(job.action, dispatch.result);
     } catch (err) {
@@ -1422,7 +1440,7 @@ const commands = {
       const lines = assignments.map(a => `S${a.session_id} · ${a.fixed_name ?? 'unnamed'} (W${a.worker_id}) · ${a.status}${a.ticket ? ` · ${a.ticket}` : ''}` +
         `${a.predecessor_id ? ` · follows S${a.predecessor_id}` : ''}${a.delegated_by ? ` · delegated by S${a.delegated_by}` : ''} · ${oneLine(a.title, 80)}`);
       if (handoffs.length) lines.push('', ...handoffs.map(h => `H${h.id} · ${h.action}${h.session_id ? ` S${h.session_id}` : ''} · ${h.state}` +
-        `${h.delegated_by ? ` · from S${h.delegated_by}` : ''}${h.outcome ? ` · ${oneLine(h.outcome, 120)}` : ''} · ${ago(h.updated_at)}`));
+        `${h.delegated_by ? ` · from S${h.delegated_by}` : ''}${h.outcome ? ` · ${oneLine(h.outcome, 2000)}` : ''} · ${ago(h.updated_at)}`));
       print(lines.length ? lines.join('\n') : 'no sessions', opts);
     });
   },
@@ -1527,6 +1545,7 @@ const commands = {
           if (by.status !== 'open' || by.launch_token !== process.env.ORCHESTRATOR_LAUNCH || by.pane_id !== process.env.HERDR_PANE_ID) {
             throw new CliError(`S${by.id}'s launch changed before its child was created; nothing was created`, EXIT.lock);
           }
+          checkDelegation(db, by.id, opts, { exceptHandoff: dispatch.id });
         }
         const id = store.createSession(db, {
           title,
@@ -1767,12 +1786,14 @@ const commands = {
         throw new CliError(`S${id} is ${pane.agent_status}; the user has not finished answering its tab, or it is still working`);
       }
       const sent = deliverPending(db, row, owner);
-      if (sent.verificationHold) throw new CliError(`S${id}: ${verificationNote(id, sent.verificationHold)}`);
-      if (sent.blocked) throw new CliError(`S${id}: ${sent.error}; check status before routing again, and do not replay held prompts`);
+      // Past this point a prompt may have arrived, so a failure is not "nothing happened".
+      const partly = (message, outcome) => Object.assign(new CliError(message), { outcome });
+      if (sent.verificationHold) throw partly(`S${id}: ${verificationNote(id, sent.verificationHold)}`, 'held');
+      if (sent.blocked) throw partly(`S${id}: ${sent.error}; check status before routing again, and do not replay held prompts`, 'blocked');
       if (!sent.ok) {
-        throw new CliError(`S${id}: ${sent.error}; ${sent.unknown
+        throw partly(`S${id}: ${sent.error}; ${sent.unknown
           ? `a prompt may or may not have arrived: check its tab, then settle S${id} --resend or --drop`
-          : `${store.pendingOf(store.getSession(db, id)).length} prompt(s) still held, run deliver again once it settles`}`);
+          : `${store.pendingOf(store.getSession(db, id)).length} prompt(s) still held, run deliver again once it settles`}`, sent.unknown ? 'unknown' : 'held');
       }
       try {
         store.updateSession(db, id, { last_active_at: store.now() });

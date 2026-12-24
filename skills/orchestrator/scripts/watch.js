@@ -85,9 +85,13 @@ function readRecord(file) {
     const asks = db.prepare("SELECT id, session_id, detail FROM events WHERE kind = 'needs-owner' ORDER BY id").all();
     // The latest handoffs. An unfinished one whose runner process is gone, or
     // a queued one whose runner never recorded itself within a minute, is dead.
-    const handoffs = db.prepare('SELECT id, action, state, session_id, delegated_by, runner_pid, outcome, created_at FROM handoffs ORDER BY id DESC LIMIT 200').all()
-      .map(h => ({ ...h, dead: ['queued', 'running'].includes(h.state) &&
-        (h.runner_pid ? !alive(h.runner_pid) : h.state === 'running' || Date.now() - Date.parse(h.created_at) > MINUTE) }));
+    // A runner that ends between the read and the pid probe is read again.
+    const read = () => db.prepare('SELECT id, action, state, session_id, delegated_by, runner_pid, outcome, created_at FROM handoffs ORDER BY id DESC LIMIT 200').all();
+    const stale = h => ['queued', 'running'].includes(h.state) &&
+      (h.runner_pid ? !alive(h.runner_pid) : h.state === 'running' || Date.now() - Date.parse(h.created_at) > MINUTE);
+    let handoffs = read();
+    if (handoffs.some(stale)) handoffs = read();
+    handoffs = handoffs.map(h => ({ ...h, dead: stale(h) }));
     return { owner: store.getOwner(db), root: store.getProjectRoot(db), sessions, asks, handoffs };
   } finally { db.close(); }
 }
@@ -145,7 +149,7 @@ function diff(prev, seen, now, { stallMs }) {
     const what = `H${h.id} (${h.action}${h.session_id ? ` S${h.session_id}` : ''}${h.delegated_by ? `, from S${h.delegated_by}` : ''})`;
     const check = h.session_id ? `status S${h.session_id}` : 'history';
     if (state === 'dead') lines.push(`handoff ${what}: its runner exited without finishing; check ${check}, then recover-handoff H${h.id}`);
-    else lines.push(`handoff ${what} ${state}${h.outcome ? `: ${oneLine(h.outcome, 160)}` : ''}${state === 'delivered' ? '' : `; read ${check} before routing again`}`);
+    else lines.push(`handoff ${what} ${state}${h.outcome ? `: ${oneLine(h.outcome, 160)}` : ''}${state === 'delivered' ? '' : `; read ${check} and orch history (its full reason) before routing again`}`);
   }
   for (const a of seen.record.asks) {
     if (a.id <= next.lastAsk) continue;
@@ -159,7 +163,7 @@ function diff(prev, seen, now, { stallMs }) {
     next.down[source] = { since, told: told || now - since >= 10 * MINUTE };
     if (!told && next.down[source].told) lines.push(`watch: ${label} unreachable for 10m; its events resume when it answers`);
   }
-  if (lines.length > MAX_LINES) lines.splice(MAX_LINES - 1, Infinity, `…and ${lines.length - MAX_LINES + 1} more: orch find`);
+  if (lines.length > MAX_LINES) lines.splice(MAX_LINES - 1, Infinity, `…and ${lines.length - MAX_LINES + 1} more: orch find, and orch history for handoffs`);
   return { lines, next };
 }
 

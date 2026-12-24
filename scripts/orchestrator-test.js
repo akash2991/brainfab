@@ -5546,11 +5546,20 @@ test('handoffs: arguments are checked when queued; a status ask, a failure and a
     const me = t.worker(1);
     t.patchHerdr(s => { s.panes[t.row(1).pane_id].agent_status = 'idle'; });
     assert.match(t.run(['handoff', 'new', '--harness', 'codex', ...args], me).stderr, /a delegated child runs on/);
+    // Delegations still queued count against the bound, so a burst cannot pass it.
+    const burst = t.open();
+    try {
+      const q = burst.prepare("INSERT INTO handoffs (action, state, delegated_by, caller_pane, created_at, updated_at) VALUES ('new', 'queued', 1, 'w1:p1', 'x', 'x')");
+      for (let i = 0; i < 3; i++) q.run();
+    } finally { burst.close(); }
+    assert.match(t.run(['handoff', 'new', ...args], me).stderr, /W1 already has 3 open or queued delegated children/);
+    const clear = t.open();
+    try { clear.prepare("UPDATE handoffs SET state = 'interrupted' WHERE delegated_by = 1 AND state = 'queued'").run(); } finally { clear.close(); }
     for (let i = 0; i < 3; i++) {
       const r = json(t.run(['handoff', 'new', '--title', `Child ${i}`, '--request', 'child', '--reason', 'r', '--json'], me));
       await ended(Number(r.handoff.slice(1)));
     }
-    assert.match(t.run(['handoff', 'new', ...args], me).stderr, /already has 3 open delegated children/);
+    assert.match(t.run(['handoff', 'new', ...args], me).stderr, /already has 3 open or queued delegated children/);
     const child = json(t.run(['history', '--json'])).assignments.find(a => a.delegated_by === 1);
     assert.match(t.run(['handoff', 'new', ...args], t.worker(child.session_id)).stderr, /is itself a delegated child/);
 
