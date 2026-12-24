@@ -1,5 +1,6 @@
 'use strict';
-// Local opt-in only. No transcript discovery, provider calls, or worker lookups.
+// Local opt-in only. No transcript discovery beyond the pinned parent and the
+// owner session orchestrator.db names, no provider calls, no worker lookups.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -39,21 +40,20 @@ function capture(config, scopedRoot, intake) {
   const db = new DatabaseSync(path.join(c.root, '.agent-brain/orchestrator.db'), {readOnly:true});
   try {
     if (db.prepare('select root from project').get()?.root !== c.root) throw Error('Project identity mismatch');
-    const file = db.prepare('select agent_session from owner').get()?.agent_session;
-    const dir = path.join(os.homedir(), '.pi/agent/sessions', '--'+c.root.split('/').filter(Boolean).join('-')+'--');
-    if (!file || path.dirname(file)!==dir || !/^[\w.-]+\.jsonl$/.test(path.basename(file)) || !path.basename(file).endsWith('_'+c.parent+'.jsonl') || fs.realpathSync(file)!==file) throw Error('Pinned parent unavailable');
-    const rows = fs.readFileSync(file,'utf8').trimEnd().split('\n');
-    const header = JSON.parse(rows.shift());
-    if (header.type!=='session' || header.id!==c.parent || header.cwd!==c.root) throw Error('Parent identity mismatch');
+    const owner = db.prepare('select agent_session from owner').get()?.agent_session;
+    const sources = parentSources(c, owner);
     let started = false,submitted=false;
     const policy=c.submittedProse,eligiblePolicy=policy?.version===1&&policy.parent===c.parent;
-    if(intake?.watchTarget)intake.watchTarget(file);
-    const seen = new Set(), owners=new Map(), repeat=new Map();
+    if(intake?.watchTarget)intake.watchTarget(sources.at(-1).file);
+    const seen = new Set(), repeat=new Map();
     const inhibited=new Set(Object.values(c.turns).filter(n=>n&&(!n.text||typeof n.text!=='string')).map(n=>n.digest));
+    for (const {header, rows, pinned} of sources) {
+    const owners=new Map();
     for (const line of rows) {
-      let e; try { e=JSON.parse(line); } catch { gaps.push('Incomplete transcript record'); continue; }
+      let e; try { e=pinned?JSON.parse(line):claudeEntry(JSON.parse(line),header,c.root); } catch (err) { if (err.message==='Parent identity mismatch') throw err; gaps.push('Incomplete transcript record'); continue; }
+      if (!e) continue;
       const owningUser=ownerOfEntry(owners,e);
-      if (e.id===c.first) started=true;
+      if (pinned && e.id===c.first) started=true;
       if (!started || e.type!=='message' || seen.has(e.id)) continue;
       const m=e.message;
       if (!(m.role==='user' || m.role==='assistant')) continue;
@@ -66,16 +66,17 @@ function capture(config, scopedRoot, intake) {
       const literal=m.role==='user'&&Array.isArray(m.content)&&m.content.every(p=>p.type==='text')&&/^[A-Za-z ?!.]{1,80}$/.test(text)&&!inhibited.has(hash);
       if(literal&&note?.repeatExactUserText===true&&projection.visibility==='reviewed'&&projection.text===text)repeat.set(hash,e.id);
       if(literal&&!note&&repeat.has(hash)){projection.text=text;projection.visibility='reviewed';projection.reviewSource='approved-identical-user-text';}
-      if(submitted&&!note&&projection.visibility==='pending'&&!inhibited.has(hash)){
+      if(pinned&&submitted&&!note&&projection.visibility==='pending'&&!inhibited.has(hash)){
         const safe=require('./submitted-prose').submittedProse(text,m.role,m.content);if(safe)Object.assign(projection,safe);
       }
-      if(intake?.ownerParent===header.id&&!note&&!inhibited.has(hash)&&projection.visibility==='pending'&&(m.role==='user'||owningUser)&&!m.content.some(p=>p.type==='toolCall')){
+      if(intake?.ownerParent===c.parent&&!note&&!inhibited.has(hash)&&projection.visibility==='pending'&&(m.role==='user'||owningUser)&&!m.content.some(p=>p.type==='toolCall')){
         const display=require('./owner-display').ownerDisplay(text);if(display){projection.text=display;projection.visibility='private-owner';}
       }
       if(eligiblePolicy&&e.id===policy.after&&m.role==='user'&&projection.visibility==='reviewed'&&note?.digest===policy.digest)submitted=true;
       if(intake?.observe)intake.observe({id:e.id,role:m.role,at:e.timestamp,digest:hash,visibility:projection.visibility,copyMatches:intake.proposal?.id===e.id&&onlyRedacts(text,intake.proposal.text)});
       turns.push({id:e.id,...(m.role==='user'?{promptId:promptId(header.id,e.id)}:{replyTo:owningUser}),at:e.timestamp,role:m.role,...projection,topics:projection.text?(note?.topics||[]):[]});
       if (!projection.text) gaps.push(`${e.id}: ${projection.visibility}`);
+    }
     }
     if (!started) gaps.push('First handoff missing');
     for(const id of Object.keys(c.turns)) if(!seen.has(id)) gaps.push(`${id}: expected public turn missing`);
@@ -100,6 +101,49 @@ function capture(config, scopedRoot, intake) {
     const brief=require('./outcome-brief').buildBrief(c,{turns,routes,sessions},reportDigests);
     return {parent:c.parent, turns, topics:c.topics, routes, sessions, gaps, brief};
   } finally {db.close();}
+}
+// The pinned parent is the Pi session the manifest names; its transcript holds the
+// reviewed history. When orchestration has since moved to a Claude Code session
+// (the owner row in orchestrator.db names it), that session's transcript continues
+// the conversation. Its turns carry no review, so they stay pending unless the
+// owner reads them through a paired grant. Both files are resolved by exact ID in
+// a fixed directory and checked for identity; nothing else is discovered.
+const UUID=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+function ownedFile(file){const st=fs.lstatSync(file);if(!st.isFile()||st.uid!==process.getuid()||fs.realpathSync(file)!==file)throw Error('Pinned parent unavailable');return file;}
+function parentSources(c, owner) {
+  const dir = path.join(os.homedir(), '.pi/agent/sessions', '--'+c.root.split('/').filter(Boolean).join('-')+'--');
+  let file=null;
+  if (typeof owner==='string' && path.dirname(owner)===dir && /^[\w.-]+\.jsonl$/.test(path.basename(owner)) && path.basename(owner).endsWith('_'+c.parent+'.jsonl')) file=owner;
+  else if (UUID.test(c.parent)) { let names=[];try{names=fs.readdirSync(dir).filter(n=>/^[\w.-]+\.jsonl$/.test(n)&&n.endsWith('_'+c.parent+'.jsonl'));}catch{} if(names.length===1)file=path.join(dir,names[0]); }
+  if (!file) throw Error('Pinned parent unavailable');
+  ownedFile(file);
+  const rows = fs.readFileSync(file,'utf8').trimEnd().split('\n');
+  const header = JSON.parse(rows.shift());
+  if (header.type!=='session' || header.id!==c.parent || header.cwd!==c.root) throw Error('Parent identity mismatch');
+  const sources=[{header,rows,file,pinned:true}];
+  if (typeof owner==='string' && UUID.test(owner) && owner!==c.parent) {
+    const cfile=path.join(os.homedir(),'.claude/projects',c.root.replace(/[^A-Za-z0-9]/g,'-'),owner+'.jsonl');
+    ownedFile(cfile);
+    const crows=fs.readFileSync(cfile,'utf8').trimEnd().split('\n').filter(Boolean);
+    sources.push({header:{type:'session',id:owner,cwd:c.root},rows:crows,file:cfile,pinned:false});
+  } else if (typeof owner==='string' && file!==owner) throw Error('Pinned parent unavailable');
+  return sources;
+}
+// One Claude Code transcript record in the Pi entry shape the reader uses. Only
+// main-thread user and assistant records are messages; a user record made only of
+// tool results is a tool result, and tool calls keep their marker so they never
+// get owner text. Records of another session or directory are refused outright.
+function claudeEntry(e, header, root) {
+  if (!e || typeof e.uuid!=='string') return null;
+  if (e.type==='user'||e.type==='assistant') {
+    if (e.sessionId!==header.id || e.cwd!==root) throw Error('Parent identity mismatch');
+    if (e.isSidechain || e.isMeta || e.isCompactSummary) return { id:e.uuid, parentId:e.parentUuid||null, type:'record' };
+    const m=e.message||{}, raw=typeof m.content==='string'?[{type:'text',text:m.content}]:Array.isArray(m.content)?m.content:[];
+    const content=raw.filter(p=>p&&['text','tool_use','tool_result'].includes(p.type)).map(p=>p.type==='text'?{type:'text',text:String(p.text??'')}:p.type==='tool_use'?{type:'toolCall',name:p.name}:{type:'toolResult'});
+    const role=m.role==='user'&&content.length&&content.every(p=>p.type==='toolResult')?'toolResult':m.role;
+    return { id:e.uuid, parentId:e.parentUuid||null, type:'message', timestamp:e.timestamp, message:{ role, content } };
+  }
+  return { id:e.uuid, parentId:e.parentUuid||null, type:'record' };
 }
 function onlyRedacts(source,copy){
   if(typeof copy!=='string'||!copy.trim())return false;if(copy===source)return true;

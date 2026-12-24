@@ -1,6 +1,6 @@
 'use strict';
 // Paired owner-only reading: consent, authorization, redaction, history and new arrivals.
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{Readable}=require('node:stream'),{EventEmitter}=require('node:events'),{DatabaseSync}=require('node:sqlite');
+const test=require('node:test'),crypto=require('node:crypto'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{Readable}=require('node:stream'),{EventEmitter}=require('node:events'),{DatabaseSync}=require('node:sqlite');
 const {capture,digest}=require('../lib/orchestrator'),{ownerDisplay}=require('../lib/owner-display'),{promptApi}=require('../lib/prompt-api'),{subscribe}=require('../lib/prompt-changes'),store=require('../lib/prompt-state');
 const txt=text=>[{type:'text',text}];
 
@@ -57,4 +57,22 @@ test('an open subscriber is told about a new prompt and reply, and owner-read th
   d=(await call('/owner-read',consent,auth)).data;assert.deepEqual([d.turns.at(-1).text,d.turns.at(-1).replyTo],['They now arrive through the change stream.','00000006']);
   assert.equal(byId(d,'00000002').text,'Earlier reply about the timeline','history is still there');
   const shared=(await call('',undefined)).data;assert.equal(byId(shared,'00000006').text,null);
+});
+
+test('when orchestration moves to a Claude Code session, its transcript continues the pinned history without review',async t=>{
+  const {parent,config,root}=fixture(t),home=process.env.HOME,next='00000000-0000-4000-9000-0000000000c1',db=new DatabaseSync(path.join(root,'.agent-brain/orchestrator.db'));db.prepare('update owner set agent_session=?').run(next);db.close();
+  const cdir=path.join(home,'.claude/projects',root.replace(/[^A-Za-z0-9]/g,'-')),cfile=path.join(cdir,next+'.jsonl');fs.mkdirSync(cdir,{recursive:true});
+  let last=null;const add=(type,content,extra={})=>{const uuid=crypto.randomUUID();fs.appendFileSync(cfile,JSON.stringify({type,uuid,parentUuid:last,sessionId:next,cwd:root,timestamp:new Date().toISOString(),message:{role:type,content},...extra})+'\n');last=uuid;return uuid;};
+  fs.appendFileSync(cfile,JSON.stringify({type:'permission-mode',sessionId:next})+'\n');
+  const ask=add('user','what is the console doing now');add('assistant',[{type:'thinking',thinking:'x'}]);add('assistant',[{type:'tool_use',name:'Bash',input:{}}]);add('user',[{type:'tool_result',content:'out'}]);const reply=add('assistant',[{type:'text',text:'Landing the console.'}]);add('user','meta note',{isMeta:true});
+  const shared=(await call('',undefined)).data,a=byId(shared,ask);
+  assert.ok(byId(shared,'00000001'),'pinned history still shown');assert.deepEqual([a.role,a.text,a.visibility,a.promptId],['user',null,'pending',`BF:${next}:${ask}`]);
+  assert.equal(shared.turns.filter(x=>x.role==='user'&&x.at>=byId(shared,ask).at).length,1,'tool results and meta records are not prompts');
+  const code=store.withStore(config,true,db=>store.grant(db,'pair',parent)),auth={authorization:'Bearer '+(await call('/pair',{code})).data.token},consent={parent,mode:'private-history-and-future'};
+  let d=(await call('/owner-read',consent,auth)).data;assert.deepEqual([byId(d,ask).text,byId(d,ask).visibility],['what is the console doing now','private-owner']);assert.deepEqual([byId(d,reply).text,byId(d,reply).replyTo],['Landing the console.',ask]);
+  const res=new EventEmitter();let events=0,notified;res.writeHead=()=>res;res.write=x=>{if(x.startsWith('data:')){events++;notified?.();}};res.end=()=>{};subscribe(config,root,res,capture);t.after(()=>res.emit('close'));
+  await new Promise(r=>setTimeout(r,120));const arrived=new Promise((resolve,reject)=>{const tm=setTimeout(()=>reject(Error('no refresh event')),2000);notified=()=>{clearTimeout(tm);notified=null;resolve();};});
+  const fresh=add('user','a new prompt after the move');await arrived;d=(await call('/owner-read',consent,auth)).data;assert.equal(byId(d,fresh).text,'a new prompt after the move');
+  fs.appendFileSync(cfile,JSON.stringify({type:'user',uuid:crypto.randomUUID(),sessionId:'00000000-0000-4000-9000-0000000000ff',cwd:root,message:{role:'user',content:'foreign'}})+'\n');
+  assert.ok((await call('',undefined)).data.gaps.some(g=>/identity|unavailable/i.test(g)),'a record from another session refuses the source');
 });
