@@ -4184,10 +4184,14 @@ test('an interrupted upgrade tells the operator to restore the registry before r
   next.harnesses.pi.notes = ['Fixture differs from the previously installed registry.'];
   writeJson(sourceRegistry, next);
   const packageFile = path.join(brain, 'package.json');
-  writeJson(packageFile, { ...readJson(packageFile), version: '3.0.1' });
+  const current = readJson(packageFile).version;
+  const patch = current.replace(/\d+$/, n => String(Number(n) + 1));
+  writeJson(packageFile, { ...readJson(packageFile), version: patch });
   const changelog = path.join(brain, 'CHANGELOG.md');
   const oldChangelog = fs.readFileSync(changelog, 'utf8');
-  fs.writeFileSync(changelog, oldChangelog.replace(/^## 3\.0\.0 - (.+)$/m, '## 3.0.1 - $1\n\n### Fixed\n- FAC-57 — Fixture registry notes changed.\n\n$&'));
+  const top = new RegExp(`^## ${current.replace(/\./g, '\\.')} - (.+)$`, 'm');
+  assert.match(oldChangelog, top);
+  fs.writeFileSync(changelog, oldChangelog.replace(top, `## ${patch} - $1\n\n### Fixed\n- FAC-57 — Fixture registry notes changed.\n\n$&`));
   const incoming = fs.readFileSync(sourceRegistry), read = fs.readFileSync;
   let inject = true;
   let simulated = false;
