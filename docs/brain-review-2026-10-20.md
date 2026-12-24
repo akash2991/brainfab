@@ -71,9 +71,9 @@ Two tasks on a 12-file two-service repository (`evals/lab/`), four briefs: `poin
 | 2, opus | pointer / embedded / rules-only / none | 1304 / 990 / 492 / 279 | 3/3 all | 3/3, 3/3, 3/3, 1/3 | 3/3, 3/3, 3/3, 0/3 | 3/3, 3/3, –, – |
 | 2, sonnet | pointer / rules-only / none | 586 / 240 / 305 | 2/3, 3/3, 3/3 | 0/3, 3/3, 2/3 | 0/3, 1/3, 0/3 | 3/3, –, – |
 
-- The rule in the brief is what changes behaviour. `rules-only` matched or beat the installed brain on every grader, on both models and both tasks, at a third of the tokens. `embedded` (brain plus rules) was never worse than `pointer` and cost less.
+- The rule in the brief is what changes behaviour. `rules-only` matched or beat the installed brain on every grader, on both models and both tasks, at a third to a half of the input tokens. `embedded` (brain plus rules) was never worse than `pointer` and cost less.
 - The brain's gain over the bare ticket on Opus is test-first and the contract/consumer handling; a three-line brief delivers both.
-- On Sonnet the brain arm was the worst arm (one boundary violation, 0/3 compat), and the only arm where the agent, having read a persona that forbids web edits, shipped a required field that breaks the web and left the fix to someone else. Small n, but the direction matches the published persona and instruction-overhead results.
+- On Sonnet the brain arm was the worst arm (one boundary violation, 0/3 compat), and in all three of its runs the agent, having read a persona that forbids web edits, shipped a required field that breaks the web and left the fix to someone else (some bare-ticket runs did the same, without that reason). Small n, but the direction matches the published persona and instruction-overhead results.
 - When the brief says "read your persona and fetch your skills", Opus does (persona file read 3/3; up to 7 skills read in full in a run, and at least 4 in every run whose skill reads the grader could name). The 326 real briefs did not say it, and 307 of those subagents read nothing. The mechanism works when the brief carries it, and the brief is written by the main agent, which has no rule telling it to.
 
 ### 8. Routing experiment: nine personas vs four
