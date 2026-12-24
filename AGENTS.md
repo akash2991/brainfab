@@ -20,6 +20,7 @@ package.json     the brain's version (`version`) and the list of what a project 
 CHANGELOG.md     one section per brain version, newest first
 scripts/         validators, the eval runner, and build-brain.js
 infra/           source-only, never installed: dev-machines/ (Terraform, scripts, and policy for the EC2 machines developers work on)
+console/         source-only, never installed: the megafactory's page over every registered factory (console/README.md)
 .claude/commands/ .gemini/commands/ commands/ .pi/prompts/   slash commands: /brain, /brain-status, /orchestrator (plus the upstream set in the first three)
 evals/           trigger and routing evals; every skill needs a case
 docs/            anatomies and per-tool setup guides
@@ -39,6 +40,7 @@ docs/            anatomies and per-tool setup guides
 | Brain version and changelog | `node scripts/validate-changelog.js --base origin/main` |
 | Assemble the brain from `manifest.json` | `node scripts/build-brain.js` → `build/` |
 | Register and prove the telemetry hooks for an agent harness (`runtime/telemetry/README.md`) | `node scripts/agent-brain.js onboard [<harness>]` |
+| Console (the megafactory's page) | `node console/bin/console.js serve`; tests: `node --test console/test/*-test.js` |
 | Flow map (which flows are code, agent, or mixed): edit `docs/flow-map.json`, then | `node scripts/build-flow-map.js` → `docs/flow-map.html` |
 
 When gathering context from a document that describes code, check this checkout first: `node skills/documentation/scripts/artifact-sync.js context --path <document>`. Follow `references/context-scope.md` for changed sources or unknown coverage. `due` plans background work against the pushed branch; it is not a freshness check for the document you are reading.
