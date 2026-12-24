@@ -30,6 +30,7 @@ const EXEMPT_FILES = [
   /^infra\//,                                  // live AWS tags and names; renamed with their own migration (FAC-127)
   /^scripts\/lib\/legacy-names\.js$/,          // the migration itself
   /^scripts\/legacy-names-test\.js$/,
+  /^scripts\/brainfab-migration-test\.js$/,    // installs the old releases and checks the move
   /^scripts\/legacy-agent-brain\.js$/,         // the old command, kept until @@REMOVE@@
   /^scripts\/validate-names(-test)?\.js$/,     // this check
 ];
