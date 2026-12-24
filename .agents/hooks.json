@@ -1,5 +1,5 @@
 {
-  "agent-brain-branch-guard": {
+  "brainfab-branch-guard": {
     "PreToolUse": [
       {
         "matcher": "run_command|manage_task",
@@ -13,7 +13,7 @@
       }
     ]
   },
-  "agent-brain-artifact-sync": {
+  "brainfab-artifact-sync": {
     "Stop": [
       {
         "type": "command",
@@ -22,7 +22,7 @@
       }
     ]
   },
-  "agent-brain-telemetry": {
+  "brainfab-telemetry": {
     "SessionStart": [
       {
         "type": "command",

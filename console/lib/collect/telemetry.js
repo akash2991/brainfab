@@ -63,7 +63,7 @@ function collect(factories, now = Date.now(), env = process.env) {
     if (hit) perFactory[hit[0]].push({...s, hookTools:[...(calls.get(JSON.stringify([s.project,s.session])) || [])]});
   }
   // Whether a factory's main checkout carries the hooks at all: without them no event can arrive.
-  const installed = Object.fromEntries(roots.map(([id, root]) => [id, ['.agent-brain/telemetry', 'runtime/telemetry'].some(dir => fs.existsSync(path.join(root, dir, 'collect.cjs')))]));
+  const installed = Object.fromEntries(roots.map(([id, root]) => [id, ['.brainfab/telemetry', '.agent-brain/telemetry' /* migration (FAC-102): a factory on 4.x */, 'runtime/telemetry'].some(dir => fs.existsSync(path.join(root, dir, 'collect.cjs')))]));
   return { windowDays: DAYS, perFactory, installed, totals: Object.fromEntries(Object.entries(perFactory).map(([id, list]) => [id, totals(list)])) };
 }
 

@@ -4,7 +4,7 @@
 // traces unrelated projects or loads project code before native project trust.
 const fs = require('node:fs');
 const path = require('node:path');
-const GUARD = Symbol.for('agent-brain.observability.controller');
+const GUARD = Symbol.for('brainfab.observability.controller');
 const METADATA_CAPTURE_POLICY = Object.freeze({ schema: 1, enabled: true, captureMode: 'metadata-only' });
 const FULL_CAPTURE_POLICY = Object.freeze({ schema: 2, enabled: true, captureMode: 'full-content',
   capturePolicyVersion: 1, redactionPolicyVersion: 1, pii: 'retain', durableRetry: true });
@@ -38,15 +38,15 @@ function readMetadata(file, cap) {
 // undefined means no declaration; null means an explicit refusal (including
 // unreadable/invalid declarations). Only absence permits principal fallback.
 function declarationAt(root) {
-  const marker = path.join(root, '.agent-brain', 'tracing.json');
+  const marker = path.join(root, '.brainfab', 'tracing.json');
   try {
     const metadata = readMetadata(marker, 4096);
     if (metadata === undefined) return undefined;
     const config = JSON.parse(metadata);
     const policy = capturePolicy(config);
     if (!policy) return null;
-    if (config.runtime !== undefined && !['.agent-brain/observability', 'runtime/langfuse'].includes(config.runtime)) return null;
-    const entry = path.join(root, config.runtime || '.agent-brain/observability', 'pi.js');
+    if (config.runtime !== undefined && !['.brainfab/observability', 'runtime/langfuse'].includes(config.runtime)) return null;
+    const entry = path.join(root, config.runtime || '.brainfab/observability', 'pi.js');
     return fs.statSync(entry).isFile() ? { entry, policy } : null;
   } catch { return null; }
 }
@@ -54,7 +54,7 @@ function declarationAt(root) {
 // Read-only lookup before project factories run: no subprocess, timer or
 // project-code execution. Git worktree files identify the principal .git dir.
 // Schema 1 is unchanged. Schema 2 requires EVERY consent fact below; neither
-// a mode label nor --brain-tracing is a grant. durableRetry covers already
+// a mode label nor --brainfab-tracing is a grant. durableRetry covers already
 // captured records after marker removal/downgrade, NOT historical backfill.
 function capturePolicy(config) {
   if (!config || config.enabled !== true) return null;
@@ -118,20 +118,20 @@ function findRuntime(cwd) { return findRuntimeSync(cwd); }
 function isTracingAllowed(ctx, { perRun = false, enabled = true } = {}) {
   try {
     if (!enabled || typeof ctx?.isProjectTrusted !== 'function' || !ctx.isProjectTrusted()) return false;
-    const suppression = globalThis[Symbol.for('agent-brain.observability.legacy-suppression')];
+    const suppression = globalThis[Symbol.for('brainfab.observability.legacy-suppression')];
     const legacy = suppression?.active ? suppression.original : process.env.LANGFUSE_TRACING_ENABLED;
-    if ([process.env.BRAIN_TRACING_ENABLED, legacy].some(value => ['false', '0'].includes(String(value || '').toLowerCase()))) return false;
+    if ([process.env.BRAINFAB_TRACING_ENABLED, process.env.BRAIN_TRACING_ENABLED /* migration (FAC-102) */, legacy].some(value => ['false', '0'].includes(String(value || '').toLowerCase()))) return false;
     const declaration = findPolicySync(ctx.cwd);
     return declaration !== null && (declaration !== undefined || perRun === true);
   } catch { return false; }
 }
 
-module.exports = function brainWorktreeBootstrap(pi) {
+module.exports = function brainfabWorktreeBootstrap(pi) {
   // In opted-in projects only, prevent the known legacy Pi plugin from
   // enabling itself during factory loading. Restore the user's actual setting
   // before the first-party adapter starts; unrelated projects are untouched.
   const optedIn = findRuntimeSync(process.cwd());
-  const suppressionKey = Symbol.for('agent-brain.observability.legacy-suppression');
+  const suppressionKey = Symbol.for('brainfab.observability.legacy-suppression');
   const previous = globalThis[suppressionKey];
   const original = previous?.active ? previous.original : process.env.LANGFUSE_TRACING_ENABLED;
   if (optedIn) {
@@ -140,18 +140,18 @@ module.exports = function brainWorktreeBootstrap(pi) {
     // Register the narrow tool schema early enough for native --tools
     // validation, but execute no project code until trust/startup completes.
     if (pi.registerTool) {
-      const proxyKey = Symbol.for('agent-brain.observability.context-tool-proxy');
+      const proxyKey = Symbol.for('brainfab.observability.context-tool-proxy');
       const proxyOwner = {};
       globalThis[proxyKey] = proxyOwner;
       pi.on('session_shutdown', () => { if (globalThis[proxyKey] === proxyOwner) delete globalThis[proxyKey]; });
-      pi.registerTool({ name: 'brain_context', label: 'Brain context',
-      description: 'Set or query non-secret brain persona/ticket context in this opted-in project.',
+      pi.registerTool({ name: 'brainfab_context', label: 'Brainfab context',
+      description: 'Set or query non-secret brainfab persona/ticket context in this opted-in project.',
       parameters: { type: 'object', properties: { persona: { type: 'string' }, ticketId: { type: 'string' } }, additionalProperties: false },
       execute: async (...args) => {
         const ctx = args[4];
-        if (!ctx || typeof ctx.isProjectTrusted !== 'function' || !ctx.isProjectTrusted()) return { content: [{ type: 'text', text: 'Brain tracing requires project trust.' }], details: undefined };
+        if (!ctx || typeof ctx.isProjectTrusted !== 'function' || !ctx.isProjectTrusted()) return { content: [{ type: 'text', text: 'Brainfab tracing requires project trust.' }], details: undefined };
         const tool = globalThis[GUARD]?.controller?.getContextTool?.();
-        return tool ? tool.execute(...args) : { content: [{ type: 'text', text: 'Brain tracing is unavailable.' }], details: undefined };
+        return tool ? tool.execute(...args) : { content: [{ type: 'text', text: 'Brainfab tracing is unavailable.' }], details: undefined };
       } });
     }
   }
@@ -170,7 +170,7 @@ module.exports = function brainWorktreeBootstrap(pi) {
       const controller = (factory.default || factory)(pi);
       await controller?.start?.(ctx);
     } catch {
-      if (ctx.hasUI) ctx.ui.setStatus('brain-tracing', 'brain tracing: bootstrap unavailable; no content exported');
+      if (ctx.hasUI) ctx.ui.setStatus('brainfab-tracing', 'brainfab tracing: bootstrap unavailable; no content exported');
     }
   });
 };

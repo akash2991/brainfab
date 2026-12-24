@@ -1,17 +1,17 @@
 'use strict';
 const localTime = iso => iso ? esc(new Date(iso).toLocaleString()) : 'not reported';
 function projectOverview(fs) {
-  if (route().scope === 'all') return `<h3>Factory maintenance &amp; delivery</h3><div class="list">${fs.map(f=>`<a class="shift" href="#/${encodeURIComponent(f.id)}/home"><strong>${esc(f.name)}</strong><span>${f.brain ? 'Maintain BrainFab · skills, personas and evals' : 'Build with BrainFab · repository delivery'}</span><span>Inspect →</span></a>`).join('')}</div>`;
+  if (route().scope === 'all') return `<h3>Factory maintenance &amp; delivery</h3><div class="list">${fs.map(f=>`<a class="shift" href="#/${encodeURIComponent(f.id)}/home"><strong>${esc(f.name)}</strong><span>${f.brainfab ? 'Maintain Brainfab · skills, personas and evals' : 'Build with Brainfab · repository delivery'}</span><span>Inspect →</span></a>`).join('')}</div>`;
   const f=fs[0];
   if (!f) return '';
   const id=encodeURIComponent(f.id);
   const card=(title,value,note)=>`<div class="card"><label>${title}</label><b>${value ?? 'Unknown'}</b><span>${note}</span></div>`;
   const links=`<p><a href="#/${id}/skills">Observed skill reads &amp; calls</a> · <a href="#/${id}/employees">Agent lineage</a> · <a href="#/${id}/flow">Delivery evidence</a></p>`;
-  if (!f.brain) {
+  if (!f.brainfab) {
     return `<h3>Repository delivery · ${esc(f.name)}</h3>${links}`;
   }
   const m=f.inventory;
-  const heading='<h3>BrainFab maintenance</h3>';
+  const heading='<h3>Brainfab maintenance</h3>';
   if (!m?.ok) return heading+'<p>Inventory and eval evidence unavailable.</p>'+links;
   const g=m.grades;
   return `${heading}<div class="cards">${card('Skills',m.skills.length,'Manifest and SKILL.md')}${card('Agent personas',m.personas.length,'Definitions, not live workers')}${card('Eval coverage',`${m.cases.length}/${m.skills.length}`,'Skills with a case file')}${card('Eval checks passed',g?.reports?`${g.passed}/${g.total}`:null,g?.reports?`Passed / graded checks in ${g.reports} saved reports`:'No valid saved grading reports')}</div>

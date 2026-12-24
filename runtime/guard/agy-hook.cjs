@@ -2,7 +2,7 @@
 'use strict';
 
 // Antigravity (agy) PreToolUse hook for the branch guard (guard.cjs).
-// Configured in .agents/hooks.json under "agent-brain-branch-guard" (matcher: "run_command|manage_task").
+// Configured in .agents/hooks.json under "brainfab-branch-guard" (matcher: "run_command|manage_task").
 // Workspace PreToolUse hooks in Antigravity fail open on non-zero exit or malformed JSON, so
 // every refusal — including unreadable input, missing guard module, missing command on a
 // matched run_command/send_input call, or an internal check failure — emits a valid protojson

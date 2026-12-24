@@ -10,13 +10,13 @@ const path = require('path');
 const { plan, usedHostPorts, freePorts, shellQuote } = require('../skills/development-setup/scripts/agent-env');
 
 // Port claims live under the user's home: the tests use a scratch home (inherited by the scripts they spawn), never the real one.
-process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-test-home-'));
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-test-home-'));
 process.on('exit', () => fs.rmSync(process.env.HOME, { recursive: true, force: true }));
 
 // Docker and the package managers are fakes on PATH, so the Compose and install steps run the same with or without a
 // Docker daemon. The fake keeps Compose state in FAKE_DOCKER_STATE ({ up, projects: { <p>: { containers: [{ id, dir }],
 // volumes, networks } }, daemon }) and logs every call to FAKE_TOOL_LOG. By default Docker is down.
-const FAKES = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-test-fakes-'));
+const FAKES = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-test-fakes-'));
 process.on('exit', () => fs.rmSync(FAKES, { recursive: true, force: true }));
 fs.writeFileSync(path.join(FAKES, 'docker'), `#!/usr/bin/env node
 const fs = require('fs');
@@ -72,7 +72,7 @@ test('names that are not <TICKET>-<slug> are refused', () => {
 });
 
 test('a worktree inside a harness directory is refused', () => {
-  assert.throws(() => plan('ENG-1-x', '/home/me/.claude/app'), /harness or brain directory/);
+  assert.throws(() => plan('ENG-1-x', '/home/me/.claude/app'), /harness or brainfab directory/);
 });
 
 test('host ports are read from docker ps, including ranges', () => {
@@ -227,7 +227,7 @@ test('teardown works only on what the ledger holds for this owner, with a clean 
   assert.strictEqual(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(wt));
   assert.strictEqual(run(['branch', '--list', 'ENG-21-mine']), '');
-  const ledger = JSON.parse(fs.readFileSync(path.join(repo, '.git', 'brain-env-ledger.json'), 'utf8'));
+  const ledger = JSON.parse(fs.readFileSync(path.join(repo, '.git', 'brainfab-env-ledger.json'), 'utf8'));
   assert.strictEqual(ledger['ENG-21-mine'], undefined);
 
   fs.rmSync(parent, { recursive: true, force: true });
@@ -253,7 +253,7 @@ test('a second owner cannot take over an environment, reuse it, or read a corrup
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /--owner <name> is required/);
   // a corrupt ledger stops every command rather than reading as empty
-  fs.writeFileSync(path.join(repo, '.git', 'brain-env-ledger.json'), '{"ENG-30-x": ');
+  fs.writeFileSync(path.join(repo, '.git', 'brainfab-env-ledger.json'), '{"ENG-30-x": ');
   r = node(['teardown', 'ENG-30-x', '--owner', 'alice']);
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /does not parse/);
@@ -288,7 +288,7 @@ test('two repositories with the same environment name get different ports, and r
   const portB = rb.stdout.match(/HOST_PORT_1='(\d+)'/)[1];
   assert.notStrictEqual(portA, portB);
 
-  const claimsFile = path.join(home, '.agent-brain', 'port-claims.json');
+  const claimsFile = path.join(home, '.brainfab', 'port-claims.json');
   const claims = JSON.parse(fs.readFileSync(claimsFile, 'utf8'));
   assert.strictEqual(Object.keys(claims).length, 2, 'one claim map per repository');
 
@@ -351,8 +351,8 @@ test('a teardown that waits for the lifecycle lock checks ownership under it, so
   const { parent, repo } = makeRepo('race-');
   const node = args => spawnSync('node', [SCRIPT, ...args], { cwd: repo, encoding: 'utf8' });
   assert.strictEqual(node(['spawn', 'ENG-40-x', '--persona', 'be', '--owner', 'alice']).status, 0);
-  const ledgerFile = path.join(repo, '.git', 'brain-env-ledger.json');
-  const lifecycle = path.join(repo, '.git', 'brain-env-lifecycle');
+  const ledgerFile = path.join(repo, '.git', 'brainfab-env-ledger.json');
+  const lifecycle = path.join(repo, '.git', 'brainfab-env-lifecycle');
   const held = path.join(parent, 'held');
   // A separate process holds the lifecycle lock and, while holding it, hands the environment to bob.
   const holder = `
@@ -424,8 +424,8 @@ test('a reclaim marker is never expired by age, so a suspended reclaimer keeps i
 
 test('a legacy flat claim keeps its ports for a repository that spawns the same environment name', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-home-'));
-  fs.mkdirSync(path.join(home, '.agent-brain'));
-  fs.writeFileSync(path.join(home, '.agent-brain', 'port-claims.json'), JSON.stringify({ 'ENG-1-demo': [20000] }));
+  fs.mkdirSync(path.join(home, '.brainfab'));
+  fs.writeFileSync(path.join(home, '.brainfab', 'port-claims.json'), JSON.stringify({ 'ENG-1-demo': [20000] }));
   const repo = makeRepo('legacy-');
   const r = spawnSync('node', [SCRIPT, 'spawn', 'ENG-1-demo', '--owner', 'tester', '--persona', 'web-engineer', '--ports', '1'],
     { cwd: repo.repo, encoding: 'utf8', env: { ...process.env, HOME: home } });
@@ -437,7 +437,7 @@ test('a legacy flat claim keeps its ports for a repository that spawns the same 
 
 const gitIn = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
 const commitFile = (cwd, name, text) => { fs.writeFileSync(path.join(cwd, name), text); gitIn(cwd, ['add', name]); gitIn(cwd, ['commit', '-q', '-m', name]); };
-const ledgerOf = repo => JSON.parse(fs.readFileSync(path.join(repo, '.git', 'brain-env-ledger.json'), 'utf8'));
+const ledgerOf = repo => JSON.parse(fs.readFileSync(path.join(repo, '.git', 'brainfab-env-ledger.json'), 'utf8'));
 
 function fakeTools(state = { up: false, projects: {} }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-state-'));
@@ -581,12 +581,12 @@ test('spawn installs from the root lockfiles once per environment, and stdout st
 });
 
 const composeClaims = env => {
-  const file = path.join(env.HOME, '.agent-brain', 'compose-claims.json');
+  const file = path.join(env.HOME, '.brainfab', 'compose-claims.json');
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 };
 
 function scratchHome(env) {
-  return { ...env, HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'brain-home-')) };
+  return { ...env, HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-home-')) };
 }
 
 test('spawn reserves the Compose project and brings it up from the worktree; teardown brings down exactly that project', () => {
@@ -805,7 +805,7 @@ test('a locked worktree stops teardown before the Compose volumes go, and a fail
   assert.deepStrictEqual(tools.state().projects['eng-85-lock'].volumes, ['eng-85-lock_data'], 'the snapshot volume survives');
   gitIn(repo, ['worktree', 'unlock', wt]);
   // The claims file cannot be read: teardown stops before the ledger entry goes, and the next run finishes.
-  const claims = path.join(env.HOME, '.agent-brain', 'port-claims.json');
+  const claims = path.join(env.HOME, '.brainfab', 'port-claims.json');
   const good = fs.readFileSync(claims, 'utf8');
   fs.writeFileSync(claims, '{');
   r = node(['teardown', 'ENG-85-lock', '--owner', 'a']);
@@ -879,7 +879,7 @@ test('an environment recorded by new-worktree.js is refused by spawn and teardow
   const wt = path.join(parent, 'ENG-89-old');
   gitIn(repo, ['worktree', 'add', '-q', '--no-track', '-b', 'ENG-89-old', wt, 'main']);
   const legacy = { 'ENG-89-old': { owner: 'a', branch: 'ENG-89-old', worktree: wt, ports: [], composeProject: 'eng-89-old', createdAt: '2026-11-01T00:00:00Z' } };
-  fs.writeFileSync(path.join(repo, '.git', 'brain-env-ledger.json'), JSON.stringify(legacy));
+  fs.writeFileSync(path.join(repo, '.git', 'brainfab-env-ledger.json'), JSON.stringify(legacy));
   // its stack is still running
   const tools = fakeTools({ up: true, projects: { 'eng-89-old': { containers: [{ id: 'l1', dir: fs.realpathSync(parent) + '/ENG-89-old' }], volumes: ['eng-89-old_data'], networks: [] } } });
   const node = runner(repo, scratchHome(tools.env));
@@ -930,7 +930,7 @@ test('a spawn killed mid-checkout left proof in git\'s lock: the next spawn resu
   process.kill(-child.pid, 'SIGKILL');
   await new Promise(r => setTimeout(r, 100));
   fs.rmSync(hook);
-  assert.ok(!fs.existsSync(path.join(admin, 'brain-env-mark')), 'killed before the mark file was written');
+  assert.ok(!fs.existsSync(path.join(admin, 'brainfab-env-mark')), 'killed before the mark file was written');
   const node = runner(repo);
   let r = node(['spawn', 'ENG-91-kill', '--owner', 'a', '--persona', 'be']);
   assert.strictEqual(r.status, 0, r.stderr);
@@ -967,7 +967,7 @@ test('a teardown run again after its branch decision never deletes a branch made
   const env = scratchHome(tools.env);
   const node = runner(repo, env);
   assert.strictEqual(node(['spawn', 'ENG-93-once', '--owner', 'a', '--persona', 'be', '--ports', '1']).status, 0);
-  const claims = path.join(env.HOME, '.agent-brain', 'port-claims.json');
+  const claims = path.join(env.HOME, '.brainfab', 'port-claims.json');
   const good = fs.readFileSync(claims, 'utf8');
   fs.writeFileSync(claims, '{');
   let r = node(['teardown', 'ENG-93-once', '--owner', 'a']);
@@ -1023,7 +1023,7 @@ test('a Docker daemon that changes during spawn stops it before anything is rese
 //   SHIM_KILL=add-after    the script dies right after git ran `worktree add`
 //   SHIM_KILL=delete-before / delete-after   the script dies on `update-ref -d`, before or after git runs it
 const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-const SHIM = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-git-shim-'));
+const SHIM = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-git-shim-'));
 process.on('exit', () => fs.rmSync(SHIM, { recursive: true, force: true }));
 fs.writeFileSync(path.join(SHIM, 'git'), `#!/bin/sh
 case "$SHIM_KILL $*" in

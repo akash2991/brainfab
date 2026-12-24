@@ -196,9 +196,9 @@ function render() {
   const scopedPath = page;
   if (!snap && (!prompts || scope!=='all')) { document.getElementById('view').textContent='Resolving factory scope…'; return; }
   if (snap && scope!=='all' && !snap.factories.some(f=>f.id===scope)) {
-    const brain = snap.factories.find(f=>f.brain && f.id==='agent-skills');
-    if (brain && /^brainfab$/i.test(scope)) {
-      location.replace(location.hash.replace(/^#\/[^/]+/, '#/'+brain.id));
+    const brainfab = snap.factories.find(f=>f.brainfab && f.id==='brainfab');
+    if (brainfab && /^brainfab$/i.test(scope)) {
+      location.replace(location.hash.replace(/^#\/[^/]+/, '#/'+brainfab.id));
       return;
     }
     document.getElementById('side').replaceChildren();

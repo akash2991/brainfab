@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mine Claude Code transcripts (~/.claude/projects/<proj>/*.jsonl) for brain usage.
+"""Mine Claude Code transcripts (~/.claude/projects/<proj>/*.jsonl) for brainfab usage.
 
 Per session: persona declared, skills read, personas read, subagent spawns,
 user corrections, token usage. Prints a JSON summary and a table.
@@ -70,7 +70,7 @@ def mine(path):
                     s["human_turns"] += 1
                     if not s["first_prompt"]:
                         s["first_prompt"] = txt[:160].replace("\n", " ")
-                    if txt.lstrip().startswith("/brain") or "<command-name>/brain" in txt:
+                    if txt.lstrip().startswith("/brainfab") or "<command-name>/brainfab" in txt:
                         s["brain_cmd"] += 1
                     if CORRECTION_RX.search(txt) and len(txt) < 1500:
                         s["corrections"].append(txt[:220].replace("\n", " "))

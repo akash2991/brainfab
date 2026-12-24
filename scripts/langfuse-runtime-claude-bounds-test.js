@@ -13,10 +13,10 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-claude-bounds-'));
-Object.assign(process.env, { BRAIN_TRACE_STATE_DIR: path.join(root, 'state'),
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-claude-bounds-'));
+Object.assign(process.env, { BRAINFAB_TRACE_STATE_DIR: path.join(root, 'state'),
   LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'http://127.0.0.1:9' });
-delete process.env.BRAIN_TRACING_ENABLED;
+delete process.env.BRAINFAB_TRACING_ENABLED;
 delete process.env.LANGFUSE_TRACING_ENABLED;
 const { processClaudeHook, runClaudeHook } = require('../runtime/langfuse/claude.cjs');
 const { createFlow } = require('../runtime/langfuse/flow.cjs');
@@ -29,7 +29,7 @@ async function until(check, ms = 30000) {
   return false;
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const stateDirs = [process.env.BRAIN_TRACE_STATE_DIR];
+const stateDirs = [process.env.BRAINFAB_TRACE_STATE_DIR];
 // The background uploader holds a 'flusher' claim while it runs.
 const uploaderIdle = stateDir => {
   try { return fs.readdirSync(path.join(stateDir, 'flusher-claims')).length === 0; } catch { return true; }
@@ -55,7 +55,7 @@ class StubFlow {
   update(run, patch) { this.run = { ...run, ...patch }; return this.run; }
   submit(_run, records) { this.queued.push(...records); }
   async flush() { this.flushes++; }
-  captureBrainCommand(run) { return run; }
+  captureBrainfabCommand(run) { return run; }
   captureSkill(run) { return run; }
   createToolLaunch() { return { nonce: 'a'.repeat(43) }; }
 }
@@ -77,8 +77,8 @@ function fakeGit(behaviour, extraEnv = {}) {
   fs.mkdirSync(bin); fs.mkdirSync(path.join(project, '.git'), { recursive: true }); fs.mkdirSync(pids);
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n${behaviour(pids)}\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-    BRAIN_TRACE_STATE_DIR: path.join(dir, 'state'), ...extraEnv };
-  stateDirs.push(env.BRAIN_TRACE_STATE_DIR);
+    BRAINFAB_TRACE_STATE_DIR: path.join(dir, 'state'), ...extraEnv };
+  stateDirs.push(env.BRAINFAB_TRACE_STATE_DIR);
   return { project, pids, env, live: () => fs.readdirSync(pids).map(Number).filter(alive) };
 }
 function hook(env, payload) {
@@ -109,7 +109,7 @@ test('a hook returns the event processed, with actor context', async () => {
   const sessionId = crypto.randomUUID();
   const output = await runClaudeHook({ hook_event_name: 'SessionStart', session_id: sessionId, cwd: root }, { inlineMs: 5000 });
   assert.match(output?.hookSpecificOutput?.additionalContext || '', /--actor [A-Za-z0-9_-]{32,}/);
-  const tool = hook({ ...process.env, BRAIN_TRACE_HOOK_INLINE_MS: '5000' }, { hook_event_name: 'PostToolUse', session_id: sessionId, cwd: root,
+  const tool = hook({ ...process.env, BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' }, { hook_event_name: 'PostToolUse', session_id: sessionId, cwd: root,
     tool_use_id: 'toolu_inline', tool_name: 'Bash', tool_input: {}, tool_response: {}, duration_ms: 3 });
   assert.equal(tool.stdout, '');
   const flow = createFlow({ harness: 'claude', cwd: root, env: process.env });
@@ -127,7 +127,7 @@ test('the kill switch and ordinary PreToolUse return at once and record nothing'
   const sessionId = crypto.randomUUID();
   const started = Date.now();
   assert.equal(await runClaudeHook({ hook_event_name: 'PostToolUse', session_id: sessionId, cwd: root, tool_use_id: 'toolu_off' },
-    { env: { ...process.env, BRAIN_TRACING_ENABLED: 'false' } }), null);
+    { env: { ...process.env, BRAINFAB_TRACING_ENABLED: 'false' } }), null);
   // Older settings register PreToolUse for every tool; only dispatch and
   // skill calls are worth a hook.
   assert.equal(await runClaudeHook({ hook_event_name: 'PreToolUse', session_id: sessionId, cwd: root,
@@ -139,7 +139,7 @@ test('the kill switch and ordinary PreToolUse return at once and record nothing'
 test('a stuck subprocess cannot hold the hook past its cap or outlive it', async () => {
   // git ignores SIGTERM and sleeps: the work process is stuck in a native call.
   // A 2 s cap leaves the work process time to reach git before it is killed.
-  const git = fakeGit(pids => `trap '' TERM\necho $$ > "${pids}/$$"\nsleep 30`, { BRAIN_TRACE_HOOK_INLINE_MS: '2000' });
+  const git = fakeGit(pids => `trap '' TERM\necho $$ > "${pids}/$$"\nsleep 30`, { BRAINFAB_TRACE_HOOK_INLINE_MS: '2000' });
   for (const event of ['SessionStart', 'PostToolUse']) {
     const { elapsed } = hook(git.env, { hook_event_name: event, session_id: crypto.randomUUID(), cwd: git.project,
       tool_use_id: 'toolu_stuck', tool_name: 'Bash' });
@@ -152,7 +152,7 @@ test('a stuck subprocess cannot hold the hook past its cap or outlive it', async
 test('a subprocess background child dies with its work process on a normal exit', async () => {
   // git starts a detached background sleep, records it, and exits at once.
   // A generous cap: this test is about cleanup after a normal exit, not the cap.
-  const git = fakeGit(pids => `sleep 30 </dev/null >/dev/null 2>&1 &\necho $! > "${pids}/$!"`, { BRAIN_TRACE_HOOK_INLINE_MS: '5000' });
+  const git = fakeGit(pids => `sleep 30 </dev/null >/dev/null 2>&1 &\necho $! > "${pids}/$!"`, { BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' });
   hook(git.env, { hook_event_name: 'PostToolUse', session_id: crypto.randomUUID(), cwd: git.project,
     tool_use_id: 'toolu_bg', tool_name: 'Bash', duration_ms: 1 });
   assert.ok(fs.readdirSync(git.pids).length > 0, 'background child was started');
@@ -167,14 +167,14 @@ test('a stalled filesystem cannot hold the hook', () => {
   fs.writeFileSync(shim, `const fs = require('node:fs'); const mkdir = fs.mkdirSync;
     fs.mkdirSync = (target, ...rest) => { if (String(target).startsWith(${JSON.stringify(stateDir)}))
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 9000); return mkdir(target, ...rest); };`);
-  const { elapsed } = hook({ ...process.env, BRAIN_TRACE_STATE_DIR: stateDir, NODE_OPTIONS: `--require ${shim}` },
+  const { elapsed } = hook({ ...process.env, BRAINFAB_TRACE_STATE_DIR: stateDir, NODE_OPTIONS: `--require ${shim}` },
     { hook_event_name: 'PostToolUse', session_id: crypto.randomUUID(), cwd: root, tool_use_id: 'toolu_stall', tool_name: 'Bash' });
   assert.ok(elapsed < 2500, `hook held for ${elapsed} ms`);
 });
 
 test('an older cached bootstrap calling the new runtime still exits on its own', async () => {
   // Old bootstraps call handleClaudeHook(payload) and never exit explicitly.
-  const git = fakeGit(pids => `trap '' TERM\necho $$ > "${pids}/$$"\nsleep 30`, { BRAIN_TRACE_HOOK_INLINE_MS: '300' });
+  const git = fakeGit(pids => `trap '' TERM\necho $$ > "${pids}/$$"\nsleep 30`, { BRAINFAB_TRACE_HOOK_INLINE_MS: '300' });
   const program = `const { handleClaudeHook } = require(${JSON.stringify(require.resolve('../runtime/langfuse/claude.cjs'))});
     handleClaudeHook(${JSON.stringify({ hook_event_name: 'SessionStart', session_id: crypto.randomUUID(), cwd: git.project })})
       .then(output => { if (output) process.stdout.write(JSON.stringify(output)); });`;
@@ -240,13 +240,13 @@ test('a dispatch through the production path binds the child and writes no paylo
   const child = flow.session(childNative), resolved = child && flow.resolve(child);
   assert.equal(resolved?.parentSpanId, parent.rootSpanId, 'child bound to its exact caller');
   assert.equal(resolved.traceId, parent.traceId);
-  await until(() => uploaderIdle(process.env.BRAIN_TRACE_STATE_DIR), 20000);
+  await until(() => uploaderIdle(process.env.BRAINFAB_TRACE_STATE_DIR), 20000);
   // Metadata-only (no marker): no prompt or tool bytes anywhere in private state.
   const files = [];
   const walk = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full); else if (entry.isFile()) files.push(full); } };
-  walk(process.env.BRAIN_TRACE_STATE_DIR);
+  walk(process.env.BRAINFAB_TRACE_STATE_DIR);
   for (const file of files) for (const secret of secrets) {
     assert.ok(!fs.readFileSync(file).includes(secret), `${secret} found in ${path.relative(root, file)}`);
   }
@@ -256,7 +256,7 @@ test('a burst of hooks starts at most a couple of uploaders', async () => {
   const git = fakeGit(() => 'exit 1');
   const uploaders = new Set();
   const sampler = setInterval(() => {
-    try { for (const name of fs.readdirSync(path.join(git.env.BRAIN_TRACE_STATE_DIR, 'flusher-claims'))) uploaders.add(name.split('-')[0]); } catch { /* not yet */ }
+    try { for (const name of fs.readdirSync(path.join(git.env.BRAINFAB_TRACE_STATE_DIR, 'flusher-claims'))) uploaders.add(name.split('-')[0]); } catch { /* not yet */ }
   }, 10);
   await Promise.all(Array.from({ length: 20 }, (_, i) => new Promise(resolve => {
     const child = spawn(process.execPath, [hookCli], { env: git.env, stdio: ['pipe', 'ignore', 'ignore'] });
@@ -264,7 +264,7 @@ test('a burst of hooks starts at most a couple of uploaders', async () => {
     child.stdin.end(JSON.stringify({ hook_event_name: 'PostToolUse', session_id: crypto.randomUUID(), cwd: git.project,
       tool_use_id: `toolu_${i}`, tool_name: 'Bash', tool_input: {}, tool_response: {}, duration_ms: 1 }));
   })));
-  await until(() => uploaderIdle(git.env.BRAIN_TRACE_STATE_DIR), 30000);
+  await until(() => uploaderIdle(git.env.BRAINFAB_TRACE_STATE_DIR), 30000);
   clearInterval(sampler);
   // Racing hooks can each see no uploader and start one; the losers exit.
   assert.ok(uploaders.size <= 4, `${uploaders.size} uploader processes for 20 hooks`);
@@ -297,7 +297,7 @@ test('a dead uploader does not stop later hooks from starting a new one', async 
   fs.mkdirSync(path.join(stateDir, 'flusher-claims'), { mode: 0o700 });
   fs.writeFileSync(path.join(stateDir, 'flusher-claims', `${dead}-${'a'.repeat(32)}.json`),
     JSON.stringify({ pid: dead, token: 'a'.repeat(32), start: 'Mon Jan  1 00:00:00 2024', choosing: false, ticket: 1 }), { mode: 0o600 });
-  const env = { ...process.env, BRAIN_TRACE_STATE_DIR: stateDir, BRAIN_TRACE_HOOK_INLINE_MS: '5000' };
+  const env = { ...process.env, BRAINFAB_TRACE_STATE_DIR: stateDir, BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' };
   hook(env, { hook_event_name: 'PostToolUse', session_id: crypto.randomUUID(), cwd: root,
     tool_use_id: 'toolu_after_dead', tool_name: 'Bash', duration_ms: 1 });
   // The new uploader recovers the dead claim and then releases its own.
@@ -312,7 +312,7 @@ test('stalled runtime discovery cannot hold the installed bootstrap or the per-r
   fs.writeFileSync(shim, `const fs = require('node:fs'); const lstat = fs.lstatSync;
     fs.lstatSync = (target, ...rest) => { if (String(target).endsWith('tracing.json'))
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 9000); return lstat(target, ...rest); };`);
-  const env = { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAIN_TRACE_HOOK_INLINE_MS: '500' };
+  const env = { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAINFAB_TRACE_HOOK_INLINE_MS: '500' };
   const sessionId = crypto.randomUUID();
   const input = JSON.stringify({ hook_event_name: 'PostToolUse', session_id: sessionId, cwd: root, tool_use_id: 'toolu_discover', tool_name: 'Bash' });
   const runtime = path.join(__dirname, '../runtime/langfuse');
@@ -333,12 +333,12 @@ test('event work never outlives a supervising entrypoint that timed out after sl
   // work process then takes 0.6 s longer, so without the shared deadline it
   // would finish after the entrypoint returned.
   fs.writeFileSync(shim, `const delay = process.argv.includes('--claude-hook-child') ? 1250
-      : process.argv.includes('--agent-brain-detached') && process.argv.includes('event') ? 600 : 0;
+      : process.argv.includes('--brainfab-detached') && process.argv.includes('event') ? 600 : 0;
     if (delay) { const fs = require('node:fs'); const lstat = fs.lstatSync; let slowed = false;
       fs.lstatSync = (target, ...rest) => { if (!slowed && String(target).endsWith('tracing.json')) { slowed = true;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay); } return lstat(target, ...rest); }; }`);
   const sessionId = crypto.randomUUID();
-  const env = { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAIN_TRACE_HOOK_INLINE_MS: '500' };
+  const env = { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAINFAB_TRACE_HOOK_INLINE_MS: '500' };
   const input = JSON.stringify({ hook_event_name: 'PostToolUse', session_id: sessionId, cwd: root,
     tool_use_id: 'toolu_slow_discovery', tool_name: 'Bash', tool_input: {}, tool_response: {}, duration_ms: 1 });
   const result = spawnSync(process.execPath, [path.join(__dirname, '../runtime/langfuse/exec.cjs'), '--claude-hook', sessionId, root],
@@ -393,7 +393,7 @@ test('a hook refused at the adapter cap still asks for delivery, so a full state
   for (let i = 0; i < ADAPTER_LIMITS.files; i++) {
     fs.writeFileSync(path.join(adapters, `${crypto.randomBytes(32).toString('hex')}.json`), JSON.stringify({ nonce: 'legacy' }), { mode: 0o600 });
   }
-  const env = { ...process.env, BRAIN_TRACE_STATE_DIR: stateDir, BRAIN_TRACE_HOOK_INLINE_MS: '5000' };
+  const env = { ...process.env, BRAINFAB_TRACE_STATE_DIR: stateDir, BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' };
   hook(env, { hook_event_name: 'PostToolUse', session_id: crypto.randomUUID(), cwd: root,
     tool_use_id: 'toolu_full', tool_name: 'Bash', duration_ms: 1 });
   const health = createFlow({ harness: 'claude', cwd: root, env }).readState('health');
@@ -405,13 +405,13 @@ test('a supervisor ended by SIGTERM takes its child down with it', async () => {
   const dir = fs.mkdtempSync(path.join(root, 'sigterm-'));
   const shim = path.join(dir, 'stall.cjs'), pidFile = path.join(dir, 'child.pid');
   // The supervised child records its pid, then stalls in discovery.
-  fs.writeFileSync(shim, `if (process.argv.includes('--agent-brain-hook-child')) {
+  fs.writeFileSync(shim, `if (process.argv.includes('--brainfab-hook-child')) {
     require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
     const fs = require('node:fs'); const lstat = fs.lstatSync;
     fs.lstatSync = (target, ...rest) => { if (String(target).endsWith('tracing.json'))
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 9000); return lstat(target, ...rest); }; }`);
   const supervisor = spawn(process.execPath, [path.join(__dirname, '../runtime/langfuse/bootstrap-claude.cjs')],
-    { env: { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAIN_TRACE_HOOK_INLINE_MS: '5000' }, stdio: ['pipe', 'ignore', 'ignore'] });
+    { env: { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' }, stdio: ['pipe', 'ignore', 'ignore'] });
   supervisor.stdin.end(JSON.stringify({ hook_event_name: 'PostToolUse', session_id: crypto.randomUUID(), cwd: root, tool_use_id: 'toolu_sig', tool_name: 'Bash' }));
   assert.ok(await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8'), 5000), 'child started');
   const child = Number(fs.readFileSync(pidFile, 'utf8'));
@@ -442,13 +442,13 @@ for (const [name, args] of [
     const shim = path.join(dir, 'stall.cjs'), pidFile = path.join(dir, 'child.pid');
     // The supervised child records its pid, then blocks its main thread in
     // discovery. SIGKILL gives the supervisor no chance to clean up.
-    fs.writeFileSync(shim, `if (process.argv.some(arg => /^--(agent-brain-hook-child|claude-hook-child)$/.test(arg))) {
+    fs.writeFileSync(shim, `if (process.argv.some(arg => /^--(brainfab-hook-child|claude-hook-child)$/.test(arg))) {
       require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
       const fs = require('node:fs'); const lstat = fs.lstatSync;
       fs.lstatSync = (target, ...rest) => { if (String(target).endsWith('tracing.json'))
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 9000); return lstat(target, ...rest); }; }`);
     const supervisor = spawn(process.execPath, args,
-      { env: { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAIN_TRACE_HOOK_INLINE_MS: '5000' }, stdio: ['pipe', 'ignore', 'ignore'] });
+      { env: { ...process.env, NODE_OPTIONS: `--require ${shim}`, BRAINFAB_TRACE_HOOK_INLINE_MS: '5000' }, stdio: ['pipe', 'ignore', 'ignore'] });
     supervisor.stdin.end(JSON.stringify({ hook_event_name: 'PostToolUse', session_id: '11111111-1111-4111-8111-111111111111',
       cwd: root, tool_use_id: 'toolu_sigkill', tool_name: 'Bash' }));
     assert.ok(await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8'), 5000), 'child started');

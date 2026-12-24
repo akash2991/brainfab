@@ -388,7 +388,7 @@ function runDeterministic(minRank1) {
 function materializeWorkspace(ev) {
   // Fresh throwaway project dir per eval; fixtures (if any) copied in so the
   // agent has real code to operate on rather than describing what it would do.
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-eval-'));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-eval-'));
   const setupDirs = new Set();
   for (const rel of ev.files || []) {
     const src = resolveFixturePath(FIXTURES_DIR, rel);
@@ -549,7 +549,7 @@ function runBehavioral(skillName, dryRun) {
     const base = path.join(RESULTS_DIR, `${skillName}.eval-${ev.id}`);
     clearGradingSlot(base);
     const workspace = kind === 'dialogue'
-      ? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-skills-dialogue-eval-'))
+      ? fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-dialogue-eval-'))
       : materializeWorkspace(ev);
     console.log(`eval ${ev.id}: executing ${kind} eval in ${workspace} ...`);
     // stream-json + verbose captures the full transcript. Execution grading

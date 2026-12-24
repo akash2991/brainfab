@@ -8,7 +8,7 @@
 //   push                         P5       stdin from git's pre-push hook: each pushed refs/heads/* branch is <ticket>-<slug>
 //   pr --base <ref>              P10, P11, P13, P17   title starts with the ticket id, size within limits, changelog touched, blast radius graded
 // Exit 0 when every check passes, 1 with one line per failure, 2 on bad usage.
-// Environment: LINEAR_TEAM narrows the ticket pattern to one team key; BRAIN_PR_MAX_LINES and BRAIN_PR_MAX_FILES
+// Environment: LINEAR_TEAM narrows the ticket pattern to one team key; BRAINFAB_PR_MAX_LINES and BRAINFAB_PR_MAX_FILES
 // override 400 and 10; PR_TITLE and PR_BODY supply the title and body (CI passes them without shell quoting).
 // The protected branches are main plus the repository's default branch (origin/HEAD), when one is known.
 
@@ -170,8 +170,8 @@ function sizeCounts(files, discount = 0) {
 }
 
 function checkSize(files, body = '', env = process.env, counts = sizeCounts(files)) {
-  const maxLines = Number(env.BRAIN_PR_MAX_LINES) || 400;
-  const maxFiles = Number(env.BRAIN_PR_MAX_FILES) || 10;
+  const maxLines = Number(env.BRAINFAB_PR_MAX_LINES ?? env.BRAIN_PR_MAX_LINES /* migration (FAC-102) */) || 400;
+  const maxFiles = Number(env.BRAINFAB_PR_MAX_FILES ?? env.BRAIN_PR_MAX_FILES /* migration (FAC-102) */) || 10;
   if ((counts.lines <= maxLines && counts.logical <= maxFiles) || SIZE_EXCEPTION.test(body)) return [];
   return [`PR size: ${counts.description}; split it at ${maxLines} lines or ${maxFiles} logical files, or record "Size-exception: <reason>" in the PR body (P11)`];
 }
@@ -179,7 +179,7 @@ function checkSize(files, body = '', env = process.env, counts = sizeCounts(file
 // A changelog must gain a line; deleting or leaving the file untouched does not satisfy P13.
 // P13 needs a line in the global changelog and in the changelog of every service the change touches. A service's
 // changelog is the nearest CHANGELOG.md above a changed file. `allChangelogs` is the repository's list of them.
-// The brain's documentation map keeps the project changelog in docs/ (references/documentation-map.md). A root
+// Brainfab's documentation map keeps the project changelog in docs/ (references/documentation-map.md). A root
 // CHANGELOG.md, whatever tool writes it, is not the project's global changelog.
 const GLOBAL_CHANGELOGS = ['docs/CHANGELOG.md'];
 
@@ -301,7 +301,7 @@ function optionValue(argv, flag) {
 }
 
 function report(errors) {
-  for (const e of errors) console.error(`brain-git-check: ${e}`);
+  for (const e of errors) console.error(`brainfab-git-check: ${e}`);
   process.exit(errors.length ? 1 : 0);
 }
 
@@ -342,7 +342,7 @@ function main(argv) {
     const regular = new Set(entries.filter(e => e.mode === '100644' || e.mode === '100755').map(e => e.path));
     const counts = sizeCounts(files, designFileDiscount(files.map(f => f.path), regular));
     const sizeErrors = checkSize(files, body, process.env, counts);
-    if (!sizeErrors.length) console.log(`brain-git-check: PR size (P11): ${counts.description}`);
+    if (!sizeErrors.length) console.log(`brainfab-git-check: PR size (P11): ${counts.description}`);
     const { live, removed, base: baseChangelogs } = changelogInventory(base, head, entries.map(e => e.path));
     return report([
       ...checkPrTitle(optionValue(rest, '--title') || process.env.PR_TITLE),
@@ -351,7 +351,7 @@ function main(argv) {
       ...checkChangelog(files, [...live, ...removed], removed, baseChangelogs),
     ]);
   }
-  console.error('usage: brain-git-check.js commit-msg <file> | branch [<name>] | commits --base <ref> | pr --base <ref>');
+  console.error('usage: brainfab-git-check.js commit-msg <file> | branch [<name>] | commits --base <ref> | pr --base <ref>');
   process.exit(2);
 }
 

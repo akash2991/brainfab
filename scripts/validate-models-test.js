@@ -143,7 +143,7 @@ test('artifacts are checked: shape, paths, and existence in this repository only
     [[{ ...art, path: 'docs/missing.md' }], /docs\/missing\.md does not exist/],
   ];
   for (const [artifacts, re] of cases) assert.match(validate(sandbox({ gate: { ...GATE, artifacts } })).join('\n'), re, String(re));
-  // A project's artifacts are its own files, so the brain does not check that they exist.
+  // A project's artifacts are its own files, so brainfab does not check that they exist.
   assert.deepEqual(validate(sandbox({ project: { ...PROJECT, artifacts: [{ path: 'docs/HLD.md', sources: ['src/**'] }] } })), []);
 });
 

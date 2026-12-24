@@ -4,18 +4,19 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { buildBrain } = require('./build-brain');
+const { buildBrainfab } = require('./build-brainfab');
 const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath,
   TELEMETRY_REGISTRY_PATH, telemetryRegistryRecovery } = require('./install-paths');
 const { nativePersona } = require('./persona-tools');
 const { planArtifactSyncSettings, applyArtifactSyncSettings } = require('./artifact-sync-settings');
 const { assertInitialSettings, projectSettingsScope } = require('./native-settings');
-const { parseVersion, readBrainVersion, sectionsBetween, formatSections, describeDrift } = require('./brain-version');
+const { migrateProjectState, upgradeState, LEGACY_STATE_DIR } = require('./legacy-names');
+const { parseVersion, readBrainfabVersion, sectionsBetween, formatSections, describeDrift } = require('./brainfab-version');
 
-const STATE_DIR = '.agent-brain';
-const STATE_PATH = '.agent-brain/install-state.json';
-const STATE_SCHEMA = 1;
-const CHANGELOG_PATH = '.agent-brain/CHANGELOG.md';
+const STATE_DIR = '.brainfab';
+const STATE_PATH = '.brainfab/install-state.json';
+const STATE_SCHEMA = 2; // 1 was the pre-5.0.0 agent-brain layout; legacy-names upgrades it on read.
+const CHANGELOG_PATH = '.brainfab/CHANGELOG.md';
 const HASH_RE = /^[a-f0-9]{64}$/;
 const VALID_MODES = new Set(['0644', '0755']);
 
@@ -63,18 +64,21 @@ function checkStateLocation(targetRoot) {
   }
 }
 
-function readState(targetRoot) {
+// `stateDir` is the old folder only while a pull plans the move out of it (FAC-102); the result always uses the new paths.
+function readState(targetRoot, stateDir = STATE_DIR) {
   checkStateLocation(targetRoot);
-  const stateAbs = path.join(targetRoot, STATE_PATH);
+  const statePath = `${stateDir}/install-state.json`;
+  const stateAbs = path.join(targetRoot, statePath);
   const st = lstatIfPresent(stateAbs);
   if (!st) return { files: new Map(), present: false, version: null };
-  checkPathComponents(targetRoot, STATE_PATH);
+  checkPathComponents(targetRoot, statePath);
   if (!st.isFile()) throw new Error(`state file is not a regular file: ${stateAbs}`);
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(stateAbs, 'utf8'));
+    if (parsed && parsed.schema === 1) parsed = upgradeState(parsed); // migration: pre-5.0.0 state
   } catch (err) {
-    throw new Error(`invalid ${STATE_PATH}: ${err.message}`);
+    throw new Error(`invalid ${statePath}: ${err.message}`);
   }
   if (!parsed || parsed.schema !== STATE_SCHEMA || !Array.isArray(parsed.files)) {
     throw new Error(`invalid ${STATE_PATH}: expected schema ${STATE_SCHEMA} with files array`);
@@ -89,18 +93,18 @@ function readState(targetRoot) {
     if (entry.owned !== undefined && (typeof entry.owned !== 'string' || !HASH_RE.test(entry.owned))) throw new Error(`invalid ${STATE_PATH}: malformed owned hash for ${rel}`);
     files.set(rel, { sha256: entry.sha256, mode: entry.mode, ...(entry.owned ? { owned: entry.owned } : {}) });
   }
-  // Installs made before the brain was versioned carry no `brain`; that is not an error.
+  // Installs made before brainfab was versioned carry no `brainfab`; that is not an error.
   let version = null;
-  if (parsed.brain !== undefined) {
-    version = parsed.brain && parsed.brain.version;
-    if (!parseVersion(version)) throw new Error(`invalid ${STATE_PATH}: brain.version is not semver X.Y.Z`);
+  if (parsed.brainfab !== undefined) {
+    version = parsed.brainfab && parsed.brainfab.version;
+    if (!parseVersion(version)) throw new Error(`invalid ${STATE_PATH}: brainfab.version is not semver X.Y.Z`);
   }
   return { files, present: true, version };
 }
 
 function writeStateAtomic(targetRoot, files, version) {
   const entries = [...files.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([rel, info]) => ({ path: rel, sha256: info.sha256, mode: info.mode, ...(info.owned ? { owned: info.owned } : {}) }));
-  const state = { schema: STATE_SCHEMA, brain: { version }, files: entries };
+  const state = { schema: STATE_SCHEMA, brainfab: { version }, files: entries };
   const content = `${JSON.stringify(state, null, 2)}\n`;
   checkStateLocation(targetRoot);
   const dir = path.join(targetRoot, STATE_DIR);
@@ -185,21 +189,21 @@ function collectBuildFiles(buildRoot) {
     if (relative === 'README.md') continue;
     validateRelPath(relative, 'build path');
     const info = { ...fileInfo(abs), abs };
-    // A project's root CHANGELOG.md is its own; the brain's sits with the install state.
+    // A project's root CHANGELOG.md is its own; brainfab's sits with the install state.
     if (relative === 'CHANGELOG.md') {
       add(CHANGELOG_PATH, info);
       continue;
     }
     if (relative.startsWith('runtime/langfuse/')) {
-      add(`.agent-brain/observability/${relative.slice('runtime/langfuse/'.length)}`, info);
+      add(`.brainfab/observability/${relative.slice('runtime/langfuse/'.length)}`, info);
       continue;
     }
     if (relative.startsWith('runtime/guard/')) {
-      add(`.agent-brain/guard/${relative.slice('runtime/guard/'.length)}`, info);
+      add(`.brainfab/guard/${relative.slice('runtime/guard/'.length)}`, info);
       continue;
     }
     if (relative.startsWith('runtime/telemetry/')) {
-      add(`.agent-brain/telemetry/${relative.slice('runtime/telemetry/'.length)}`, info);
+      add(`.brainfab/telemetry/${relative.slice('runtime/telemetry/'.length)}`, info);
       continue;
     }
     if (relative.startsWith('skills/')) {
@@ -242,7 +246,7 @@ function assertSafeSourceTarget(source, target, isBundledSource) {
 }
 
 // Only this section belongs to the consuming project. All other instructions
-// come from the brain. Refuse an ambiguous document rather than guessing.
+// come from brainfab. Refuse an ambiguous document rather than guessing.
 function projectSection(text) {
   const headings = [...text.matchAll(/^## This project[ \t]*\r?$/gm)];
   if (headings.length !== 1) throw new Error('AGENTS.md must contain exactly one "## This project" heading');
@@ -252,11 +256,11 @@ function projectSection(text) {
   return { start, end: next === -1 ? text.length : start + headings[0][0].length + next };
 }
 
-// The part of a merged file that is the brain's, by the same boundaries the merge uses:
+// The part of a merged file that is brainfab's, by the same boundaries the merge uses:
 // AGENTS.md without its "## This project" section, models.json without its artifacts list.
 // Its hash is recorded at install, so status can tell a project's own edit from one a pull overwrites.
 const PROJECT_PARTS = { 'AGENTS.md': 'its "## This project" section', 'models.json': 'its artifacts' };
-function brainOwnedHash(rel, content) {
+function brainfabOwnedHash(rel, content) {
   const text = content.toString('utf8');
   if (rel === 'AGENTS.md') {
     const own = projectSection(text);
@@ -265,7 +269,7 @@ function brainOwnedHash(rel, content) {
   const models = JSON.parse(text);
   if (!models || typeof models !== 'object' || Array.isArray(models)) throw new Error('models.json is not an object');
   // A pull keeps artifacts only when it is a list; missing or anything else, the pull replaces it,
-  // so "is a list" is itself part of what the brain installed.
+  // so "is a list" is itself part of what brainfab installed.
   const kept = Array.isArray(models.artifacts);
   if (kept) delete models.artifacts;
   return sha256Buffer(Buffer.from(JSON.stringify([kept, models])));
@@ -278,7 +282,7 @@ function mergeProjectAgents(incoming, existing) {
   return incoming.slice(0, source.start) + existing.slice(project.start, project.end) + incoming.slice(source.end);
 }
 
-// models.json comes from the brain, except its artifacts: those are the project's own map (documentation W12).
+// models.json comes from brainfab, except its artifacts: those are the project's own map (documentation W12).
 function mergeProjectModels(incoming, existing) {
   let mine;
   try { mine = JSON.parse(existing); } catch { throw new Error('models.json is not valid JSON; fix it or remove it'); }
@@ -314,7 +318,7 @@ function planInstall(sourceRoot, targetRoot, buildRoot, installed, isBundledSour
     if (rel === 'AGENTS.md' && existing) {
       try {
         let merged = mergeProjectAgents(desiredInfo.content.toString('utf8'), existing.content.toString('utf8'));
-        // Keep project instructions, but repair exact references to brain files
+        // Keep project instructions, but repair exact references to brainfab files
         // whose old root copies are no longer installed. Do not rewrite custom
         // project paths or arbitrary uses of the words skills/agents.
         for (const installed of desired.keys()) {
@@ -331,9 +335,9 @@ function planInstall(sourceRoot, targetRoot, buildRoot, installed, isBundledSour
         continue;
       }
     }
-    // A models.json the brain never installed is the project's own file: never parse it as brain config.
+    // A models.json brainfab never installed is the project's own file: never parse it as brainfab config.
     if (rel === 'models.json' && existing && !state.files.has(rel) && !sameInfo(existing, desiredInfo)) {
-      conflicts.push(`${rel}: an existing file the brain did not install; move it aside, then pull`);
+      conflicts.push(`${rel}: an existing file brainfab did not install; move it aside, then pull`);
       continue;
     }
     if (rel === 'models.json' && existing) {
@@ -346,7 +350,7 @@ function planInstall(sourceRoot, targetRoot, buildRoot, installed, isBundledSour
         continue;
       }
     }
-    if (PROJECT_PARTS[rel]) nextState.get(rel).owned = brainOwnedHash(rel, desiredInfo.content);
+    if (PROJECT_PARTS[rel]) nextState.get(rel).owned = brainfabOwnedHash(rel, desiredInfo.content);
     if (!sameInfo(existing, desiredInfo)) writes.push(rel);
     else if (!state.files.has(rel)) {
       // Adoption chmods in place; do not change an inode shared with another path.
@@ -365,7 +369,7 @@ function planInstall(sourceRoot, targetRoot, buildRoot, installed, isBundledSour
       const current = fileInfo(destAbs); // Still refuse symlinks and nonregular paths.
       // The renamed review-models.json is pruned only as installed; an edited copy holds settings to carry over.
       if (rel === 'review-models.json' && !sameInfo(current, state.files.get(rel))) {
-        conflicts.push(`${rel}: edited since it was installed; models.json replaces it and keeps only a project's own artifacts across pulls (the models come from the brain). Delete it, then pull`);
+        conflicts.push(`${rel}: edited since it was installed; models.json replaces it and keeps only a project's own artifacts across pulls (the models come from brainfab). Delete it, then pull`);
         continue;
       }
       prunes.push(rel);
@@ -374,7 +378,7 @@ function planInstall(sourceRoot, targetRoot, buildRoot, installed, isBundledSour
     }
   }
 
-  const version = readBrainVersion(sourceRoot);
+  const version = readBrainfabVersion(sourceRoot);
   const drift = describeDrift(state.version, version);
   // What an update brings, or what a downgrade takes away. A first or unversioned install has no baseline to compare.
   const changelog = desired.get(CHANGELOG_PATH).content.toString('utf8');
@@ -398,7 +402,7 @@ function preflightManagedModes(targetRoot, plan) {
     while (!stat && dir !== targetRoot) { dir = path.dirname(dir); stat = lstatIfPresent(dir); }
     if (!stat?.isDirectory()) throw Object.assign(new Error(`Cannot verify the managed destination directory: ${dir}`), { code: 'PULL_CONFLICT' });
     if (checked.has(stat.dev)) continue;
-    const probe = path.join(dir, `.agent-brain-mode-probe-${crypto.randomUUID()}.tmp`);
+    const probe = path.join(dir, `.brainfab-mode-probe-${crypto.randomUUID()}.tmp`);
     let fd;
     try {
       fd = fs.openSync(probe, 'wx', 0o600);
@@ -499,7 +503,7 @@ function formatPlan(plan, dryRun) {
 
 function formatConflicts(conflicts) {
   return [
-    'agent-brain pull refused because these paths need reconciliation:',
+    'brainfab pull refused because these paths need reconciliation:',
     ...conflicts.map(c => `  - ${c}`),
     '',
     'Fix the unsafe paths or identify the project-specific section in AGENTS.md, then retry the pull. No files were changed.'
@@ -512,13 +516,22 @@ function pullInstall(options = {}) {
   const dryRun = !!options.dryRun;
   assertExistingTarget(targetRoot);
   assertSafeSourceTarget(sourceRoot, targetRoot, options.sourceRoot === undefined);
-  const settingsScope = projectSettingsScope(targetRoot);
-  options.checkSettings?.(targetRoot, settingsScope);
-
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-brain-build-'));
+  // The move out of the pre-5.0.0 folder (FAC-102) comes first, so every step below sees the new layout. A pull that
+  // refuses before it writes a file puts the old folder back as it was; a dry run only reads it.
+  const migration = migrateProjectState(targetRoot, { dryRun: true });
+  if (migration.action === 'conflict') {
+    const err = new Error(formatConflicts([migration.message]));
+    err.code = 'PULL_CONFLICT';
+    throw err;
+  }
+  const moved = !dryRun && migration.action === 'moved' ? migrateProjectState(targetRoot) : null;
+  let written = false;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-build-'));
   try {
+    const settingsScope = projectSettingsScope(targetRoot);
+    options.checkSettings?.(targetRoot, settingsScope);
     const buildDir = path.join(tmp, 'build');
-    buildBrain({ root: sourceRoot, out: buildDir });
+    buildBrainfab({ root: sourceRoot, out: buildDir });
     let settings, settingsConflict;
     try { settings = planArtifactSyncSettings(targetRoot, settingsScope); }
     catch (err) {
@@ -528,7 +541,7 @@ function pullInstall(options = {}) {
     // Finish settings preflight (including native version subprocesses) before observing the
     // managed files. Version checks can overlap edits to previously unchanged files.
     const additionalSettings = settingsConflict ? undefined : options.planAdditionalSettings?.(targetRoot, settings, settingsScope);
-    const installed = readState(targetRoot);
+    const installed = readState(targetRoot, dryRun && migration.action === 'moved' ? LEGACY_STATE_DIR : STATE_DIR);
     if (!settingsConflict) options.checkPriorInstall?.(targetRoot, installed, settingsScope);
     const plan = planInstall(sourceRoot, targetRoot, buildDir, installed, options.sourceRoot === undefined);
     plan.settings = settings;
@@ -545,6 +558,7 @@ function pullInstall(options = {}) {
     const initialSettings = settingsScope.settingsInputs();
     assertInitialSettings(initialSettings);
     if (!dryRun) {
+      written = true;
       preflightManagedModes(targetRoot, plan);
       assertInitialSettings(initialSettings);
       applyPlan(targetRoot, plan, settingsScope, installed.files);
@@ -553,21 +567,42 @@ function pullInstall(options = {}) {
       const applied = new Map(plan.settings.map(write => [write.file, write]));
       assertInitialSettings(settingsScope.settingsInputs(applied));
     }
-    return { targetRoot, dryRun, plan, additionalSettings, settingsScope, message: formatPlan(plan, dryRun) };
+    return { targetRoot, dryRun, plan, additionalSettings, settingsScope, migration, message: [formatMigration(migration, dryRun), formatPlan(plan, dryRun)].filter(Boolean).join('\n') };
+  } catch (err) {
+    if (moved && !written) moved.undo();
+    throw err;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-// Read-only: what is installed, how far it is from the brain this command came from, and what was edited since.
+function formatMigration(migration, dryRun) {
+  if (migration.action === 'none') return '';
+  const lines = [];
+  if (migration.action === 'moved') {
+    lines.push(`${dryRun ? 'would move' : 'moved'} ${LEGACY_STATE_DIR}/ to ${STATE_DIR}/ (agent-brain is now brainfab):`);
+    for (const line of migration.moved) lines.push(`  ${line}`);
+    if (!dryRun) lines.push('restart agent sessions running in this project: they may still hold the old hook paths');
+  }
+  if (migration.message) lines.push(migration.message);
+  return lines.join('\n');
+}
+
+// Read-only: what is installed, how far it is from brainfab this command came from, and what was edited since.
 function installStatus(options = {}) {
   const sourceRoot = canonicalPath(options.sourceRoot || path.resolve(__dirname, '..', '..'));
   const targetRoot = canonicalPath(options.target || process.cwd());
   assertExistingTarget(targetRoot);
-  const available = readBrainVersion(sourceRoot);
+  const available = readBrainfabVersion(sourceRoot);
+  const migration = migrateProjectState(targetRoot, { dryRun: true });
+  if (migration.action === 'moved' || migration.action === 'conflict') {
+    const legacy = migration.action === 'moved' ? readState(targetRoot, LEGACY_STATE_DIR) : { version: null };
+    return { targetRoot, installed: legacy.version, available, behind: true, modified: [], merged: [], missing: [], migrationPending: true,
+      message: `brainfab: ${legacy.version || 'an earlier version'} is installed under ${LEGACY_STATE_DIR}/\navailable: ${available}\n${migration.action === 'moved' ? `run the same CLI with pull to move it to ${STATE_DIR}/` : migration.message}` };
+  }
   const state = readState(targetRoot);
   if (!state.present) {
-    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brain: not installed in ${targetRoot}\navailable: ${available}\nrun the same CLI with pull instead of status (omit --check)` };
+    return { targetRoot, installed: null, available, behind: false, modified: [], merged: [], missing: [], message: `brainfab: not installed in ${targetRoot}\navailable: ${available}\nrun the same CLI with pull instead of status (omit --check)` };
   }
   const modified = [];
   const merged = [];
@@ -586,10 +621,10 @@ function installStatus(options = {}) {
     if (rel === TELEMETRY_REGISTRY_PATH) observedRegistryHash = current?.sha256;
     if (!current) missing.push(rel);
     else if (!sameInfo(current, recorded)) {
-      // A merged file passes only when the brain's part and the mode are exactly as installed.
+      // A merged file passes only when brainfab's part and the mode are exactly as installed.
       let ownOnly = false;
       if (PROJECT_PARTS[rel] && recorded.owned && current.mode === recorded.mode) {
-        try { ownOnly = brainOwnedHash(rel, current.content) === recorded.owned; } catch { /* a pull would refuse or replace it */ }
+        try { ownOnly = brainfabOwnedHash(rel, current.content) === recorded.owned; } catch { /* a pull would refuse or replace it */ }
       }
       (ownOnly ? merged : modified).push(rel);
     }
@@ -599,11 +634,11 @@ function installStatus(options = {}) {
   const changes = behind && state.version ? sectionsBetween(fs.readFileSync(path.join(sourceRoot, 'CHANGELOG.md'), 'utf8'), state.version, available) : [];
   const registryRecovery = telemetryRegistryRecovery(state.files, observedRegistryHash);
   const lines = [
-    `installed: ${state.version || 'unversioned (installed before the brain had versions)'}`,
+    `installed: ${state.version || 'unversioned (installed before brainfab had versions)'}`,
     `available: ${available}`
   ];
   if (drift.kind === 'same') lines.push(registryRecovery ? 'installed version matches, but telemetry registry needs recovery' : 'up to date');
-  else if (drift.kind === 'downgrade') lines.push(`the install is newer than the brain this command came from${registryRecovery ? '' : '; a pull would downgrade it'}`);
+  else if (drift.kind === 'downgrade') lines.push(`the install is newer than brainfab this command came from${registryRecovery ? '' : '; a pull would downgrade it'}`);
   else lines.push(`behind: ${drift.kind === 'unversioned' ? 'by an unknown amount' : `a ${drift.kind} update`}${registryRecovery ? '' : '; run the same CLI with pull instead of status (omit --check) to update'}`);
   const dropped = drift.kind === 'downgrade' ? downgradeRange(targetRoot, state, available) : { sections: [], note: null };
   if (dropped.sections.length) lines.push(`\nthe downgrade would remove:\n\n${formatSections(dropped.sections)}`);
@@ -616,6 +651,7 @@ function installStatus(options = {}) {
   if (merged.length) lines.push(`\nthe project's own part changed since install (a pull keeps it):\n${merged.map(p => `  ${p}: ${PROJECT_PARTS[p]}`).join('\n')}`);
   if (restorable.length) lines.push(`\nmissing since install (${repairFirst || 'a pull restores these'}):\n${restorable.map(p => `  ${p}`).join('\n')}`);
   if (registryRecovery) lines.push(`\nThe telemetry registry does not match recorded install state. ${registryRecovery}`);
+  if (migration.action === 'db-pending') lines.push(`\n${migration.message}`);
   return { targetRoot, installed: state.version, available, drift, behind, changes, dropped, modified, merged, missing, registryRecovery, message: lines.join('\n') };
 }
 

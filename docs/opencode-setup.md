@@ -1,10 +1,10 @@
 # OpenCode Setup
 
-This guide explains how to use Agent Skills with OpenCode. The reusable assets are the markdown skills in the `skills/` directory; the root `AGENTS.md` file in this repository is repo-scoped and should not be copied into other projects.
+This guide explains how to use Brainfab with OpenCode. The reusable assets are the markdown skills in the `skills/` directory; the root `AGENTS.md` file in this repository is repo-scoped and should not be copied into other projects.
 
 ## Overview
 
-OpenCode discovers skills from several locations. Agent Skills provides two optional usage styles:
+OpenCode discovers skills from several locations. Brainfab provides two optional usage styles:
 
 - **Agent-driven workflow:** skills are selected automatically via the built-in `skill` tool and a project-local `AGENTS.md` that you write for your own repository.
 - **Command-driven workflow:** manually invoke lifecycle commands with `.opencode/commands/` (optional).
@@ -23,14 +23,14 @@ After either step, create your own project-local `AGENTS.md` and, if you want th
 The fastest path is the open [`skills` CLI](https://github.com/vercel-labs/skills):
 
 ```bash
-npx skills add addyosmani/agent-skills            # install selected skills
-npx skills add addyosmani/agent-skills --list     # browse before installing
+npx skills add akash2991/brainfab            # install selected skills
+npx skills add akash2991/brainfab --list     # browse before installing
 ```
 
 Install a single skill:
 
 ```bash
-npx skills add addyosmani/agent-skills --skill spec-driven-development
+npx skills add akash2991/brainfab --skill spec-driven-development
 ```
 
 By default `npx skills` installs into a tool-specific directory (often `.claude/skills/` or a shared location). OpenCode will discover skills placed there because it reads `.claude/skills/<name>/SKILL.md` and the generic `.agents/skills/<name>/SKILL.md` paths.
@@ -49,7 +49,7 @@ cp -r .claude/skills/<skill-name> .opencode/skills/
 1. Clone the repository:
 
 ```bash
-git clone https://github.com/addyosmani/agent-skills.git
+git clone https://github.com/akash2991/brainfab.git
 ```
 
 2. Copy the desired skills into one of the OpenCode skill discovery paths.
@@ -58,22 +58,22 @@ git clone https://github.com/addyosmani/agent-skills.git
 
 ```bash
 mkdir -p .opencode/skills
-cp -r /path/to/agent-skills/skills/<skill-name> .opencode/skills/
+cp -r /path/to/brainfab/skills/<skill-name> .opencode/skills/
 ```
 
 For example, to install `spec-driven-development` and `incremental-implementation`:
 
 ```bash
 mkdir -p .opencode/skills
-cp -r /path/to/agent-skills/skills/spec-driven-development .opencode/skills/
-cp -r /path/to/agent-skills/skills/incremental-implementation .opencode/skills/
+cp -r /path/to/brainfab/skills/spec-driven-development .opencode/skills/
+cp -r /path/to/brainfab/skills/incremental-implementation .opencode/skills/
 ```
 
 #### Global installation
 
 ```bash
 mkdir -p ~/.config/opencode/skills
-cp -r /path/to/agent-skills/skills/<skill-name> ~/.config/opencode/skills/
+cp -r /path/to/brainfab/skills/<skill-name> ~/.config/opencode/skills/
 ```
 
 #### Cross-compatible paths
@@ -93,12 +93,12 @@ Copy the directories under `skills/` (for example `skills/spec-driven-developmen
 
 ## Project `AGENTS.md`
 
-Create an `AGENTS.md` in **your own project** root. This is the system prompt that tells OpenCode when and how to invoke the installed skills. Unlike the repo-scoped `AGENTS.md` in `addyosmani/agent-skills`, this file belongs to your project and should be adapted to your stack.
+Create an `AGENTS.md` in **your own project** root. This is the system prompt that tells OpenCode when and how to invoke the installed skills. Unlike the repo-scoped `AGENTS.md` in `akash2991/brainfab`, this file belongs to your project and should be adapted to your stack.
 
 Below is a template you can paste into your project's `AGENTS.md`:
 
 ```markdown
-# Agent Skills (OpenCode)
+# Brainfab (OpenCode)
 
 This project uses skills installed under `.opencode/skills/` (or a compatible path).
 
@@ -133,7 +133,7 @@ For every request:
 
 Save this as `AGENTS.md` in your project root. OpenCode will load it automatically.
 
-> **Note:** The root `AGENTS.md` inside the `addyosmani/agent-skills` repository is intended for contributors working on this repository and should not be copied into other projects. See [CONTRIBUTING.md](../CONTRIBUTING.md#repo-scoped-files).
+> **Note:** The root `AGENTS.md` inside the `akash2991/brainfab` repository is intended for contributors working on this repository and should not be copied into other projects. See [CONTRIBUTING.md](../CONTRIBUTING.md#repo-scoped-files).
 
 ## How It Works
 
@@ -178,7 +178,7 @@ If you prefer explicit commands, copy the example command files from this reposi
 
 ```bash
 mkdir -p .opencode/commands
-cp /path/to/agent-skills/.opencode/commands/*.md .opencode/commands/
+cp /path/to/brainfab/.opencode/commands/*.md .opencode/commands/
 ```
 
 > **Note:** The repository currently does not include `.opencode/commands/*.md` on `main`. You can create your own command files or watch PR #200, which proposes adding them. Once they exist, the pattern above applies.
@@ -251,9 +251,9 @@ These rules are enforced by your project's `AGENTS.md`, not by the copy of the s
 
 ## Summary
 
-1. Install the skills you need, either with `npx skills add addyosmani/agent-skills` or by copying them from a clone of this repository into `.opencode/skills/` (project), `~/.config/opencode/skills/` (global), or a cross-compatible path such as `.claude/skills/` / `.agents/skills/`.
+1. Install the skills you need, either with `npx skills add akash2991/brainfab` or by copying them from a clone of this repository into `.opencode/skills/` (project), `~/.config/opencode/skills/` (global), or a cross-compatible path such as `.claude/skills/` / `.agents/skills/`.
 2. Create your own project-local `AGENTS.md` with the rules and intent mapping above.
 3. OpenCode discovers the skills and your `AGENTS.md` guides the agent to invoke them.
 4. Optionally add `.opencode/commands/*.md` for explicit slash commands.
 
-This keeps the reusable assets (skills) separate from the repository-specific configuration (the `addyosmani/agent-skills` root `AGENTS.md`).
+This keeps the reusable assets (skills) separate from the repository-specific configuration (the `akash2991/brainfab` root `AGENTS.md`).

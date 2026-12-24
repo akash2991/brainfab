@@ -51,7 +51,7 @@ function registered(target, name, native) {
 function launch(target, name, payload, store, { cwd = name === 'antigravity' ? path.join(target, '.agents') : target, env = {}, native = payload.hook_event_name || payload.hookEventName } = {}) {
   const launcher = registered(target, name, native);
   return spawnSync('/bin/sh', ['-c', launcher.command], { cwd, input: JSON.stringify(payload), encoding: 'utf8', timeout: launcher.timeout * 1000,
-    env: { ...process.env, AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0', CLAUDE_PROJECT_DIR: target, ...env } });
+    env: { ...process.env, BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0', CLAUDE_PROJECT_DIR: target, ...env } });
 }
 
 // A checkout with a branch, made from the files git keeps, so no test depends on a git binary or its config.
@@ -96,7 +96,7 @@ test('a shell command is reduced to act kinds and a standalone launch target', (
   assert.deepEqual(core.classify('node skills/git/scripts/merge-pr.js --pr 4').acts, ['pr.merge']);
   assert.deepEqual(core.classify('herdr agent start fac-1-a --kind claude --pane wB:p9'), { acts: ['spawn'], targets: ['wB:p9'], launchHarness: 'claude' });
   assert.deepEqual(core.classify('herdr agent prompt wB:p10 "review this"'), { acts: ['dispatch'] });
-  assert.deepEqual(core.classify('node "$HOME/.cache/agent-brain/bootstrap/brain-trace.cjs" launch --pane w1:p2 --harness pi --name a'), { acts: ['spawn'], targets: ['w1:p2'], launchHarness: 'pi' });
+  assert.deepEqual(core.classify('node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" launch --pane w1:p2 --harness pi --name a'), { acts: ['spawn'], targets: ['w1:p2'], launchHarness: 'pi' });
   for (const quiet of ['ls -la', 'echo git commit', 'cat testing.md', 'git log --oneline', '', undefined, 42]) assert.deepEqual(core.classify(quiet), {}, String(quiet));
 });
 
@@ -146,7 +146,7 @@ test('shell arguments never turn prompts, comments, or unrelated options into ac
   ];
   for (const [command, expected] of cases) assert.deepEqual(core.classify(command), expected, command);
   const store = tmpDir('target-privacy');
-  const options = { env: { AGENT_BRAIN_TELEMETRY_DIR: store }, now: Date.parse('2026-12-06T10:00:00Z') };
+  const options = { env: { BRAINFAB_TELEMETRY_DIR: store }, now: Date.parse('2026-12-06T10:00:00Z') };
   assert.ok(core.record('claude', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: cases[0][0] } }, options));
   assert.doesNotMatch(fs.readFileSync(core.storeFile(options.now, options.env), 'utf8'), /PRIVATE_MARKER|please document|w1:p2/);
   const [dispatch] = lines(store);
@@ -589,10 +589,10 @@ test('Claude and Codex resume without shutdown discards stale prompt and permiss
 });
 
 test('Claude and Codex compact starts preserve inherited Stop timing and pane occupancy', async t => {
-  const brain = brainFixture();
-  const claudeLike = install.planHarnessDefinition(brain, 'claude-like', { like: 'claude', config: '.derived/claude.json' });
+  const brainfab = brainfabFixture();
+  const claudeLike = install.planHarnessDefinition(brainfab, 'claude-like', { like: 'claude', config: '.derived/claude.json' });
   writeJson(claudeLike.file, claudeLike.registry);
-  const { registry } = install.planHarnessDefinition(brain, 'codex-like', { like: 'codex', config: '.derived/codex.json' });
+  const { registry } = install.planHarnessDefinition(brainfab, 'codex-like', { like: 'codex', config: '.derived/codex.json' });
   t.mock.getter(core, 'REGISTRY', () => registry);
   for (const [harness, base] of [['claude', 'claude'], ['claude-like', 'claude'], ['codex', 'codex'], ['codex-like', 'codex']]) {
     await t.test(harness, () => {
@@ -749,7 +749,7 @@ test('ticket, persona, project and Herdr pane come from the checkout, the branch
 
 test('an observed ticketless rename clears a tab ticket but skipped and failed lookups do not', () => {
   const root = checkoutFixture('main'), store = tmpDir('tab-rename');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, HERDR_ENV: '1', HERDR_TAB_ID: 'w1:t3' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, HERDR_ENV: '1', HERDR_TAB_ID: 'w1:t3' };
   const tabLabel = label => () => JSON.stringify({ result: { tab: { label } } });
   let now = Date.parse('2026-12-16T10:00:00Z');
   const emit = (event, run) => {
@@ -794,7 +794,7 @@ test('tab personas and their provenance follow observed tab changes and successf
   const record = (event, tab, run) => {
     const hook_event_name = { session_start: 'SessionStart', agent_end: 'Stop', input: 'UserPromptSubmit' }[event];
     return core.record('claude', { session_id: 'persona-session', hook_event_name, cwd }, {
-      env: { AGENT_BRAIN_TELEMETRY_DIR: store, HERDR_ENV: '1', HERDR_TAB_ID: tab }, now: now++, run,
+      env: { BRAINFAB_TELEMETRY_DIR: store, HERDR_ENV: '1', HERDR_TAB_ID: tab }, now: now++, run,
     });
   };
   let skippedLookups = 0;
@@ -851,7 +851,7 @@ test('tab personas and their provenance follow observed tab changes and successf
 test('pinned adapters omit the optional Herdr lookup without discarding session activity', () => {
   const cwd = checkoutFixture('FAC-57-pinned');
   const store = tmpDir('pinned-herdr');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '1', HERDR_TAB_ID: 'w1:t1', PATH: '.:/inert-path' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '1', HERDR_TAB_ID: 'w1:t1', PATH: '.:/inert-path' };
   const calls = [];
   const run = (...args) => { calls.push(args); return JSON.stringify({ result: { tab: { label: 'FAC-99 PRIVATE_LABEL (tester)' } } }); };
   const adapters = [
@@ -1067,7 +1067,7 @@ test('Claude child worktrees contribute activity without moving their owner; ind
   const { main, tree } = linkedWorktreeFixture();
   const outside = tmpDir('no-checkout');
   const store = tmpDir('owner-attribution');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' };
   let now = Date.parse('2026-12-06T10:00:00Z');
   const claude = (hook_event_name, cwd, extra) => core.record('claude', {
     hook_event_name, session_id: 'owner', cwd, ...extra,
@@ -1221,7 +1221,7 @@ test('a transient HEAD read keeps the event sparse and does not downgrade same-c
   const head = path.join(gitDir, 'HEAD');
   const outside = tmpDir('outside-checkout');
   const store = tmpDir('transient-head');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' };
   let now = Date.parse('2026-12-06T10:00:00Z');
   const record = (event, cwd, extra) => core.record('pi', { event, cwd, sessionId: 'transient-head', ...extra }, { env, now: now++ });
   const attribution = s => [s.root, s.project, s.branch, s.ticket, s.ticketFrom];
@@ -1295,7 +1295,7 @@ test('a transient HEAD read keeps the event sparse and does not downgrade same-c
 
 test('record appends one private line, honours the off switch, and cannot throw', () => {
   const store = path.join(tmpDir('store'), 'nested');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const cwd = checkoutFixture();
   const now = Date.parse('2026-12-06T10:00:00Z');
   assert.ok(core.record('claude', { hook_event_name: 'Stop', session_id: 's1', cwd }, { env, now }));
@@ -1305,18 +1305,18 @@ test('record appends one private line, honours the off switch, and cannot throw'
   assert.equal(lines(store)[0].t, '2026-12-06T10:00:00.000Z');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.statSync(store).mode & 0o777, 0o700);
-  assert.equal(core.record('claude', { hook_event_name: 'Stop', session_id: 's1' }, { env: { ...env, AGENT_BRAIN_TELEMETRY: 'off' }, now }), null);
-  assert.equal(core.record('claude', { hook_event_name: 'Stop', session_id: 's1' }, { env: { AGENT_BRAIN_TELEMETRY_DIR: file }, now }), null);
+  assert.equal(core.record('claude', { hook_event_name: 'Stop', session_id: 's1' }, { env: { ...env, BRAINFAB_TELEMETRY: 'off' }, now }), null);
+  assert.equal(core.record('claude', { hook_event_name: 'Stop', session_id: 's1' }, { env: { BRAINFAB_TELEMETRY_DIR: file }, now }), null);
   assert.equal(lines(store).length, 2);
 });
 
 test('record and load refuse permissive paths, links, and nonregular day files without changing them', () => {
   const now = Date.parse('2026-12-06T10:00:00Z');
   const store = tmpDir('unsafe-store');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const file = core.storeFile(now, env);
   const existing = '{"v":1,"t":"2026-12-06T09:00:00Z","event":"notify"}\n';
-  const record = (dir = store) => core.record('claude', { hook_event_name: 'Stop', session_id: 's' }, { env: { AGENT_BRAIN_TELEMETRY_DIR: dir }, now });
+  const record = (dir = store) => core.record('claude', { hook_event_name: 'Stop', session_id: 's' }, { env: { BRAINFAB_TELEMETRY_DIR: dir }, now });
   fs.writeFileSync(file, existing, { mode: 0o600 });
   assert.equal(load({ env, now }).length, 1);
   fs.chmodSync(store, 0o755);
@@ -1361,7 +1361,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
   const parent = tmpDir('darwin-store-metadata');
   const now = Date.parse('2026-12-06T10:00:00Z');
   const payload = { hook_event_name: 'Stop', session_id: 'synthetic' };
-  const env = dir => ({ AGENT_BRAIN_TELEMETRY_DIR: dir, HERDR_ENV: '0' });
+  const env = dir => ({ BRAINFAB_TELEMETRY_DIR: dir, HERDR_ENV: '0' });
   const shard = dir => core.storeFile(now, env(dir));
   const event = '{"t":"2026-12-06T09:00:00Z","event":"notify","session":"fixture-only"}\n';
   const directory = dir => { fs.mkdirSync(dir, { mode: 0o700 }); return dir; };
@@ -1394,7 +1394,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
 
   // Use the actual default path under a disposable HOME. Denying delete grants no additional access.
   const home = directory(path.join(parent, 'synthetic-home'));
-  const homeEnv = { HOME: home, HERDR_ENV: '0', AGENT_BRAIN_TELEMETRY: 'on' };
+  const homeEnv = { HOME: home, HERDR_ENV: '0', BRAINFAB_TELEMETRY: 'on' };
   const denyDelete = 'everyone deny delete';
   const homeShard = core.storeFile(now, homeEnv);
   const removeFixtureDeny = file => {
@@ -1406,7 +1406,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
   try {
     const original = acl(home);
     assert.match(original, /everyone deny delete/);
-    assert.equal(homeShard, path.join(home, '.local/state/agent-brain/telemetry/events-2026-12-06.jsonl'));
+    assert.equal(homeShard, path.join(home, '.local/state/brainfab/telemetry/events-2026-12-06.jsonl'));
     const pi = { event: 'agent_settled', aborted: false, sessionId: 'synthetic-home' };
     assert.ok(core.record('pi', pi, { env: homeEnv, now }));
     grant(homeShard, denyDelete);
@@ -1461,7 +1461,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
     const assert = require('node:assert/strict');
     require('node:child_process').spawnSync = () => ({ status: 0, stderr: '', stdout: 'unexpected ACL output\\n' });
     const core = require(process.argv[1]);
-    const env = { AGENT_BRAIN_TELEMETRY_DIR: process.argv[2] }, now = Number(process.argv[3]);
+    const env = { BRAINFAB_TELEMETRY_DIR: process.argv[2] }, now = Number(process.argv[3]);
     assert.equal(core.append({ event: 'notify' }, { env, now }), false);
     assert.equal(core.readDay(now, env), null);
   `, path.join(ROOT, 'runtime/telemetry/core.cjs'), control, String(now)], { encoding: 'utf8' });
@@ -1472,7 +1472,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
 test('the hook command prints only what its harness expects, exits 0 whatever it is given, and keeps no content', () => {
   const store = tmpDir('cli');
   const cwd = checkoutFixture();
-  const run = (harness, input) => spawnSync(process.execPath, [path.join(ROOT, 'runtime/telemetry/collect.cjs'), harness], { input, encoding: 'utf8', env: { ...process.env, AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' } });
+  const run = (harness, input) => spawnSync(process.execPath, [path.join(ROOT, 'runtime/telemetry/collect.cjs'), harness], { input, encoding: 'utf8', env: { ...process.env, BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' } });
   const payload = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd, prompt: 'a private prompt' });
   for (const [harness, stdout] of [['claude', ''], ['codex', '{}']]) {
     const result = run(harness, payload);
@@ -1493,7 +1493,7 @@ test('the hook command prints only what its harness expects, exits 0 whatever it
 test('the Pi extension preserves case-distinct native IDs through the store and summary', () => {
   const store = tmpDir('pi');
   const saved = { ...process.env };
-  Object.assign(process.env, { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' });
+  Object.assign(process.env, { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' });
   try {
     const handlers = {};
     const registered = [];
@@ -1513,7 +1513,7 @@ test('the Pi extension preserves case-distinct native IDs through the store and 
     handlers.input({}, lower);
     handlers.agent_settled({ aborted: true }, lower);
   } finally {
-    for (const key of ['AGENT_BRAIN_TELEMETRY_DIR', 'AGENT_BRAIN_TELEMETRY', 'HERDR_ENV']) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+    for (const key of ['BRAINFAB_TELEMETRY_DIR', 'BRAINFAB_TELEMETRY', 'HERDR_ENV']) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }
   const written = lines(store);
   assert.deepEqual(written.map(event => event.event), ['session.start', 'prompt', 'tool', 'run.settled', 'session.end', 'session.start', 'prompt', 'prompt', 'run.settled']);
@@ -1559,7 +1559,7 @@ test('Pi input and session start never wait for an optional tab helper or invent
   fs.mkdirSync(path.join(cwd, '.git'), { recursive: true });
   fs.writeFileSync(path.join(cwd, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   const store = tmpDir('pi-without-tab-helper-store');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '1', HERDR_TAB_ID: 'w1:t1' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '1', HERDR_TAB_ID: 'w1:t1' };
   let attempts = 0;
   let now = Date.parse('2026-12-16T10:00:00Z');
   const prepareRecord = core.prepareRecord;
@@ -1643,7 +1643,7 @@ test('the Pi onboarding fixture refuses a non-Node probe host without starting a
 
 test('Pi callbacks hand off bounded minimized work in order and drain only until a shutdown deadline', async t => {
   const cwd = checkoutFixture(), store = tmpDir('inert-pi-writer');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' };
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   Object.assign(process.env, env);
   t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
@@ -1680,7 +1680,7 @@ test('Pi callbacks hand off bounded minimized work in order and drain only until
   assert.equal(timers[0].ms, 750);
 
   const verify = job => writeJob(job, (event, options) => {
-    assert.equal(options.env.AGENT_BRAIN_TELEMETRY_DIR, store);
+    assert.equal(options.env.BRAINFAB_TELEMETRY_DIR, store);
     verified.push(event);
   });
   verify(sent[0]);
@@ -1716,7 +1716,7 @@ test('Pi prompt callback returns normally and records sparse attribution when Gi
   const { tree, gitDir } = linkedWorktreeFixture();
   const head = path.join(gitDir, 'HEAD');
   const store = tmpDir('pi-sparse-git');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' };
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   const open = fs.openSync;
   const flagsSeen = [];
@@ -1752,9 +1752,9 @@ test('Pi can report a rewritten final success after the shell failed without par
   const ran = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
   assert.deepEqual([ran.status, ran.stderr], [17, 'PRIVATE_ORIGINAL_ERROR']);
 
-  const envKeys = ['AGENT_BRAIN_TELEMETRY_DIR', 'AGENT_BRAIN_TELEMETRY', 'HERDR_ENV'];
+  const envKeys = ['BRAINFAB_TELEMETRY_DIR', 'BRAINFAB_TELEMETRY', 'HERDR_ENV'];
   const saved = envKeys.map(key => process.env[key]);
-  Object.assign(process.env, { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' });
+  Object.assign(process.env, { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' });
   try {
     const handlers = {};
     piExtension({ on: (event, handler) => { handlers[event] = handler; } }, inlineFixture);
@@ -1909,7 +1909,7 @@ test('Pi failed and aborted compaction boundaries are content-free and discard o
   const cwd = checkoutFixture();
   const prepareRecord = core.prepareRecord;
   t.mock.method(core, 'prepareRecord', (name, payload, options) => prepareRecord(name, payload, {
-    ...options, env: { AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' },
+    ...options, env: { BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' },
   }));
   for (const aborted of [false, true]) {
     const handlers = {}, events = [];
@@ -1990,7 +1990,7 @@ test('Pi summaries invalidate checkout-derived tickets without dropping independ
   let tabLookups = 0;
   const record = (sessionId, event, cwd, tab) => {
     const result = core.record('pi', { sessionId, event, cwd, aborted: false }, {
-      now: now++, env: { AGENT_BRAIN_TELEMETRY_DIR: store, HERDR_ENV: tab ? '1' : '0', HERDR_TAB_ID: tab },
+      now: now++, env: { BRAINFAB_TELEMETRY_DIR: store, HERDR_ENV: tab ? '1' : '0', HERDR_TAB_ID: tab },
       run: () => { tabLookups += 1; return JSON.stringify({ result: { tab: { label: 'FAC-99 Tab evidence (tester)' } } }); },
     });
     assert.ok(result);
@@ -2124,7 +2124,7 @@ test('generic pane commands and dispatch attempts cannot supply or displace laun
   assert.deepEqual(parent([generic, start, turn]), [undefined, undefined, undefined]);
   assert.deepEqual(parent([generic, start, dispatch, turn]), [undefined, undefined, undefined]);
   for (const command of ['herdr agent start child --kind pi --pane w1:p2',
-    'node "$HOME/.cache/agent-brain/bootstrap/brain-trace.cjs" launch --pane w1:p2 --harness pi --name child']) {
+    'node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" launch --pane w1:p2 --harness pi --name child']) {
     const launch = called(0, 'launcher', command);
     assert.deepEqual([launch.acts, launch.targets, launch.launchHarness], [['spawn'], ['w1:p2'], 'pi']);
     assert.deepEqual(parent([launch, start, turn]), [undefined, undefined, 'launcher']);
@@ -2144,7 +2144,7 @@ test('only a statically valid, successful, compatible launch can be an unconfirm
     return [s.parent, s.unconfirmedSpawnFrom];
   };
   const parseTrace = require('../runtime/langfuse/launch.cjs').parse;
-  const trace = 'node runtime/langfuse/brain-trace.cjs launch --pane w1:p2';
+  const trace = 'node runtime/langfuse/brainfab-trace.cjs launch --pane w1:p2';
   const herdr = 'herdr agent start child --pane w1:p2';
   for (const invalid of [herdr, `${herdr} --kind pi --kind claude`, `${herdr} --kind bogus`,
     `${herdr} --kind pi --timeout invalid`, `${herdr} --kind pi -- --resume`,
@@ -2299,7 +2299,7 @@ test('Claude foreground handoff and other prompt acknowledgements count without 
 });
 
 test('replaying old foreground dispatch records keeps attempts but never supplies ancestry', () => {
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: tmpDir('dispatch-replay') };
+  const env = { BRAINFAB_TELEMETRY_DIR: tmpDir('dispatch-replay') };
   const now = Date.parse('2026-12-16T10:00:00Z');
   for (const [harness, tool] of [['claude', 'Bash'], ['pi', 'bash']]) {
     const recipient = { v: 1, session: `${harness}-recipient`, harness: 'pi', pane: `w1:${harness}` };
@@ -2364,21 +2364,21 @@ test('summary distinguishes an observable zero from absent or incomplete coverag
 
 test('load reads the last days in order and skips torn lines', () => {
   const store = tmpDir('load');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
   fs.writeFileSync(path.join(store, 'events-2026-12-05.jsonl'), `${JSON.stringify({ v: 1, t: '2026-12-05T09:00:00Z', event: 'prompt', session: 'a' })}\n{"t":"2026-12-05T09:0\nnot json\n{"v":1,"t":"nope","event":"prompt"}\n`, { mode: 0o600 });
   fs.writeFileSync(path.join(store, 'events-2026-12-06.jsonl'), `${JSON.stringify({ v: 1, t: '2026-12-06T09:00:00Z', event: 'turn.end', session: 'a' })}\n`, { mode: 0o600 });
   fs.writeFileSync(path.join(store, 'events-2026-11-01.jsonl'), `${JSON.stringify({ v: 1, t: '2026-11-01T09:00:00Z', event: 'prompt', session: 'old' })}\n`, { mode: 0o600 });
   assert.deepEqual(load({ env, now, days: 7 }).map(event => event.event), ['prompt', 'turn.end']);
-  assert.deepEqual(load({ env: { AGENT_BRAIN_TELEMETRY_DIR: path.join(store, 'missing') }, now }), []);
+  assert.deepEqual(load({ env: { BRAINFAB_TELEMETRY_DIR: path.join(store, 'missing') }, now }), []);
 });
 
 test('history distinguishes absent shards from an observed shard that cannot be opened', t => {
-  const store = tmpDir('history-read-status'), env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const store = tmpDir('history-read-status'), env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z'), file = core.storeFile(now, env);
   assert.deepEqual(core.readDayStatus(now, env), { status: 'absent' });
   assert.deepEqual(loadHistory({ env, now }), { events: [], unreadableShards: 0 });
-  assert.equal(core.readDayStatus(now, { AGENT_BRAIN_TELEMETRY_DIR: path.join(store, 'missing/nested') }).status, 'absent');
+  assert.equal(core.readDayStatus(now, { BRAINFAB_TELEMETRY_DIR: path.join(store, 'missing/nested') }).status, 'absent');
   fs.writeFileSync(file, '', { mode: 0o600 });
   assert.deepEqual(core.readDayStatus(now, env), { status: 'read', body: '' });
   const open = fs.openSync;
@@ -2393,7 +2393,7 @@ test('history distinguishes absent shards from an observed shard that cannot be 
 
 test('mixed history preserves valid rows but never interprets malformed optional act or target lists', () => {
   const store = tmpDir('mixed-history');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
   const caller = { v: 1, event: 'tool', harness: 'claude', session: 'caller', tool: 'Bash' };
   const spawn = { ...caller, ok: true, acts: ['spawn'], launchHarness: 'pi' };
@@ -2428,7 +2428,7 @@ test('mixed history preserves valid rows but never interprets malformed optional
 });
 
 test('unsupported persisted records do not create rows, change metrics, or nominate launches', () => {
-  const store = tmpDir('mixed-versions'), env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const store = tmpDir('mixed-versions'), env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
   const owner = { v: 1, harness: 'claude', session: 'owner' };
   const child = { v: 1, harness: 'pi', session: 'child', pane: 'w1:p2' };
@@ -2470,7 +2470,7 @@ test('unsupported persisted records do not create rows, change metrics, or nomin
 
 test('load applies the exact rolling cutoff within the oldest shard and excludes future events', () => {
   const store = tmpDir('load-cutoff');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
   const cutoff = Date.parse('2026-11-29T10:00:00Z');
   assert.equal(core.storeFile(cutoff - 1, env), core.storeFile(cutoff + 1, env));
@@ -2503,8 +2503,8 @@ test('registry and telemetry preflight refuse a declared but unsupported hook fo
 });
 
 test('pull and onboarding preflight refuse malformed event maps before changing settings', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture();
-  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const brainfab = brainfabFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brainfab, install.SOURCE_PATH, 'harnesses.json');
   const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
   const stable = install.readRegistry(ROOT).registry;
   const claude = { PostToolUse: 'tool', SessionEnd: 'session.end' };
@@ -2537,7 +2537,7 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
     const before = treeSnapshot(target);
     assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
     for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
-      const out = cli(brain, [...args, '--target', target]);
+      const out = cli(brainfab, [...args, '--target', target]);
       assert.equal(out.status, 2, `${args}: ${out.stderr}`);
       assert.match(out.stderr, error);
       assert.equal(out.stdout, '', 'no registration report or probe');
@@ -2545,7 +2545,7 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
     }
   }
   writeJson(sourceRegistry, stable);
-  const supported = cli(brain, ['pull', '--target', target]);
+  const supported = cli(brainfab, ['pull', '--target', target]);
   assert.equal(supported.status, 0, supported.stderr);
   assert.deepEqual(install.readRegistry(target, install.TELEMETRY_PATH).registry, stable);
   assert.deepEqual(readJson(codexFile).hooks.FixtureShutdown, unknownCodex);
@@ -2553,7 +2553,7 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
   assert.deepEqual(readJson(agyFile).project, agyForeign);
   const before = treeSnapshot(target);
   for (const name of ['claude', 'pi']) {
-    const out = cli(brain, ['onboard', name, '--target', target]);
+    const out = cli(brainfab, ['onboard', name, '--target', target]);
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /already registered/);
     assert.match(out.stdout, /skipped.*--allow-target-code/);
@@ -2562,11 +2562,11 @@ test('pull and onboarding preflight refuse malformed event maps before changing 
 });
 
 test('pull and onboard reject incomplete sessionStart contracts before any target writes', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture();
-  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const brainfab = brainfabFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brainfab, install.SOURCE_PATH, 'harnesses.json');
   const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
   const original = readJson(sourceRegistry);
-  const initialized = cli(brain, ['pull', '--target', target]);
+  const initialized = cli(brainfab, ['pull', '--target', target]);
   assert.equal(initialized.status, 0, initialized.stderr);
   const originalInstalled = fs.readFileSync(installedRegistry);
   const error = /sessionStart must define a native field name and fresh and reopen arrays of strings/;
@@ -2585,7 +2585,7 @@ test('pull and onboard reject incomplete sessionStart contracts before any targe
     const before = treeSnapshot(target);
     assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
     for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
-      const out = cli(brain, [...args, '--target', target]);
+      const out = cli(brainfab, [...args, '--target', target]);
       assert.equal(out.status, 2, out.stderr);
       assert.match(out.stderr, error);
       assert.equal(out.stdout, '');
@@ -2596,9 +2596,9 @@ test('pull and onboard reject incomplete sessionStart contracts before any targe
   const omission = structuredClone(original);
   delete omission.harnesses.claude.sessionStart;
   writeJson(sourceRegistry, omission);
-  const update = cli(brain, ['pull', '--target', target]);
+  const update = cli(brainfab, ['pull', '--target', target]);
   assert.equal(update.status, 0, update.stderr);
-  const onboard = cli(brain, ['onboard', 'claude', '--target', target]);
+  const onboard = cli(brainfab, ['onboard', 'claude', '--target', target]);
   assert.equal(onboard.status, 0, onboard.stderr);
   assert.match(onboard.stdout, /hooks: .* already registered/);
   const payload = { hook_event_name: 'SessionStart', session_id: 'valid-start', meta: { source: 'startup' } };
@@ -2611,11 +2611,11 @@ test('pull and onboard reject incomplete sessionStart contracts before any targe
 });
 
 test('pull and onboard require the native Pi path and validate optional notes before writing', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture();
-  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const brainfab = brainfabFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brainfab, install.SOURCE_PATH, 'harnesses.json');
   const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
   const original = readJson(sourceRegistry);
-  const initialized = cli(brain, ['pull', '--target', target]);
+  const initialized = cli(brainfab, ['pull', '--target', target]);
   assert.equal(initialized.status, 0, initialized.stderr);
   const originalInstalled = fs.readFileSync(installedRegistry);
   for (const [name, field, value, error] of [
@@ -2633,7 +2633,7 @@ test('pull and onboard require the native Pi path and validate optional notes be
     const before = treeSnapshot(target);
     assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
     for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
-      const out = cli(brain, [...args, '--target', target]);
+      const out = cli(brainfab, [...args, '--target', target]);
       assert.equal(out.status, 2, out.stderr);
       assert.match(out.stderr, error);
       assert.equal(out.stdout, '');
@@ -2648,11 +2648,11 @@ test('pull and onboard require the native Pi path and validate optional notes be
     if (notes === undefined) delete registry.harnesses['claude-like'].notes;
     else registry.harnesses['claude-like'].notes = notes;
     writeJson(sourceRegistry, registry);
-    const installed = cli(brain, ['pull', '--target', target]);
+    const installed = cli(brainfab, ['pull', '--target', target]);
     assert.equal(installed.status, 0, installed.stderr);
     assert.ok(readJson(path.join(target, config)).hooks.PostToolUse.length);
-    assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.agent-brain/telemetry/pi.cjs'));
-    const onboard = cli(brain, ['onboard', 'claude-like', '--target', target]);
+    assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.brainfab/telemetry/pi.cjs'));
+    const onboard = cli(brainfab, ['onboard', 'claude-like', '--target', target]);
     assert.equal(onboard.status, 0, onboard.stderr);
     assert.match(onboard.stdout, /hooks: \.other\/command-hooks\.json already registered/);
     assert.deepEqual(onboard.stdout.split('\n').filter(line => line.startsWith('  note: ')), (notes || []).map(note => `  note: ${note}`));
@@ -2666,7 +2666,7 @@ test('registration adds only its own entries, keeps everything else, and is stab
   writeJson(path.join(target, '.codex/hooks.json'), { hooks: { Stop: [{ hooks: [theirs] }] } });
   writeJson(path.join(target, '.agents/hooks.json'), { theirs: { Stop: [theirs] } });
   const custom = '../custom/telemetry/pi.cjs';
-  writeJson(path.join(target, '.pi/settings.json'), { extensions: ['../.agent-brain/guard/pi.cjs', '../runtime/telemetry/pi.cjs', custom], theme: 'dark' });
+  writeJson(path.join(target, '.pi/settings.json'), { extensions: ['../.brainfab/guard/pi.cjs', '../runtime/telemetry/pi.cjs', custom], theme: 'dark' });
 
   const plan = install.planTelemetry(target, { sourceRoot: ROOT });
   assert.deepEqual(plan.map(item => [item.harness, item.changed]), [['claude', true], ['codex', true], ['antigravity', true], ['pi', true]]);
@@ -2690,7 +2690,7 @@ test('registration adds only its own entries, keeps everything else, and is stab
   assert.deepEqual(agy.theirs, { Stop: [theirs] });
   assert.equal(agy[install.ANTIGRAVITY_NAME].Stop[0].command, install.hookCommand('antigravity', registry.antigravity, install.TELEMETRY_PATH, target));
   assert.equal(agy[install.ANTIGRAVITY_NAME].PostToolUse[0].matcher, '*');
-  const pi = { extensions: ['../.agent-brain/guard/pi.cjs', '../.agent-brain/telemetry/pi.cjs', custom], theme: 'dark' };
+  const pi = { extensions: ['../.brainfab/guard/pi.cjs', '../.brainfab/telemetry/pi.cjs', custom], theme: 'dark' };
   assert.deepEqual(readJson(path.join(target, '.pi/settings.json')), pi);
 
   const again = install.planTelemetry(target, { sourceRoot: ROOT });
@@ -2699,7 +2699,7 @@ test('registration adds only its own entries, keeps everything else, and is stab
   assert.deepEqual(readJson(path.join(target, '.pi/settings.json')), pi);
 
   // An entry for an event the registry no longer maps, and a second copy, are removed; a look-alike is kept.
-  const lookalike = { type: 'command', command: 'node .agent-brain/telemetry/collect.cjs claude' };
+  const lookalike = { type: 'command', command: 'node .brainfab/telemetry/collect.cjs claude' };
   claude.hooks.PreToolUse.push({ hooks: [claude.hooks.Stop[1].hooks[0], lookalike] });
   claude.hooks.Stop.push(claude.hooks.Stop[1]);
   writeJson(path.join(target, '.claude/settings.json'), claude);
@@ -2720,7 +2720,7 @@ test('Claude and Codex preserve launcher look-alikes, empty lists/groups, and th
     const theirs = similar('custom/telemetry', 'audit');
     const anotherHarness = similar(install.TELEMETRY_PATH, name === 'claude' ? 'codex' : 'claude');
     const trailing = { matcher: 'ProjectMatcher', hooks: [anotherHarness], custom: true };
-    const hostBound = { ...legacy, command: `: agent-brain-telemetry:codex; r='/old host/device'; f="$r"/.agent-brain/telemetry/collect.cjs; case "$(pwd -P 2>/dev/null)" in "$r"|"$r"/*) if [ -f "$f" ]; then node "$f" codex >/dev/null 2>&1 || :; fi;; esac; printf '%s' '{}'` };
+    const hostBound = { ...legacy, command: `: brainfab-telemetry:codex; r='/old host/device'; f="$r"/.brainfab/telemetry/collect.cjs; case "$(pwd -P 2>/dev/null)" in "$r"|"$r"/*) if [ -f "$f" ]; then node "$f" codex >/dev/null 2>&1 || :; fi;; esac; printf '%s' '{}'` };
     const duplicate = name === 'codex' ? hostBound : legacy;
     const key = name === 'codex' ? 'description' : 'tag';
     writeJson(file, { [key]: 'unrelated', hooks: { PreToolUse: [], Stop: [{ hooks: [] }, { hooks: [theirs, duplicate, anotherHarness] }, trailing, { hooks: [legacy] }] } });
@@ -2789,7 +2789,7 @@ test('an invalid or unsafe settings file is refused before anything is written',
     ['.claude/settings.json', '{"hooks": {"Stop": {}}}', /hooks\.Stop must be an array/],
     ['.claude/settings.json', '{"hooks": {"Stop": [{"hooks": "x"}]}}', /array of \{ hooks/],
     ['.codex/hooks.json', 'not json', /valid JSON/],
-    ['.agents/hooks.json', '{"agent-brain-telemetry": []}', /agent-brain-telemetry must be an object/],
+    ['.agents/hooks.json', '{"brainfab-telemetry": []}', /brainfab-telemetry must be an object/],
     ['.pi/settings.json', '{"extensions": {}}', /extensions must be an array/],
   ]) {
     const target = projectFixture();
@@ -2893,7 +2893,7 @@ test('probe privacy accepts the real checkout path but rejects retained command 
     assert.equal(input.tool_input.command, 'npm test');
     const event = { ...core.normalize('codex', input, entry), sessionCwd: opts.cwd, physicalCwd: opts.cwd };
     Object.assign(event, core.derive(event, { entry, env: opts.env }), extras);
-    fs.writeFileSync(path.join(opts.env.AGENT_BRAIN_TELEMETRY_DIR, 'fixture.jsonl'), JSON.stringify(event) + '\n');
+    fs.writeFileSync(path.join(opts.env.BRAINFAB_TELEMETRY_DIR, 'fixture.jsonl'), JSON.stringify(event) + '\n');
     return { status: 0, stdout: '{}', stderr: '' };
   } });
   const valid = probe({});
@@ -2929,11 +2929,11 @@ test('default pinned probes bind the interpreter and helpers before spawning, wi
   assert.ok(args[1].includes(`command '${node}' -e `));
   assert.equal(opts.cwd, target);
   assert.deepEqual(Object.keys(opts.env).sort(), [
-    'AGENT_BRAIN_TELEMETRY', 'AGENT_BRAIN_TELEMETRY_DIR', 'CLAUDE_PROJECT_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'HERDR_ENV', 'LC_ALL', 'PATH',
+    'BRAINFAB_TELEMETRY', 'BRAINFAB_TELEMETRY_DIR', 'CLAUDE_PROJECT_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'HERDR_ENV', 'LC_ALL', 'PATH',
   ]);
   assert.equal(opts.env.PATH, '/usr/bin:/bin');
-  assert.ok(opts.env.AGENT_BRAIN_TELEMETRY_DIR.startsWith('/tmp/agent-brain-telemetry-probe-'));
-  assert.ok(!fs.existsSync(opts.env.AGENT_BRAIN_TELEMETRY_DIR));
+  assert.ok(opts.env.BRAINFAB_TELEMETRY_DIR.startsWith('/tmp/brainfab-telemetry-probe-'));
+  assert.ok(!fs.existsSync(opts.env.BRAINFAB_TELEMETRY_DIR));
   assert.equal(fs.readFileSync(item.file, 'utf8'), before, 'probe-only helper binding cannot rewrite the native command');
 
   const access = fs.accessSync;
@@ -2962,7 +2962,7 @@ test('onboarding skips incompatible fixtures but still fails a broken supported 
 const cp = require('node:child_process');
 const spawn = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
-  if (!options?.env?.AGENT_BRAIN_TELEMETRY_DIR?.includes('agent-brain-telemetry-probe-')) return spawn(command, args, options);
+  if (!options?.env?.BRAINFAB_TELEMETRY_DIR?.includes('brainfab-telemetry-probe-')) return spawn(command, args, options);
   fs.appendFileSync(process.env.FIXTURE_LEDGER, 'stub probe\\n');
   return { status: 0, stdout: '', stderr: '' }; // A quiet but broken supported hook: it records nothing.
 };\n`);
@@ -2985,7 +2985,7 @@ cp.spawnSync = (command, args, options) => {
     assert.deepEqual(install.probe(target, name, { allowTargetCode: true, run: () => assert.fail('no fixture to run') }),
       { ok: false, noCompatibleFixture: true, reason: 'no compatible probe fixture' });
     const settings = readJson(path.join(target, entry.config));
-    if (name === 'pi') assert.ok(settings.extensions.includes('../.agent-brain/telemetry/pi.cjs'));
+    if (name === 'pi') assert.ok(settings.extensions.includes('../.brainfab/telemetry/pi.cjs'));
     else assert.ok(settings.hooks[name === 'codex' ? 'Stop' : 'SessionEnd'].length, 'lifecycle hook remains registered');
   }
   writeJson(registryFile, original);
@@ -3011,8 +3011,8 @@ const cp = require('node:child_process');
 const { normalize } = require(${JSON.stringify(path.join(ROOT, 'runtime/telemetry/core.cjs'))});
 const spawn = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
-  const store = options?.env?.AGENT_BRAIN_TELEMETRY_DIR;
-  if (!store?.includes('agent-brain-telemetry-probe-')) return spawn(command, args, options);
+  const store = options?.env?.BRAINFAB_TELEMETRY_DIR;
+  if (!store?.includes('brainfab-telemetry-probe-')) return spawn(command, args, options);
   const input = JSON.parse(options.input);
   assert.equal(input.hook_event_name, 'PostToolUseFailure');
   const event = normalize('claude', input, ${JSON.stringify(entry)});
@@ -3091,16 +3091,16 @@ test('launchers return exactly one quiet no-op even when Node or the collector f
   assert.deepEqual(lines(store), []);
 });
 
-// A copy of the brain small enough to run the CLI against, so a test never edits the real registry.
-function brainFixture({ pull = false } = {}) {
-  const root = tmpDir('brain');
-  const files = ['runtime', 'scripts/agent-brain.js', 'scripts/lib', 'package.json'];
+// A copy of brainfab small enough to run the CLI against, so a test never edits the real registry.
+function brainfabFixture({ pull = false } = {}) {
+  const root = tmpDir('brainfab');
+  const files = ['runtime', 'scripts/brainfab.js', 'scripts/lib', 'package.json'];
   if (pull) files.push('manifest.json', 'CHANGELOG.md', 'project', 'skills', 'agents', 'references', 'templates', '.claude/commands', '.codex/prompts', '.pi/prompts', '.gemini/commands', 'commands');
   for (const rel of files) fs.cpSync(path.join(ROOT, rel), path.join(root, rel), { recursive: true, filter: src => path.basename(src) !== 'node_modules' });
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', root]).status, 0);
   return root;
 }
-const cli = (brain, args, env = {}) => spawnSync(process.execPath, [path.join(brain, 'scripts/agent-brain.js'), ...args], { encoding: 'utf8', env: { ...process.env, HERDR_ENV: '0', ...env } });
+const cli = (brainfab, args, env = {}) => spawnSync(process.execPath, [path.join(brainfab, 'scripts/brainfab.js'), ...args], { encoding: 'utf8', env: { ...process.env, HERDR_ENV: '0', ...env } });
 const treeSnapshot = target => fs.readdirSync(target, { recursive: true }).sort().map(rel => {
   const entry = path.join(target, rel), stat = fs.statSync(entry);
   return [rel, stat.mtimeMs, stat.isFile() ? fs.readFileSync(entry) : null];
@@ -3191,7 +3191,7 @@ test('optional tracing settings are also bounded in dry-run and before a real pu
   for (const args of [['pull', '--langfuse', '--dry-run'], ['pull', '--langfuse']]) assertSettingsOverflow(target, args, env);
 });
 
-function bootstrapPullFixture(brain, target, home, aliasModel) {
+function bootstrapPullFixture(brainfab, target, home, aliasModel) {
   const stub = path.join(tmpDir('bootstrap-custom-role-stub'), 'preload.cjs');
   const ledger = path.join(home, 'commands.jsonl');
   fs.writeFileSync(stub, `const fs = require('node:fs');
@@ -3219,7 +3219,7 @@ cp.spawnSync = (command, args, options) => {
   }
   return { status: 0, stdout: command === 'pi' ? '1.10.0' : '2.1.304' };
 };\n`);
-  const pull = (profile, flags, allow = '', bootstrap = true) => cli(brain, [
+  const pull = (profile, flags, allow = '', bootstrap = true) => cli(brainfab, [
     'pull', '--langfuse', ...(bootstrap ? ['--worktree-bootstrap'] : []), '--target', target, ...flags,
   ], {
     HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
@@ -3230,11 +3230,11 @@ cp.spawnSync = (command, args, options) => {
 }
 
 test('bootstrap refuses an overlapping unchanged custom hook path before native commands or target writes', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-custom-role-home');
+  const brainfab = brainfabFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-custom-role-home');
   const config = '.extra/settings.json', name = 'codex-like';
-  const { file, registry } = install.planHarnessDefinition(brain, name, { like: 'codex', config });
+  const { file, registry } = install.planHarnessDefinition(brainfab, name, { like: 'codex', config });
   writeJson(file, registry);
-  const installed = cli(brain, ['pull', '--target', target], { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') });
+  const installed = cli(brainfab, ['pull', '--target', target], { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') });
   assert.equal(installed.status, 0, installed.stderr);
   const [unchanged] = install.planTelemetry(target, { registry, only: name });
   assert.equal(unchanged.changed, false, 'the shared custom file must be absent from the projected write set');
@@ -3243,7 +3243,7 @@ test('bootstrap refuses an overlapping unchanged custom hook path before native 
   const distinct = path.join(home, 'profile'), alias = path.join(home, 'aliased-profile');
   fs.mkdirSync(alias);
   fs.linkSync(nativeSettings, path.join(alias, 'settings.json'));
-  const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+  const { pull, ledger } = bootstrapPullFixture(brainfab, target, home);
   const before = treeSnapshot(target);
   for (const profile of ['.extra', alias]) {
     for (const flags of [['--dry-run'], []]) {
@@ -3276,15 +3276,15 @@ test('bootstrap preflight rejects absent settings-file ancestors in either direc
     ['custom settings is the ancestor', '.extra/settings.json', '.extra/settings.json/nested'],
     ['sibling components share a prefix', '.extra/settings.json', '.extra/settings.json-backup'],
   ]) await t.test(label, () => {
-    const brain = brainFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-absent-role-home');
-    const { file, registry } = install.planHarnessDefinition(brain, 'codex-like', { like: 'codex', config });
+    const brainfab = brainfabFixture({ pull: true }), target = projectFixture(), home = tmpDir('bootstrap-absent-role-home');
+    const { file, registry } = install.planHarnessDefinition(brainfab, 'codex-like', { like: 'codex', config });
     writeJson(file, registry);
     const siblings = label.startsWith('sibling');
     const alias = path.join(home, 'target-alias');
     if (!siblings) fs.symlinkSync(target, alias, 'junction');
     const profile = siblings ? path.join(target, profileDir) : path.join(alias, profileDir);
     const nativeSettings = path.join(target, config), piSettings = path.join(profile, 'settings.json');
-    const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+    const { pull, ledger } = bootstrapPullFixture(brainfab, target, home);
     const beforeTarget = treeSnapshot(target), beforeHome = treeSnapshot(home);
     assert.equal(fs.existsSync(nativeSettings), false);
     assert.equal(fs.existsSync(piSettings), false);
@@ -3313,14 +3313,14 @@ test('bootstrap preflight rejects absent settings-file ancestors in either direc
 });
 
 test('pull rejects managed files that a target-local Pi profile needs as directories before writing', async t => {
-  const brain = brainFixture({ pull: true });
+  const brainfab = brainfabFixture({ pull: true });
   for (const [managed, profile] of [
     ['AGENTS.md', 'AGENTS.md'],
     ['AGENTS.md', 'agents.MD/deeper'],
-    ['.agent-brain/install-state.json', '.agent-brain/install-state.json/profile'],
+    ['.brainfab/install-state.json', '.brainfab/install-state.json/profile'],
   ]) await t.test(profile, () => {
     const target = tmpDir('fresh-managed-file-role'), home = tmpDir('managed-file-role-home');
-    const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+    const { pull, ledger } = bootstrapPullFixture(brainfab, target, home);
     const mtime = fs.statSync(target, { bigint: true }).mtimeNs;
     for (const flags of [['--dry-run'], []]) {
       const out = pull(profile, flags, flags.length ? '' : '1');
@@ -3337,7 +3337,7 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
   });
   for (const [kind, suffix] of [
     ['realpath', 'AGENTS.md'],
-    ['realpath', '.agent-brain/install-state.json/absent/profile'],
+    ['realpath', '.brainfab/install-state.json/absent/profile'],
     ['identity', 'agents.MD/absent/profile'],
   ]) await t.test(`modeled ${kind} alias with absent ${suffix}`, () => {
     const target = tmpDir('fresh-modeled-role'), home = tmpDir('modeled-role-home');
@@ -3345,7 +3345,7 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
     fs.mkdirSync(alias);
     fs.writeFileSync(path.join(alias, 'untouched.txt'), 'Inert profile area\n');
     const profile = path.join(alias, suffix);
-    const { pull, ledger } = bootstrapPullFixture(brain, target, home, { kind, path: alias, target });
+    const { pull, ledger } = bootstrapPullFixture(brainfab, target, home, { kind, path: alias, target });
     const beforeTarget = treeSnapshot(target), beforeHome = treeSnapshot(home);
     const targetMtime = fs.statSync(target, { bigint: true }).mtimeNs;
     // Only the resolution observations are modeled. There is no real alias into the target.
@@ -3363,12 +3363,12 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
   });
   for (const external of [false, true]) await t.test(`noncolliding ${external ? 'external' : 'target-local'} profile`, () => {
     const target = tmpDir('safe-target-local-profile'), home = tmpDir('safe-local-profile-home');
-    const profile = external ? path.join(home, '.agent-brain/install-state.json/profile') : '.agent-brain/local-pi-profile';
+    const profile = external ? path.join(home, '.brainfab/install-state.json/profile') : '.brainfab/local-pi-profile';
     const file = path.resolve(target, profile, 'settings.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '{ "theme": "fixture" }\n');
     const before = treeSnapshot(target), profileBytes = fs.readFileSync(file), stamp = fs.statSync(file).mtimeMs;
-    const { pull, ledger } = bootstrapPullFixture(brain, target, home);
+    const { pull, ledger } = bootstrapPullFixture(brainfab, target, home);
     for (const bootstrap of [true, false]) {
       const dryRun = pull(profile, ['--dry-run'], '', bootstrap);
       assert.equal(dryRun.status, 0, dryRun.stderr);
@@ -3377,7 +3377,7 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
     }
     const plain = pull(profile, [], '1', false);
     assert.equal(plain.status, 0, plain.stderr);
-    assert.match(plain.stdout, /Brain tracing: first-party Pi extension/);
+    assert.match(plain.stdout, /Brainfab tracing: first-party Pi extension/);
     assert.deepEqual(fs.readFileSync(file), profileBytes);
     assert.equal(fs.statSync(file).mtimeMs, stamp);
     const calls = fs.readFileSync(ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -3386,8 +3386,8 @@ test('pull rejects managed files that a target-local Pi profile needs as directo
     assert.equal(real.status, 0, real.stderr);
     assert.match(real.stdout, /Pi bootstrap: personal registration verified/);
     assert.ok(readJson(file).packages.length);
-    assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
-    assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.agent-brain/telemetry/pi.cjs'));
+    assert.ok(fs.existsSync(path.join(target, '.brainfab/install-state.json')));
+    assert.ok(readJson(path.join(target, '.pi/settings.json')).extensions.includes('../.brainfab/telemetry/pi.cjs'));
   });
 });
 
@@ -3419,7 +3419,7 @@ cp.spawnSync = (command, args, options) => {
     for (const change of ['marker', 'native', 'local', 'user-pi', 'user-claude', 'noop-pi', 'noop-claude']) {
       const target = projectFixture(), home = tmpDir('tracing-settings-drift-home');
       const agentDir = path.join(home, '.pi'), claudeDir = path.join(home, '.claude');
-      const marker = path.join(target, '.agent-brain/tracing.json');
+      const marker = path.join(target, '.brainfab/tracing.json');
       const pi = path.join(target, '.pi/settings.json'), claude = path.join(target, '.claude/settings.json');
       const userPi = path.join(agentDir, 'settings.json'), userClaude = path.join(claudeDir, 'settings.json');
       const local = path.join(target, '.claude/settings.local.json');
@@ -3431,9 +3431,9 @@ cp.spawnSync = (command, args, options) => {
       if (change.startsWith('noop')) {
         const first = run();
         assert.equal(first.status, 0, first.stderr);
-        assert.match(first.stdout, /Brain tracing:.*metadata-only/);
+        assert.match(first.stdout, /Brainfab tracing:.*metadata-only/);
         assert.deepEqual(planLangfuseSettings(target, { home, agentDir, claudeDir }).writes, []);
-        const ready = path.join(dependencyCacheDir({ home }), 'brain-ready.json');
+        const ready = path.join(dependencyCacheDir({ home }), 'brainfab-ready.json');
         const snapshot = () => [pi, claude, marker, ready].map(file => [fs.statSync(file).mtimeMs, fs.readFileSync(file, 'utf8')]);
         const before = snapshot();
         const repeat = run();
@@ -3457,15 +3457,15 @@ cp.spawnSync = (command, args, options) => {
         'noop-claude': [claude, unrelated(claude)],
       }[change];
       const bytes = prettySettings(value);
-      const initialState = fs.existsSync(path.join(target, '.agent-brain/install-state.json'));
+      const initialState = fs.existsSync(path.join(target, '.brainfab/install-state.json'));
       const out = run({ FIXTURE_PHASE: phase, FIXTURE_EDITS: JSON.stringify({ [editedFile]: bytes }) });
       assert.equal(out.status, 1, `${phase} / ${change}: ${out.stderr}`);
       assert.match(out.stderr, /native settings(?: directory)? changed since planning/);
       const conflicted = out.stderr.includes('settings directory') ? path.dirname(editedFile) : editedFile;
       assert.ok(out.stderr.includes(`${conflicted}:`));
       assert.equal(fs.readFileSync(editedFile, 'utf8'), bytes);
-      assert.doesNotMatch(out.stdout, /Brain tracing:|Known legacy project exporter declarations were reconciled/);
-      assert.equal(fs.existsSync(path.join(target, '.agent-brain/install-state.json')), initialState || phase === 'cache');
+      assert.doesNotMatch(out.stdout, /Brainfab tracing:|Known legacy project exporter declarations were reconciled/);
+      assert.equal(fs.existsSync(path.join(target, '.brainfab/install-state.json')), initialState || phase === 'cache');
       if (change !== 'marker' && phase === 'cache') assert.deepEqual(readJson(marker), enabled);
     }
   }
@@ -3576,9 +3576,9 @@ fs.renameSync = (temp, dest) => {
 });
 
 test('CLI help and status are registry-independent, and source registry validation precedes pins or loading', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture();
-  const sourceRegistry = path.join(brain, 'runtime/telemetry/harnesses.json');
-  const sourceCollect = path.join(brain, 'runtime/telemetry/collect.cjs');
+  const brainfab = brainfabFixture({ pull: true }), target = projectFixture();
+  const sourceRegistry = path.join(brainfab, 'runtime/telemetry/harnesses.json');
+  const sourceCollect = path.join(brainfab, 'runtime/telemetry/collect.cjs');
   const ledger = tmpDir('lazy-cli-history');
   fs.writeFileSync(sourceRegistry, 'inert malformed registry\n');
   const spy = path.join(tmpDir('lazy-cli-spy'), 'preload.cjs');
@@ -3604,8 +3604,8 @@ fs.openSync = (file, ...args) => {
   return fd;
 };
 fs.fstatSync = (fd, ...args) => process.env.BAD_REGISTRY_DESCRIPTOR && fd === registryFd ? { isFile: () => false } : fstatSync(fd, ...args);\n`);
-  const run = (args, env = {}) => spawnSync(process.execPath, ['--require', spy, path.join(brain, 'scripts/agent-brain.js'), ...args], {
-    encoding: 'utf8', env: { ...process.env, AGENT_BRAIN_TELEMETRY_DIR: ledger, ...env },
+  const run = (args, env = {}) => spawnSync(process.execPath, ['--require', spy, path.join(brainfab, 'scripts/brainfab.js'), ...args], {
+    encoding: 'utf8', env: { ...process.env, BRAINFAB_TELEMETRY_DIR: ledger, ...env },
   });
   for (const args of [['--help'], ['status', '--target', target]]) {
     const out = run(args, { NO_TELEMETRY: '1' });
@@ -3618,15 +3618,15 @@ fs.fstatSync = (fd, ...args) => process.env.BAD_REGISTRY_DESCRIPTOR && fd === re
     assert.match(out.stderr, error);
     assert.deepEqual(treeSnapshot(target), before);
   }
-  assert.ok(core.record('pi', { event: 'session_start', cwd: target, sessionId: 'historical-evidence' }, { env: { AGENT_BRAIN_TELEMETRY_DIR: ledger } }));
+  assert.ok(core.record('pi', { event: 'session_start', cwd: target, sessionId: 'historical-evidence' }, { env: { BRAINFAB_TELEMETRY_DIR: ledger } }));
   const checked = run(['onboard', 'pi', '--check', '--target', target]);
   assert.equal(checked.status, 0, checked.stderr);
   assert.match(checked.stdout, /^pi: 1 events from 1 sessions/);
 });
 
 test('pull refuses staged telemetry mismatches before writing and accepts a coherent snapshot', async t => {
-  const brain = brainFixture({ pull: true });
-  const sourceDir = path.join(brain, install.SOURCE_PATH);
+  const brainfab = brainfabFixture({ pull: true });
+  const sourceDir = path.join(brainfab, install.SOURCE_PATH);
   const filenames = ['harnesses.json', 'collect.cjs', 'core.cjs'];
   const original = new Map(filenames.map(file => [file, fs.readFileSync(path.join(sourceDir, file))]));
   const spy = path.join(tmpDir('staged-runtime-spy'), 'preload.cjs');
@@ -3636,30 +3636,30 @@ const Module = require('node:module');
 const load = Module._load;
 Module._load = function(request, parent, ...args) {
   const resolved = Module._resolveFilename(request, parent);
-  if (resolved.startsWith(process.env.FIXTURE_TARGET + path.sep) || resolved.includes('agent-brain-build-')) {
+  if (resolved.startsWith(process.env.FIXTURE_TARGET + path.sep) || resolved.includes('brainfab-build-')) {
     throw new Error('unexpected execution of target or staged code: ' + resolved);
   }
   return load.call(this, request, parent, ...args);
 };
-const build = require(${JSON.stringify(path.join(brain, 'scripts/lib/build-brain.js'))});
-const buildBrain = build.buildBrain;
+const build = require(${JSON.stringify(path.join(brainfab, 'scripts/lib/build-brainfab.js'))});
+const buildBrainfab = build.buildBrainfab;
 const registry = ${JSON.stringify(path.join(sourceDir, 'harnesses.json'))};
 const changeMap = () => {
   const data = JSON.parse(fs.readFileSync(registry, 'utf8'));
   delete data.harnesses.codex.events.SessionEnd;
   fs.writeFileSync(registry, JSON.stringify(data));
 };
-build.buildBrain = options => {
+build.buildBrainfab = options => {
   const drift = process.env.FIXTURE_DRIFT;
   if (drift === 'harnesses.json') changeMap(); // Settings planned from the pre-build declaration.
-  const result = buildBrain(options);
+  const result = buildBrainfab(options);
   if (drift === 'registry-after-build') changeMap(); // Both settings and stage retain the old declaration.
   if (drift === 'collect.cjs' || drift === 'core.cjs') fs.appendFileSync(path.join(path.dirname(registry), drift), '\\n// inert source edit\\n');
   return result;
 };\n`);
   const pull = (target, drift, flags) => {
     for (const [file, bytes] of original) fs.writeFileSync(path.join(sourceDir, file), bytes);
-    return cli(brain, ['pull', '--target', target, ...flags], {
+    return cli(brainfab, ['pull', '--target', target, ...flags], {
       NODE_OPTIONS: `--require=${spy}`, FIXTURE_TARGET: target, FIXTURE_DRIFT: drift,
     });
   };
@@ -3796,7 +3796,7 @@ const { O_NONBLOCK, O_NOFOLLOW, ...constants } = fs.constants;
 const shim = { ...fs, constants };
 const load = Module._load;
 Module._load = function(name, ...args) { return name === 'fs' || name === 'node:fs' ? shim : load.call(this, name, ...args); };\n`);
-  const run = args => spawnSync(process.execPath, ['--require', preload, path.join(ROOT, 'scripts/agent-brain.js'), ...args, '--target', target], { encoding: 'utf8' });
+  const run = args => spawnSync(process.execPath, ['--require', preload, path.join(ROOT, 'scripts/brainfab.js'), ...args, '--target', target], { encoding: 'utf8' });
   const before = treeSnapshot(target);
   const dry = run(['pull', '--dry-run']);
   assert.equal(dry.status, 0, dry.stderr);
@@ -3809,7 +3809,7 @@ Module._load = function(name, ...args) { return name === 'fs' || name === 'node:
     assert.equal(readJson(claude).theme, 'dark');
     assert.ok(readJson(claude).hooks.PreToolUse.some(group => group.hooks.some(hook => /guard\/claude-hook\.cjs/.test(hook.command))));
     assert.equal(readJson(claude).hooks.PermissionRequest, undefined);
-    assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
+    assert.ok(fs.existsSync(path.join(target, '.brainfab/install-state.json')));
     assert.ok(!fs.existsSync(path.join(target, '.codex/hooks.json')));
   }
   for (const args of [['onboard'], ['onboard', '--check']]) {
@@ -3843,9 +3843,9 @@ fs.closeSync = fd => {
   return closeSync(fd);
 };\n`);
   const before = treeSnapshot(target);
-  const env = { ...process.env, AGENT_BRAIN_TELEMETRY_DIR: tmpDir('registry-refusal-store') };
+  const env = { ...process.env, BRAINFAB_TELEMETRY_DIR: tmpDir('registry-refusal-store') };
   for (const opts of [[], ['--check']]) {
-    const result = spawnSync(process.execPath, ['--require', preload, path.join(ROOT, 'scripts/agent-brain.js'),
+    const result = spawnSync(process.execPath, ['--require', preload, path.join(ROOT, 'scripts/brainfab.js'),
       'onboard', '--target', target, ...opts], { encoding: 'utf8', env });
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /Telemetry registry must be a regular file/);
@@ -3864,7 +3864,7 @@ test('target aliases share physical registration, source detection and delivery 
   const storage = path.join(target, install.TELEMETRY_PATH);
   fs.cpSync(path.join(ROOT, 'runtime/telemetry'), storage, { recursive: true });
   const store = tmpDir('identity-store');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on' };
   const onboard = (dir, harness, ...extra) => cli(ROOT, ['onboard', harness, '--target', dir, ...extra], env);
 
   let alias = caseAlias;
@@ -3882,7 +3882,7 @@ test('target aliases share physical registration, source detection and delivery 
   assert.equal(initial.status, 0, initial.stderr || initial.stdout);
   const file = path.join(target, '.codex/hooks.json');
   const contents = fs.readFileSync(file, 'utf8');
-  assert.match(contents, /agent-brain-telemetry:codex:git; p='\.'/);
+  assert.match(contents, /brainfab-telemetry:codex:git; p='\.'/);
   const stamp = new Date('2001-01-01T00:00:00Z');
   fs.utimesSync(file, stamp, stamp);
   const repeated = onboard(alias, 'codex');
@@ -3902,16 +3902,16 @@ test('target aliases share physical registration, source detection and delivery 
   }
   if (alias !== caseAlias) assert.equal(onboard(caseAlias, 'pi', '--check').status, 1);
 
-  const brain = brainFixture();
-  let sourceAlias = path.join(path.dirname(brain), path.basename(brain).toUpperCase());
+  const brainfab = brainfabFixture();
+  let sourceAlias = path.join(path.dirname(brainfab), path.basename(brainfab).toUpperCase());
   if (!fs.existsSync(sourceAlias)) {
-    sourceAlias = path.join(parent, 'LinkedBrain');
-    fs.symlinkSync(brain, sourceAlias);
+    sourceAlias = path.join(parent, 'LinkedBrainfab');
+    fs.symlinkSync(brainfab, sourceAlias);
   }
-  const source = cli(brain, ['onboard', 'codex', '--target', sourceAlias]);
+  const source = cli(brainfab, ['onboard', 'codex', '--target', sourceAlias]);
   assert.equal(source.status, 0, source.stderr || source.stdout);
-  assert.match(registered(brain, 'codex', 'PostToolUse').command, /\/runtime\/telemetry\/collect\.cjs/);
-  assert.equal(fs.existsSync(path.join(brain, install.TELEMETRY_PATH)), false, 'the alias is the authoring source, not a consumer');
+  assert.match(registered(brainfab, 'codex', 'PostToolUse').command, /\/runtime\/telemetry\/collect\.cjs/);
+  assert.equal(fs.existsSync(path.join(brainfab, install.TELEMETRY_PATH)), false, 'the alias is the authoring source, not a consumer');
 });
 
 for (const [pin, base] of [
@@ -3945,11 +3945,11 @@ for (const [pin, base] of [
     '.pi/settings.json': { extensions: ['../project/own-extension.cjs'] },
   };
   for (const [rel, value] of Object.entries(settings)) writeJson(path.join(target, rel), value);
-  const state = '.agent-brain/install-state.json';
+  const state = '.brainfab/install-state.json';
   const home = tmpDir('rollback-home');
-  const cliIn = (brain, ...args) => cli(brain, [...args, '--target', target], { HOME: home, AGENT_BRAIN_TELEMETRY: 'off' });
-  const ok = (brain, ...args) => {
-    const result = cliIn(brain, ...args);
+  const cliIn = (brainfab, ...args) => cli(brainfab, [...args, '--target', target], { HOME: home, BRAINFAB_TELEMETRY: 'off' });
+  const ok = (brainfab, ...args) => {
+    const result = cliIn(brainfab, ...args);
     assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
     return result.stdout;
   };
@@ -3964,7 +3964,7 @@ for (const [pin, base] of [
   const before = commit(`Pin consumer at ${pin} with its own hooks`);
   assert.ok(ok(source, 'status', '--check').includes(`installed: ${pin}\n`));
   const stateBefore = readJson(path.join(target, state));
-  assert.equal(stateBefore.brain.version, pin);
+  assert.equal(stateBefore.brainfab.version, pin);
   assert.ok(!stateBefore.files.some(file => file.path.startsWith(`${install.TELEMETRY_PATH}/`)), '2.x release did not record telemetry');
   const tracked = new Set(gitAt(target, 'ls-files').trim().split('\n'));
   for (const file of [...stateBefore.files.map(file => file.path), state, ...Object.keys(settings)]) assert.ok(tracked.has(file), file);
@@ -3973,17 +3973,17 @@ for (const [pin, base] of [
 
   const upgradeVersion = readJson(path.join(ROOT, 'package.json')).version;
   const upgradeOutput = ok(ROOT, 'pull');
-  assert.ok(upgradeOutput.includes(`brain: ${pin} → ${upgradeVersion} (major)`), upgradeOutput);
-  assert.equal(readJson(path.join(target, state)).brain.version, upgradeVersion);
+  assert.ok(upgradeOutput.includes(`brainfab: ${pin} → ${upgradeVersion} (major)`), upgradeOutput);
+  assert.equal(readJson(path.join(target, state)).brainfab.version, upgradeVersion);
   assert.ok(fs.existsSync(path.join(target, install.TELEMETRY_PATH, 'collect.cjs')));
   for (const [i, bytes] of snapshot().entries()) assert.notDeepEqual(bytes, bytesBefore[i], 'upgrade should change state and each settings file');
-  const upgrade = commit(`Upgrade the brain to ${upgradeVersion}`);
+  const upgrade = commit(`Upgrade brainfab to ${upgradeVersion}`);
   assert.ok(ok(ROOT, 'status', '--check').includes(`installed: ${upgradeVersion}\n`));
   clean();
   for (const args of [['status', '--check'], ['pull', '--dry-run'], ['pull']]) {
     const result = cliIn(source, ...args);
     assert.equal(result.status, 2, args.join(' '));
-    assert.match(result.stderr, /invalid state path: reserved state path: \.agent-brain\/telemetry\/collect\.cjs/);
+    assert.match(result.stderr, /invalid state path: reserved state path: \.brainfab\/telemetry\/collect\.cjs/);
     clean();
   }
 
@@ -4001,16 +4001,16 @@ for (const [pin, base] of [
 });
 
 test('Codex preflight rejects invalid registry SessionEnd timeouts without writing settings or install state', () => {
-  const brain = brainFixture({ pull: true }), target = projectFixture();
+  const brainfab = brainfabFixture({ pull: true }), target = projectFixture();
   const config = path.join(target, '.codex/hooks.json');
-  const state = path.join(target, '.agent-brain/install-state.json');
-  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const state = path.join(target, '.brainfab/install-state.json');
+  const sourceRegistry = path.join(brainfab, install.SOURCE_PATH, 'harnesses.json');
   const installedRegistry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
   const foreign = { type: 'command', command: 'echo inert fixture', timeout: 7 };
   writeJson(config, { hooks: { SessionEnd: [{ hooks: [foreign] }] } });
-  const initial = cli(brain, ['pull', '--target', target]);
+  const initial = cli(brainfab, ['pull', '--target', target]);
   assert.equal(initial.status, 0, initial.stderr);
-  const stable = install.readRegistry(brain).registry;
+  const stable = install.readRegistry(brainfab).registry;
   const stateBytes = fs.readFileSync(state), settingsBytes = fs.readFileSync(config);
   const error = /sessionEndTimeout must be a nonnegative safe integer/;
   for (const [name, timeout] of [
@@ -4024,7 +4024,7 @@ test('Codex preflight rejects invalid registry SessionEnd timeouts without writi
     const before = treeSnapshot(target);
     assert.throws(() => install.planTelemetry(target, { registry, only: name }), error);
     for (const args of [['pull', '--dry-run'], ['pull'], ['onboard', name]]) {
-      const out = cli(brain, [...args, '--target', target]);
+      const out = cli(brainfab, [...args, '--target', target]);
       assert.equal(out.status, 2, `${args} with ${timeout}: ${out.stderr}`);
       assert.match(out.stderr, error);
       assert.equal(out.stdout, '');
@@ -4038,7 +4038,7 @@ test('Codex preflight rejects invalid registry SessionEnd timeouts without writi
     if (override === undefined) delete registry.harnesses.codex.sessionEndTimeout;
     else registry.harnesses.codex.sessionEndTimeout = override;
     writeJson(sourceRegistry, registry);
-    const [plan] = install.planTelemetry(target, { sourceRoot: brain, only: 'codex' });
+    const [plan] = install.planTelemetry(target, { sourceRoot: brainfab, only: 'codex' });
     const handlers = plan.next.hooks.SessionEnd.flatMap(group => group.hooks);
     assert.deepEqual(handlers[0], foreign, 'preserve the project handler and its slot');
     assert.equal(handlers.length, 2);
@@ -4064,7 +4064,7 @@ test('Codex preflight rejects malformed native handlers before pull or onboard w
     assert.match(result.stderr, /hooks\.PostToolUse\[0\]\.hooks\[0\] is not a valid Codex handler/);
     assert.deepEqual(treeSnapshot(target), before, `${args} must not create, rewrite, or touch any file`);
   }
-  assert.equal(fs.existsSync(path.join(target, '.agent-brain/install-state.json')), false);
+  assert.equal(fs.existsSync(path.join(target, '.brainfab/install-state.json')), false);
 
   // Validate an unmanaged native event too: any invalid handler would invalidate the whole file.
   for (const handler of ['[]', '"command"', '{}', '{"type":"unknown"}', '{"type":"command"}',
@@ -4150,13 +4150,13 @@ test('pull requires the recorded telemetry registry before replacing it, and acc
     const status = cli(ROOT, ['status', '--check', '--target', target]);
     assert.equal(status.status, 1, label);
     assert.match(status.stdout, /The telemetry registry does not match recorded install state/);
-    assert.match(status.stdout, /Restore the matching \.agent-brain\/telemetry\/harnesses\.json from the project's last good install/);
+    assert.match(status.stdout, /Restore the matching \.brainfab\/telemetry\/harnesses\.json from the project's last good install/);
     assert.doesNotMatch(status.stdout, /a pull (replaces|restores) these|^up to date$/m);
     for (const flags of [['--dry-run'], []]) {
       const out = pull(...flags);
       assert.equal(out.status, 2, `${label}: ${out.stderr}`);
       assert.match(out.stderr, /Cannot verify the installed telemetry registry/);
-      assert.match(out.stderr, /Restore the matching \.agent-brain\/telemetry\/harnesses\.json from the project's last good install/);
+      assert.match(out.stderr, /Restore the matching \.brainfab\/telemetry\/harnesses\.json from the project's last good install/);
       assert.equal(out.stdout, '');
       assert.deepEqual(treeSnapshot(target), before, label);
     }
@@ -4173,21 +4173,21 @@ test('pull requires the recorded telemetry registry before replacing it, and acc
 
 test('an interrupted upgrade tells the operator to restore the registry before retrying pull', t => {
   const { pullInstall } = require('./lib/pull-install');
-  const brain = brainFixture({ pull: true }), target = checkoutFixture('fixture-interrupted-upgrade');
+  const brainfab = brainfabFixture({ pull: true }), target = checkoutFixture('fixture-interrupted-upgrade');
   const registry = path.join(target, install.TELEMETRY_PATH, 'harnesses.json');
-  const state = path.join(target, '.agent-brain/install-state.json');
-  const initial = cli(brain, ['pull', '--target', target]);
+  const state = path.join(target, '.brainfab/install-state.json');
+  const initial = cli(brainfab, ['pull', '--target', target]);
   assert.equal(initial.status, 0, initial.stderr);
   const lastGoodRegistry = fs.readFileSync(registry), lastGoodState = fs.readFileSync(state);
-  const sourceRegistry = path.join(brain, install.SOURCE_PATH, 'harnesses.json');
+  const sourceRegistry = path.join(brainfab, install.SOURCE_PATH, 'harnesses.json');
   const next = readJson(sourceRegistry);
   next.harnesses.pi.notes = ['Fixture differs from the previously installed registry.'];
   writeJson(sourceRegistry, next);
-  const packageFile = path.join(brain, 'package.json');
+  const packageFile = path.join(brainfab, 'package.json');
   const current = readJson(packageFile).version;
   const patch = current.replace(/\d+$/, n => String(Number(n) + 1));
   writeJson(packageFile, { ...readJson(packageFile), version: patch });
-  const changelog = path.join(brain, 'CHANGELOG.md');
+  const changelog = path.join(brainfab, 'CHANGELOG.md');
   const oldChangelog = fs.readFileSync(changelog, 'utf8');
   const top = new RegExp(`^## ${current.replace(/\./g, '\\.')} - (.+)$`, 'm');
   assert.match(oldChangelog, top);
@@ -4203,8 +4203,8 @@ test('an interrupted upgrade tells the operator to restore the registry before r
     }
     return read(file, ...args);
   });
-  const recovery = /Restore the matching \.agent-brain\/telemetry\/harnesses\.json from the project's last good install/;
-  assert.throws(() => pullInstall({ sourceRoot: brain, target }), error =>
+  const recovery = /Restore the matching \.brainfab\/telemetry\/harnesses\.json from the project's last good install/;
+  assert.throws(() => pullInstall({ sourceRoot: brainfab, target }), error =>
     error.code === 'PULL_CONFLICT' && /SOUL\.md: .*before writing install state/.test(error.message) &&
     /Install state was not updated; earlier managed writes may remain/.test(error.message) && recovery.test(error.message));
   inject = false;
@@ -4212,28 +4212,28 @@ test('an interrupted upgrade tells the operator to restore the registry before r
   assert.deepEqual(fs.readFileSync(state), lastGoodState);
   assert.deepEqual(fs.readFileSync(registry), incoming, 'new registry is on disk, but the recorded state is still old');
   const beforeRetry = treeSnapshot(target);
-  const status = cli(brain, ['status', '--check', '--target', target]);
+  const status = cli(brainfab, ['status', '--check', '--target', target]);
   assert.equal(status.status, 1, status.stderr);
   assert.match(status.stdout, /behind: a patch update/);
   assert.match(status.stdout, recovery);
-  assert.doesNotMatch(status.stdout, /run agent-brain pull to update|a pull (replaces|restores) these/);
+  assert.doesNotMatch(status.stdout, /run brainfab pull to update|a pull (replaces|restores) these/);
   for (const flags of [['--dry-run'], []]) {
-    const retry = cli(brain, ['pull', '--target', target, ...flags]);
+    const retry = cli(brainfab, ['pull', '--target', target, ...flags]);
     assert.equal(retry.status, 2, retry.stderr);
     assert.match(retry.stderr, recovery);
     assert.deepEqual(treeSnapshot(target), beforeRetry);
   }
   fs.writeFileSync(registry, lastGoodRegistry);
-  const retry = cli(brain, ['pull', '--target', target]);
+  const retry = cli(brainfab, ['pull', '--target', target]);
   assert.equal(retry.status, 0, retry.stderr);
   assert.deepEqual(fs.readFileSync(registry), incoming);
-  assert.equal(cli(brain, ['status', '--check', '--target', target]).status, 0);
+  assert.equal(cli(brainfab, ['status', '--check', '--target', target]).status, 0);
 });
 
 test('pull refuses a registry-only retirement while a pinned adapter still has a declaration', () => {
-  const brain = brainFixture({ pull: true }), target = checkoutFixture('fixture-retirement');
+  const brainfab = brainfabFixture({ pull: true }), target = checkoutFixture('fixture-retirement');
   const name = 'retired-codex', config = '.retired/hooks.json';
-  const definition = install.planHarnessDefinition(brain, name, { like: 'codex', config });
+  const definition = install.planHarnessDefinition(brainfab, name, { like: 'codex', config });
   definition.registry.harnesses[name].events = { PostToolUse: 'tool' };
   writeJson(definition.file, definition.registry);
   const file = path.join(target, config);
@@ -4242,7 +4242,7 @@ test('pull refuses a registry-only retirement while a pinned adapter still has a
   const afterHook = foreign('echo project-after');
   const followingHook = foreign('echo project-next-group');
   writeJson(file, { description: 'Owned by the fixture project', hooks: { PostToolUse: [{ hooks: [beforeHook] }] } });
-  const pull = (...flags) => cli(brain, ['pull', '--target', target, ...flags]);
+  const pull = (...flags) => cli(brainfab, ['pull', '--target', target, ...flags]);
   const first = pull();
   assert.equal(first.status, 0, first.stderr);
   const settings = readJson(file);
@@ -4255,7 +4255,7 @@ test('pull refuses a registry-only retirement while a pinned adapter still has a
   const runtime = path.join(target, install.TELEMETRY_PATH);
   const oldRegistry = fs.readFileSync(path.join(runtime, 'harnesses.json'));
   for (const asset of ['collect.cjs', 'core.cjs']) {
-    assert.deepEqual(fs.readFileSync(path.join(runtime, asset)), fs.readFileSync(path.join(brain, install.SOURCE_PATH, asset)),
+    assert.deepEqual(fs.readFileSync(path.join(runtime, asset)), fs.readFileSync(path.join(brainfab, install.SOURCE_PATH, asset)),
       'registry-only retirement leaves the launcher pins valid');
   }
   const before = treeSnapshot(target);
@@ -4329,7 +4329,7 @@ test('duplicate Codex JSON fields fail pull and onboard before rewriting setting
   const otherHandlers = '[{"hooks":[{"type":"command","command":"echo second project hook"}]}]';
   for (const installed of [false, true]) {
     const target = projectFixture(), file = path.join(target, '.codex/hooks.json');
-    const statePath = path.join(target, '.agent-brain/install-state.json');
+    const statePath = path.join(target, '.brainfab/install-state.json');
     if (installed) {
       const setup = cli(ROOT, ['pull', '--target', target]);
       assert.equal(setup.status, 0, setup.stderr);
@@ -4411,7 +4411,7 @@ test('Codex preflight preserves native foreign variants, matcher groups, and exa
   assert.equal(parsed.description, original.description);
   assert.deepEqual(parsed.hooks.PreToolUse, []);
   assert.deepEqual(parsed.hooks.PostToolUse.slice(0, 2), original.hooks.PostToolUse);
-  assert.match(parsed.hooks.PostToolUse[2].hooks[0].command, /agent-brain-telemetry:codex/);
+  assert.match(parsed.hooks.PostToolUse[2].hooks[0].command, /brainfab-telemetry:codex/);
   assert.match(updated, /"large": 9007199254740993\b/);
   assert.match(updated, /"weight": 1\.0\b/);
   assert.match(updated, /"timeout": 18446744073709551615\b/);
@@ -4438,7 +4438,7 @@ test('Pi delivery resolves an aliased native session cwd, not the launch checkou
   fs.symlinkSync(sessionRoot, alias);
   const nativeCwd = path.join(alias, 'pkg');
   const entry = path.join(launchCwd, install.TELEMETRY_PATH, 'pi.cjs');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' };
   const invoked = spawnSync(process.execPath, ['-e', `
     const handlers = {};
     require(process.argv[1])({ on: (name, handler) => { handlers[name] = handler; } });
@@ -4477,7 +4477,7 @@ test('Git-root delivery requires attributable session location, not the process 
   fs.mkdirSync(descendant);
   fs.symlinkSync(descendant, alias);
   const store = tmpDir('missing-workspace-store');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0' };
   const agy = (id, fields = {}) => core.record('antigravity', { hookEventName: 'SessionStart', conversationId: id, ...fields }, { env });
   const before = process.cwd();
   try {
@@ -4523,7 +4523,7 @@ test('non-Git delivery requires recorded checkout absence and a captured physica
   fs.mkdirSync(target);
   fs.mkdirSync(sibling);
   fs.symlinkSync(target, alias);
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const event = core.record('pi', { event: 'session_start', sessionId: 'recorded', cwd: alias }, { env });
   assert.deepEqual([event.cwd, event.physicalCwd, event.root, event.gitState], [alias, target, undefined, 'outside-checkout']);
   assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'legacy-direct', cwd: target }, { env }));
@@ -4553,7 +4553,7 @@ test('a nested Git checkout cannot satisfy delivery for an independently install
     const pull = cli(ROOT, ['pull', '--target', target]);
     assert.equal(pull.status, 0, pull.stderr);
   }
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const emit = (cwd, sessionId) => core.record('pi', { event: 'session_start', cwd, sessionId }, { env });
   assert.equal(emit(path.join(inner, 'src'), 'inside-git').root, inner);
   assert.ok(core.append({ v: 1, event: 'session.start', harness: 'pi', session: 'unresolved-cwd', cwd: outsideGit, physicalCwd: outsideGit }, { env }));
@@ -4581,7 +4581,7 @@ fs.lstatSync = (file, ...args) => {
   if (file === ${JSON.stringify(path.join(outer, '.git'))}) throw Object.assign(new Error('inert scan error'), { code: 'EACCES' });
   return lstat(file, ...args);
 };\n`);
-  const unknown = spawnSync(process.execPath, ['--require', spy, path.join(ROOT, 'scripts/agent-brain.js'),
+  const unknown = spawnSync(process.execPath, ['--require', spy, path.join(ROOT, 'scripts/brainfab.js'),
     'onboard', 'pi', '--check', '--target', outer], { encoding: 'utf8', env: { ...process.env, ...env } });
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /Checkout inspection was inconclusive/);
@@ -4597,7 +4597,7 @@ test('historical onboarding uses the bounded installed custom registry without a
   const custom = { ...registry.harnesses.claude, label: 'Target-only fixture', config: '.custom/hooks.json', layout: 'installation' };
   registry.harnesses[customName] = custom;
   writeJson(registryFile, registry);
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on' };
   assert.ok(core.record(customName, { hook_event_name: 'SessionStart', session_id: 'synthetic-custom', cwd: target }, { env, entry: custom }));
   assert.ok(core.record('pi', { event: 'session_start', sessionId: 'synthetic-pi', cwd: target }, { env }));
 
@@ -4639,7 +4639,7 @@ test('historical onboarding reports unattributed activity but requires an in-sco
   const registry = readJson(path.join(ROOT, 'runtime/telemetry/harnesses.json'));
   registry.harnesses = { pi: registry.harnesses.pi, claude: registry.harnesses.claude };
   writeJson(path.join(target, install.TELEMETRY_PATH, 'harnesses.json'), registry);
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on' };
+  const env = { BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on' };
   const check = (...names) => cli(ROOT, ['onboard', ...names, '--check', '--target', target], env);
   const pi = (cwd, sessionId) => core.record('pi', { event: 'session_start', cwd, sessionId }, { env });
   const claude = session_id => core.record('claude', { hook_event_name: 'SessionStart', cwd: target, session_id }, { env });
@@ -4670,9 +4670,9 @@ test('historical onboarding reports unattributed activity but requires an in-sco
 test('store override is independent of hook and CLI cwd, including Pi writer handoff', () => {
   const target = checkoutFixture(), cliCwd = tmpDir('store-check-cwd'), writerCwd = tmpDir('store-writer-cwd');
   const home = tmpDir('store-default-home'), store = tmpDir('store-absolute');
-  const env = { ...process.env, HOME: home, HERDR_ENV: '0', AGENT_BRAIN_TELEMETRY: 'on' };
+  const env = { ...process.env, HOME: home, HERDR_ENV: '0', BRAINFAB_TELEMETRY: 'on' };
   const collector = path.join(ROOT, 'runtime/telemetry/collect.cjs');
-  const cliEntry = path.join(ROOT, 'scripts/agent-brain.js');
+  const cliEntry = path.join(ROOT, 'scripts/brainfab.js');
   const pi = path.join(ROOT, 'runtime/telemetry/pi.cjs'), worker = path.join(ROOT, 'runtime/telemetry/pi-writer.cjs');
   const fixture = `
     const assert = require('node:assert/strict');
@@ -4696,9 +4696,9 @@ test('store override is independent of hook and CLI cwd, including Pi writer han
       assert.equal(writeJob(jobs[0]), true);
     }
   `;
-  const defaultStore = path.join(home, '.local/state/agent-brain/telemetry');
+  const defaultStore = path.join(home, '.local/state/brainfab/telemetry');
   for (const [override, expectedStore] of [['relative-store', ''], [store, store], ['', defaultStore]]) {
-    const runEnv = { ...env, AGENT_BRAIN_TELEMETRY_DIR: override };
+    const runEnv = { ...env, BRAINFAB_TELEMETRY_DIR: override };
     const hook = spawnSync(process.execPath, [collector, 'claude'], {
       cwd: target, env: runEnv, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: target, session_id: 'inert-claude' }),
     });
@@ -4717,7 +4717,7 @@ test('store override is independent of hook and CLI cwd, including Pi writer han
       } else {
         assert.equal(check.status, 2);
         assert.equal(check.stdout, '');
-        assert.match(check.stderr, /AGENT_BRAIN_TELEMETRY_DIR must be an absolute path/);
+        assert.match(check.stderr, /BRAINFAB_TELEMETRY_DIR must be an absolute path/);
       }
     }
     if (expectedStore) assert.deepEqual(lines(expectedStore).map(row => row.harness), ['claude', 'pi']);
@@ -4728,7 +4728,7 @@ test('store override is independent of hook and CLI cwd, including Pi writer han
 
 test('onboard --check counts supported stored records, including historical kinds, not arbitrary rows', () => {
   const target = checkoutFixture(), store = tmpDir('stored-delivery-records');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.now() - 5000, at = offset => new Date(now + offset).toISOString();
   const base = { v: 1, event: 'prompt', harness: 'claude', cwd: target, physicalCwd: target, root: target };
   const unrecognized = [
@@ -4765,7 +4765,7 @@ test('onboard --check counts supported stored records, including historical kind
 test('onboard --check streams bounded lines and aggregates only in-scope selected evidence', () => {
   const root = checkoutFixture(), target = path.join(root, 'quiet-🧪'), busy = path.join(root, 'busy');
   for (const dir of [target, busy]) fs.mkdirSync(dir);
-  const store = tmpDir('chunked-history'), env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const store = tmpDir('chunked-history'), env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.now() - 3000;
   const at = ms => new Date(now + ms).toISOString();
   const file = core.storeFile(now, env);
@@ -4819,7 +4819,7 @@ fs.closeSync = fd => { if (fd === shard) shard = undefined; return closeSync(fd)
 
 test('onboard --check distinguishes unreadable history from absence and qualifies observed counts', () => {
   const target = checkoutFixture(), store = tmpDir('partial-history');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const check = () => cli(ROOT, ['onboard', 'pi', '--check', '--target', target], env);
   const now = Date.now() - 2000, older = now - 86_400_000;
   const event = { v: 1, event: 'session.start', harness: 'pi', cwd: target, physicalCwd: target, root: target };
@@ -4850,12 +4850,12 @@ test('onboard --check distinguishes unreadable history from absence and qualifie
 
 test('onboard --check rejects a stale event even in the oldest selected day shard', () => {
   const target = projectFixture(), store = tmpDir('check-cutoff');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: store };
+  const env = { BRAINFAB_TELEMETRY_DIR: store };
   const now = Date.parse('2026-12-06T10:00:00Z');
   const cutoff = Date.parse('2026-11-29T10:00:00Z');
   const clock = path.join(tmpDir('check-clock'), 'freeze.cjs');
   fs.writeFileSync(clock, `Date.now = () => ${now};\n`);
-  const check = () => spawnSync(process.execPath, ['--require', clock, path.join(ROOT, 'scripts/agent-brain.js'), 'onboard', 'pi', '--check', '--target', target], {
+  const check = () => spawnSync(process.execPath, ['--require', clock, path.join(ROOT, 'scripts/brainfab.js'), 'onboard', 'pi', '--check', '--target', target], {
     encoding: 'utf8', env: { ...process.env, HERDR_ENV: '0', ...env },
   });
   const record = (sessionId, time) => core.record('pi', { event: 'session_start', sessionId, cwd: target }, { env, now: time });
@@ -4870,17 +4870,17 @@ test('onboard --check rejects a stale event even in the oldest selected day shar
   assert.match(recent.stdout, /^pi: 1 events from 1 sessions in the last 7 days/);
 });
 
-test('agent-brain onboard registers, probes and reports a harness, and checks for real sessions', () => {
-  const brain = brainFixture();
+test('brainfab onboard registers, probes and reports a harness, and checks for real sessions', () => {
+  const brainfab = brainfabFixture();
   const target = projectFixture();
-  const one = cli(brain, ['onboard', 'codex', '--target', target]);
+  const one = cli(brainfab, ['onboard', 'codex', '--target', target]);
   assert.equal(one.status, 0, one.stderr);
   assert.match(one.stdout, /^codex \(Codex CLI\)\n {2}hooks: \.codex\/hooks\.json updated\n {2}probe \(sh-only\): one normalized event recorded, no command text kept, nothing sent to the agent\n {2}reports: session start; prompts; tool calls; permission prompts; child session starts; root and child turn ends; compactions; root session shutdown\n {2}not recorded by this adapter: native tool outcomes; failed turns; child session shutdown; per-parent subagent totals\n {2}note: Codex runs a project's hooks only after a person trusts them/);
   assert.match(one.stdout, /POSIX-compatible session shell; PowerShell session shells are unsupported/);
   assert.match(one.stdout, /Command hook probes use sh, not the harness's native session shell/);
   assert.equal(fs.existsSync(path.join(target, '.claude/settings.json')), false, 'only the named harness is registered');
 
-  const all = cli(brain, ['onboard', '--target', target]);
+  const all = cli(brainfab, ['onboard', '--target', target]);
   assert.equal(all.status, 0, all.stderr);
   for (const rel of ['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json']) assert.ok(fs.existsSync(path.join(target, rel)), rel);
   assert.match(all.stdout, /hooks: \.codex\/hooks\.json already registered/);
@@ -4888,25 +4888,25 @@ test('agent-brain onboard registers, probes and reports a harness, and checks fo
   assert.match(all.stdout, /probe \(Node writer only\): skipped/);
   assert.match(all.stdout, /Standalone\/Bun Pi does not record; the Node writer probe is not a native Pi delivery check/);
   assert.equal([...all.stdout.matchAll(/skipped \(target code is not release-verified;.*no delivery verified/g)].length, 3);
-  assert.match(cli(brain, ['onboard', '--help']).stdout, /--allow-target-code[\s\S]*The test store is not a code sandbox/);
-  const illegal = cli(brain, ['onboard', '--check', '--allow-target-code', '--target', target]);
+  assert.match(cli(brainfab, ['onboard', '--help']).stdout, /--allow-target-code[\s\S]*The test store is not a code sandbox/);
+  const illegal = cli(brainfab, ['onboard', '--check', '--allow-target-code', '--target', target]);
   assert.equal(illegal.status, 2);
   assert.match(illegal.stderr, /--allow-target-code cannot be combined with --check/);
 
   const store = tmpDir('check');
-  const silent = cli(brain, ['onboard', 'pi', '--check', '--target', target], { AGENT_BRAIN_TELEMETRY_DIR: store });
+  const silent = cli(brainfab, ['onboard', 'pi', '--check', '--target', target], { BRAINFAB_TELEMETRY_DIR: store });
   assert.deepEqual([silent.status, silent.stdout], [1, 'pi: no event from a real session in the last 7 days\n']);
-  core.record('pi', { event: 'session_start', sessionId: 'real-1', cwd: target }, { env: { AGENT_BRAIN_TELEMETRY_DIR: store } });
-  core.record('pi', { event: 'session_start', sessionId: 'elsewhere', cwd: checkoutFixture() }, { env: { AGENT_BRAIN_TELEMETRY_DIR: store } });
-  const heard = cli(brain, ['onboard', 'pi', '--check', '--target', target], { AGENT_BRAIN_TELEMETRY_DIR: store });
+  core.record('pi', { event: 'session_start', sessionId: 'real-1', cwd: target }, { env: { BRAINFAB_TELEMETRY_DIR: store } });
+  core.record('pi', { event: 'session_start', sessionId: 'elsewhere', cwd: checkoutFixture() }, { env: { BRAINFAB_TELEMETRY_DIR: store } });
+  const heard = cli(brainfab, ['onboard', 'pi', '--check', '--target', target], { BRAINFAB_TELEMETRY_DIR: store });
   assert.equal(heard.status, 0);
   assert.match(heard.stdout, /^pi: 1 events from 1 sessions in the last 7 days \(session\.start 1\); last at /);
 
-  const bare = cli(brain, ['onboard', '--target', checkoutFixture()]);
+  const bare = cli(brainfab, ['onboard', '--target', checkoutFixture()]);
   assert.equal(bare.status, 2);
-  assert.match(bare.stderr, /No telemetry runtime in .*: run `agent-brain pull/);
+  assert.match(bare.stderr, /No telemetry runtime in .*: run `brainfab pull/);
   for (const [args, message] of [[['onboard', 'a', 'b'], /name one harness/], [['onboard', 'x', '--like', 'codex'], /--like and --config go together/], [['onboard', '--like', 'codex', '--config', 'a.json'], /--like needs the new harness name/], [['onboard', 'nope', '--target', target], /Unknown harness: nope/]]) {
-    const result = cli(brain, args);
+    const result = cli(brainfab, args);
     assert.equal(result.status, 2, args.join(' '));
     assert.match(result.stderr, message);
   }
@@ -4941,8 +4941,8 @@ test('worktree onboarding distinguishes the local Codex probe from the effective
   return { ok: true };
 };\n`);
   const store = tmpDir('history-only-codex');
-  const onboard = (...args) => spawnSync(process.execPath, ['--require', spy, path.join(ROOT, 'scripts/agent-brain.js'),
-    'onboard', 'codex', '--target', target, ...args], { encoding: 'utf8', env: { ...process.env, AGENT_BRAIN_TELEMETRY_DIR: store } });
+  const onboard = (...args) => spawnSync(process.execPath, ['--require', spy, path.join(ROOT, 'scripts/brainfab.js'),
+    'onboard', 'codex', '--target', target, ...args], { encoding: 'utf8', env: { ...process.env, BRAINFAB_TELEMETRY_DIR: store } });
   const beforeMain = treeSnapshot(main);
   const missing = onboard();
   assert.equal(missing.status, 0, missing.stderr);
@@ -4979,25 +4979,25 @@ test('worktree onboarding distinguishes the local Codex probe from the effective
 });
 
 test('onboard preflights every selected file before writing settings or a staged registry', () => {
-  const brain = brainFixture();
-  const registry = path.join(brain, 'runtime/telemetry/harnesses.json');
+  const brainfab = brainfabFixture();
+  const registry = path.join(brainfab, 'runtime/telemetry/harnesses.json');
   const initial = fs.readFileSync(registry, 'utf8');
-  const earlier = path.join(brain, '.claude/settings.json');
-  const later = path.join(brain, '.pi/settings.json');
+  const earlier = path.join(brainfab, '.claude/settings.json');
+  const later = path.join(brainfab, '.pi/settings.json');
   writeJson(earlier, { theme: 'dark' });
   writeJson(later, { extensions: {} });
   const untouched = fs.readFileSync(earlier, 'utf8');
-  const refused = cli(brain, ['onboard', '--target', brain]);
+  const refused = cli(brainfab, ['onboard', '--target', brainfab]);
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /extensions must be an array/);
   assert.equal(fs.readFileSync(earlier, 'utf8'), untouched);
-  assert.equal(fs.existsSync(path.join(brain, '.codex/hooks.json')), false);
-  assert.equal(fs.existsSync(path.join(brain, '.agents/hooks.json')), false);
+  assert.equal(fs.existsSync(path.join(brainfab, '.codex/hooks.json')), false);
+  assert.equal(fs.existsSync(path.join(brainfab, '.agents/hooks.json')), false);
   assert.equal(fs.readFileSync(registry, 'utf8'), initial);
 
-  const invalid = path.join(brain, '.newcli/hooks.json');
+  const invalid = path.join(brainfab, '.newcli/hooks.json');
   writeJson(invalid, { hooks: [] });
-  const definition = cli(brain, ['onboard', 'newcli', '--like', 'codex', '--config', '.newcli/hooks.json', '--target', brain]);
+  const definition = cli(brainfab, ['onboard', 'newcli', '--like', 'codex', '--config', '.newcli/hooks.json', '--target', brainfab]);
   assert.equal(definition.status, 2);
   assert.match(definition.stderr, /hooks must be an object/);
   assert.equal(fs.readFileSync(registry, 'utf8'), initial);
@@ -5009,8 +5009,8 @@ test('--like binds the registry to its read bytes and checks settings before res
   const stub = path.join(tmpDir('onboard-registry-drift-stub'), 'preload.cjs');
   fs.writeFileSync(stub, `const fs = require('node:fs');
 const path = require('node:path');
-const { BRAIN, REGISTRY, SETTINGS, EDITED, PHASE } = process.env;
-const telemetry = require(path.join(BRAIN, 'scripts/lib/telemetry-install.js'));
+const { BRAINFAB, REGISTRY, SETTINGS, EDITED, PHASE } = process.env;
+const telemetry = require(path.join(BRAINFAB, 'scripts/lib/telemetry-install.js'));
 telemetry.probe = () => ({ consentRequired: true, reason: 'inert fixture; no execution' });
 const editSettings = () => {
   fs.mkdirSync(path.dirname(SETTINGS), { recursive: true });
@@ -5044,25 +5044,25 @@ if (PHASE === 'registry') {
   fs.renameSync = (file, dest) => { rename(file, dest); if (dest === REGISTRY) editSettings(); };
 }\n`);
   for (const phase of ['registry', 'preflight', 'staging', 'between-files', 'noop']) {
-    const brain = brainFixture(), registry = path.join(brain, 'runtime/telemetry/harnesses.json');
-    const config = '.newcli/hooks.json', settings = path.join(brain, config);
-    const onboard = ['onboard', 'newcli', '--target', brain];
+    const brainfab = brainfabFixture(), registry = path.join(brainfab, 'runtime/telemetry/harnesses.json');
+    const config = '.newcli/hooks.json', settings = path.join(brainfab, config);
+    const onboard = ['onboard', 'newcli', '--target', brainfab];
     const define = [...onboard, '--like', 'codex', '--config', config];
     const initial = fs.readFileSync(registry, 'utf8');
     const changedRegistry = JSON.parse(initial);
     changedRegistry.harnesses.pi.label = 'Another maintainer’s Pi label';
     const edited = phase === 'registry' ? JSON.stringify(changedRegistry) : '{"description":"keep concurrent edit"}\n';
     if (phase === 'noop') {
-      const { registry } = install.planHarnessDefinition(brain, 'newcli', { like: 'codex', config });
-      const plan = () => install.planTelemetry(brain, { registry, only: 'newcli', dir: install.SOURCE_PATH });
+      const { registry } = install.planHarnessDefinition(brainfab, 'newcli', { like: 'codex', config });
+      const plan = () => install.planTelemetry(brainfab, { registry, only: 'newcli', dir: install.SOURCE_PATH });
       install.applyTelemetry(plan());
       assert.equal(plan()[0].changed, false, 'the configured hooks would not need rewriting');
     }
     const env = {
       HOME: home, PI_CODING_AGENT_DIR: path.join(home, '.pi'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-      NODE_OPTIONS: `--require=${stub}`, BRAIN: brain, REGISTRY: registry, SETTINGS: settings, EDITED: edited, PHASE: phase,
+      NODE_OPTIONS: `--require=${stub}`, BRAINFAB: brainfab, REGISTRY: registry, SETTINGS: settings, EDITED: edited, PHASE: phase,
     };
-    const result = cli(brain, define, env);
+    const result = cli(brainfab, define, env);
     assert.equal(result.status, 1, `${phase}: ${result.stderr}`);
     assert.match(result.stderr, /native settings(?: directory)? changed since planning/);
     const conflicted = phase === 'registry' ? registry : result.stderr.includes('settings directory') ? path.dirname(settings) : settings;
@@ -5078,31 +5078,31 @@ if (PHASE === 'registry') {
     if (!reserved && phase !== 'registry') assert.equal(fs.readFileSync(registry, 'utf8'), initial);
     assert.equal(fs.readdirSync(path.dirname(registry)).some(file => file.endsWith('.tmp')), false);
 
-    const retry = cli(brain, reserved ? onboard : define, { ...env, PHASE: '' });
+    const retry = cli(brainfab, reserved ? onboard : define, { ...env, PHASE: '' });
     assert.equal(retry.status, 0, retry.stderr);
     assert.ok(Object.hasOwn(readJson(registry).harnesses, 'newcli'));
     if (phase === 'registry') assert.equal(readJson(registry).harnesses.pi.label, changedRegistry.harnesses.pi.label);
     else assert.equal(readJson(settings).description, 'keep concurrent edit');
-    const stable = treeSnapshot(brain);
-    const repeat = cli(brain, onboard, { ...env, PHASE: '' });
+    const stable = treeSnapshot(brainfab);
+    const repeat = cli(brainfab, onboard, { ...env, PHASE: '' });
     assert.equal(repeat.status, 0, repeat.stderr);
     assert.match(repeat.stdout, /already registered/);
-    assert.deepEqual(treeSnapshot(brain), stable);
+    assert.deepEqual(treeSnapshot(brainfab), stable);
   }
 });
 
 test('reserved and managed paths are rejected in authored and hand-edited definitions before any writes', () => {
-  const brain = brainFixture();
-  const originalFile = path.join(brain, 'runtime/telemetry/harnesses.json');
+  const brainfab = brainfabFixture();
+  const originalFile = path.join(brainfab, 'runtime/telemetry/harnesses.json');
   const original = fs.readFileSync(originalFile, 'utf8');
-  const local = path.join(brain, '.claude/settings.local.json');
+  const local = path.join(brainfab, '.claude/settings.local.json');
   writeJson(local, { fixture: 'project local override' });
   const localBytes = fs.readFileSync(local);
-  const configs = ['.agent-brain/install-state.json', '.agent-brain/tracing.json', 'models.json', 'package.json', 'manifest.json', '.agents/skills/example/config.json',
-    'models.json/hooks.json', 'PACKAGE.json/child.json', 'agents.md/hooks.json', 'SOUL.md/hooks.json', '.agent-brain/install-state.json/child.json', '.claude/settings.json/child.json',
+  const configs = ['.brainfab/install-state.json', '.brainfab/tracing.json', 'models.json', 'package.json', 'manifest.json', '.agents/skills/example/config.json',
+    'models.json/hooks.json', 'PACKAGE.json/child.json', 'agents.md/hooks.json', 'SOUL.md/hooks.json', '.brainfab/install-state.json/child.json', '.claude/settings.json/child.json',
     '.claude/settings.local.json', '.CLAUDE/Settings.Local.json', '.claude/settings.local.json/hooks.json', '.Claude/Settings.Local.JSON/nested/hooks.json'];
   for (const config of configs) {
-    const authored = cli(brain, ['onboard', 'newcli', '--like', 'codex', '--config', config, '--target', brain]);
+    const authored = cli(brainfab, ['onboard', 'newcli', '--like', 'codex', '--config', config, '--target', brainfab]);
     assert.equal(authored.status, 2, config);
     assert.match(authored.stderr, /reserved or managed path/);
     assert.equal(fs.readFileSync(originalFile, 'utf8'), original);
@@ -5113,7 +5113,7 @@ test('reserved and managed paths are rejected in authored and hand-edited defini
     writeJson(originalFile, registry);
     const target = tmpDir('no-managed-collision-writes');
     for (const args of [['--dry-run'], []]) {
-      const refused = cli(brain, ['pull', '--target', target, ...args]);
+      const refused = cli(brainfab, ['pull', '--target', target, ...args]);
       assert.equal(refused.status, 2, config);
       assert.match(refused.stderr, /reserved or managed path/);
       assert.deepEqual(fs.readdirSync(target), [], 'preflight before writing any file');
@@ -5124,26 +5124,26 @@ test('reserved and managed paths are rejected in authored and hand-edited defini
 });
 
 test('shared settings remain reserved even when their built-in telemetry entry is missing', () => {
-  const brain = brainFixture({ pull: true });
-  const file = path.join(brain, 'runtime/telemetry/harnesses.json');
+  const brainfab = brainfabFixture({ pull: true });
+  const file = path.join(brainfab, 'runtime/telemetry/harnesses.json');
   const original = readJson(file);
   for (const [owner, config] of [['claude', '.claude/settings.json'], ['antigravity', '.agents/hooks.json'], ['pi', '.pi/settings.json'], ['pi', '.PI/settings.json']]) {
     const registry = structuredClone(original);
     delete registry.harnesses[owner];
     writeJson(file, registry);
-    const before = treeSnapshot(brain);
-    const authored = cli(brain, ['onboard', 'newcli', '--like', 'codex', '--config', config, '--target', brain]);
+    const before = treeSnapshot(brainfab);
+    const authored = cli(brainfab, ['onboard', 'newcli', '--like', 'codex', '--config', config, '--target', brainfab]);
     assert.equal(authored.status, 2, config);
     assert.match(authored.stderr, /reserved or managed path/);
-    assert.deepEqual(treeSnapshot(brain), before, 'authoring must not change the registry or create settings');
+    assert.deepEqual(treeSnapshot(brainfab), before, 'authoring must not change the registry or create settings');
 
     registry.harnesses.codex.config = config;
     writeJson(file, registry);
-    assert.throws(() => install.readRegistry(brain), /reserved or managed path/);
+    assert.throws(() => install.readRegistry(brainfab), /reserved or managed path/);
     const target = tmpDir('no-shared-settings-writes');
     const empty = fs.statSync(target).mtimeMs;
     for (const flags of [['--dry-run'], []]) {
-      const refused = cli(brain, ['pull', '--target', target, ...flags]);
+      const refused = cli(brainfab, ['pull', '--target', target, ...flags]);
       assert.equal(refused.status, 2, `${config}: ${refused.stderr}`);
       assert.match(refused.stderr, /reserved or managed path/);
       assert.deepEqual(fs.readdirSync(target), [], 'refuse before writing managed files, state or native settings');
@@ -5153,28 +5153,28 @@ test('shared settings remain reserved even when their built-in telemetry entry i
     registry.harnesses[owner] = { ...registry.harnesses.codex, config: original.harnesses[owner].config };
     registry.harnesses.codex = original.harnesses.codex;
     writeJson(file, registry);
-    assert.throws(() => install.readRegistry(brain), /reserved or managed path/);
+    assert.throws(() => install.readRegistry(brainfab), /reserved or managed path/);
   }
 });
 
 test('a harness settings file cannot also be another setting’s directory', () => {
-  const brain = brainFixture();
-  const registryFile = path.join(brain, 'runtime/telemetry/harnesses.json');
+  const brainfab = brainfabFixture();
+  const registryFile = path.join(brainfab, 'runtime/telemetry/harnesses.json');
   const original = readJson(registryFile);
   for (const [existing, candidate] of [['.extra/settings.json', '.extra/SETTINGS.json/hooks.json'], ['.extra/settings.json/hooks.json', '.extra/settings.json']]) {
     const registry = structuredClone(original);
     registry.harnesses.first = { ...registry.harnesses.codex, config: existing };
     writeJson(registryFile, registry);
-    const authored = cli(brain, ['onboard', 'second', '--like', 'codex', '--config', candidate, '--target', brain]);
+    const authored = cli(brainfab, ['onboard', 'second', '--like', 'codex', '--config', candidate, '--target', brainfab]);
     assert.equal(authored.status, 2);
     assert.match(authored.stderr, /settings file\/directory conflict/);
     assert.deepEqual(readJson(registryFile), registry);
-    assert.equal(fs.existsSync(path.join(brain, '.extra')), false);
+    assert.equal(fs.existsSync(path.join(brainfab, '.extra')), false);
     registry.harnesses.second = { ...registry.harnesses.codex, config: candidate };
     writeJson(registryFile, registry);
     const target = tmpDir('no-cross-setting-writes');
     for (const args of [['--dry-run'], []]) {
-      const refused = cli(brain, ['pull', '--target', target, ...args]);
+      const refused = cli(brainfab, ['pull', '--target', target, ...args]);
       assert.equal(refused.status, 2);
       assert.match(refused.stderr, /settings file\/directory conflict/);
       assert.deepEqual(fs.readdirSync(target), []);
@@ -5187,15 +5187,15 @@ test('pull refuses inconsistent parent spellings on a fresh target and accepts e
   fs.mkdirSync(path.join(witness, 'CaseWitness'));
   const ignoresCase = fs.existsSync(path.join(witness, 'casewitness'));
   t.diagnostic(`fixture volume is case-${ignoresCase ? 'insensitive' : 'sensitive'}; rejection is deterministic on both`);
-  const brain = brainFixture({ pull: true });
-  const registryFile = path.join(brain, 'runtime/telemetry/harnesses.json');
+  const brainfab = brainfabFixture({ pull: true });
+  const registryFile = path.join(brainfab, 'runtime/telemetry/harnesses.json');
   const original = readJson(registryFile);
   const inconsistent = /Inconsistent casing for shared settings directory/i;
   const refusedPull = () => {
     const target = tmpDir('fresh-case-settings-target');
     const mtime = fs.statSync(target, { bigint: true }).mtimeNs;
     for (const flags of [['--dry-run'], []]) {
-      const out = cli(brain, ['pull', '--target', target, ...flags]);
+      const out = cli(brainfab, ['pull', '--target', target, ...flags]);
       assert.equal(out.status, 2, out.stderr);
       assert.match(out.stderr, inconsistent);
       assert.equal(out.stdout, '');
@@ -5208,11 +5208,11 @@ test('pull refuses inconsistent parent spellings on a fresh target and accepts e
     registry.harnesses.first = { ...original.harnesses.claude, config: first };
     writeJson(registryFile, registry);
     const input = fs.readFileSync(registryFile);
-    const authored = cli(brain, ['onboard', 'second', '--like', 'claude', '--config', second, '--target', brain]);
+    const authored = cli(brainfab, ['onboard', 'second', '--like', 'claude', '--config', second, '--target', brainfab]);
     assert.equal(authored.status, 2, authored.stderr);
     assert.match(authored.stderr, inconsistent);
     assert.deepEqual(fs.readFileSync(registryFile), input);
-    assert.equal(fs.existsSync(path.join(brain, '.Foo')), false);
+    assert.equal(fs.existsSync(path.join(brainfab, '.Foo')), false);
     registry.harnesses.second = { ...original.harnesses.claude, config: second };
     writeJson(registryFile, registry);
     refusedPull();
@@ -5229,20 +5229,20 @@ test('pull refuses inconsistent parent spellings on a fresh target and accepts e
   for (const name of ['first', 'second']) registry.harnesses[name] = { ...original.harnesses.claude, config: `.Foo/Nested/${name}.json` };
   writeJson(registryFile, registry);
   const target = tmpDir('same-spelling-settings-parents');
-  const out = cli(brain, ['pull', '--target', target]);
+  const out = cli(brainfab, ['pull', '--target', target]);
   assert.equal(out.status, 0, out.stderr);
   for (const name of ['first', 'second']) assert.ok(readJson(path.join(target, registry.harnesses[name].config)).hooks.SessionEnd.length);
-  assert.ok(fs.existsSync(path.join(target, '.agent-brain/install-state.json')));
+  assert.ok(fs.existsSync(path.join(target, '.brainfab/install-state.json')));
 });
 
 test('Claude-derived installation launchers pin their runtime in source and consumer plans', () => {
-  const brain = brainFixture();
+  const brainfab = brainfabFixture();
   const project = projectFixture();
   const name = 'claude-like';
-  const { registry } = install.planHarnessDefinition(brain, name, { like: 'claude', config: '.other/hooks.json' });
+  const { registry } = install.planHarnessDefinition(brainfab, name, { like: 'claude', config: '.other/hooks.json' });
   assert.equal(registry.harnesses[name].layout, 'installation');
   assert.equal(registry.harnesses[name].hookSchema, undefined, 'a runtime pin is independent of Codex settings validation');
-  for (const [target, dir] of [[brain, install.SOURCE_PATH], [project, install.TELEMETRY_PATH]]) {
+  for (const [target, dir] of [[brainfab, install.SOURCE_PATH], [project, install.TELEMETRY_PATH]]) {
     const [planned] = install.planTelemetry(target, { registry, only: name, dir });
     const command = planned.next.hooks.PostToolUse[0].hooks[0].command;
     assert.match(command, /-- "\$f" 'claude-like' '[a-f0-9]{64}' '[a-f0-9]{64}'/);
@@ -5252,44 +5252,44 @@ test('Claude-derived installation launchers pin their runtime in source and cons
   }
 });
 
-test('onboard --like only authors in the brain source; normal pulls distribute the new definition and hook together', () => {
-  const brain = brainFixture({ pull: true });
+test('onboard --like only authors in brainfab source; normal pulls distribute the new definition and hook together', () => {
+  const brainfab = brainfabFixture({ pull: true });
   const target = projectFixture();
-  const sourceRegistry = path.join(brain, 'runtime/telemetry/harnesses.json');
-  const installedRegistry = path.join(target, '.agent-brain/telemetry/harnesses.json');
+  const sourceRegistry = path.join(brainfab, 'runtime/telemetry/harnesses.json');
+  const installedRegistry = path.join(target, '.brainfab/telemetry/harnesses.json');
   const initial = fs.readFileSync(sourceRegistry, 'utf8');
   const args = ['onboard', 'newcli', '--like', 'codex', '--config', '.newcli/hooks.json', '--label', 'New CLI'];
-  const refused = cli(brain, [...args, '--target', target]);
+  const refused = cli(brainfab, [...args, '--target', target]);
   assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /--like is only supported in the brain source checkout/);
+  assert.match(refused.stderr, /--like is only supported in brainfab source checkout/);
   assert.equal(fs.readFileSync(sourceRegistry, 'utf8'), initial);
   assert.equal(fs.readFileSync(installedRegistry, 'utf8'), initial);
-  const pull = () => cli(brain, ['pull', '--target', target]);
+  const pull = () => cli(brainfab, ['pull', '--target', target]);
   const without = pull();
   assert.equal(without.status, 0, without.stderr);
   assert.equal(fs.existsSync(path.join(target, '.newcli/hooks.json')), false, 'no orphan hook after a pull without the definition');
 
-  const result = cli(brain, [...args, '--target', brain]);
+  const result = cli(brainfab, [...args, '--target', brainfab]);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^defined newcli from codex's hook format in runtime\/telemetry\/harnesses\.json; commit that file in the brain\nnewcli \(New CLI\)\n {2}hooks: \.newcli\/hooks\.json updated\n {2}probe \(sh-only\): one normalized event recorded/);
-  const entry = readJson(path.join(brain, 'runtime/telemetry/harnesses.json')).harnesses.newcli;
+  assert.match(result.stdout, /^defined newcli from codex's hook format in runtime\/telemetry\/harnesses\.json; commit that file in brainfab\nnewcli \(New CLI\)\n {2}hooks: \.newcli\/hooks\.json updated\n {2}probe \(sh-only\): one normalized event recorded/);
+  const entry = readJson(path.join(brainfab, 'runtime/telemetry/harnesses.json')).harnesses.newcli;
   assert.deepEqual([entry.format, entry.config, entry.stdout, entry.events], ['claude-hooks', '.newcli/hooks.json', '{}', readJson(path.join(ROOT, 'runtime/telemetry/harnesses.json')).harnesses.codex.events]);
   assert.match(entry.notes[0], /not yet seen running/);
-  const launcher = readJson(path.join(brain, '.newcli/hooks.json')).hooks.Stop[0].hooks[0].command;
+  const launcher = readJson(path.join(brainfab, '.newcli/hooks.json')).hooks.Stop[0].hooks[0].command;
   assert.match(launcher, /\/runtime\/telemetry\/collect\.cjs;/);
   assert.match(launcher, /-- "\$f" 'newcli' '[a-f0-9]{64}' '[a-f0-9]{64}'/);
   assert.deepEqual(Object.keys(readJson(path.join(ROOT, 'runtime/telemetry/harnesses.json')).harnesses), ['claude', 'codex', 'antigravity', 'pi'], 'the real registry is untouched');
-  const beforePull = cli(brain, ['onboard', 'newcli', '--target', target]);
+  const beforePull = cli(brainfab, ['onboard', 'newcli', '--target', target]);
   assert.equal(beforePull.status, 2);
   assert.match(beforePull.stderr, /Unknown harness: newcli/);
   assert.equal(fs.existsSync(path.join(target, '.newcli/hooks.json')), false);
 
-  const nested = cli(brain, ['onboard', 'deepcli', '--like', 'antigravity', '--config', '.deep/config/hooks.json', '--target', brain]);
+  const nested = cli(brainfab, ['onboard', 'deepcli', '--like', 'antigravity', '--config', '.deep/config/hooks.json', '--target', brainfab]);
   assert.equal(nested.status, 0, nested.stderr + nested.stdout);
   const withDefinition = pull();
   assert.equal(withDefinition.status, 0, withDefinition.stderr);
   assert.deepEqual(readJson(installedRegistry), readJson(sourceRegistry));
-  assert.match(readJson(path.join(target, '.deep/config/hooks.json'))[install.ANTIGRAVITY_NAME].Stop[0].command, /^f=\.\.\/\.\.\/\.agent-brain\/telemetry\/collect\.cjs;/);
+  assert.match(readJson(path.join(target, '.deep/config/hooks.json'))[install.ANTIGRAVITY_NAME].Stop[0].command, /^f=\.\.\/\.\.\/\.brainfab\/telemetry\/collect\.cjs;/);
   const second = pull();
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /Factory telemetry: registered for .*newcli, deepcli; already registered/);
@@ -5307,13 +5307,13 @@ test('onboard --like only authors in the brain source; normal pulls distribute t
     [['other', '--like', 'codex', '--config', 'runtime/telemetry/harnesses.json'], /reserved or managed path/],
     [['other', '--like', 'codex', '--config', '.x/hooks.json', '--check'], /cannot be combined with --check/],
   ]) {
-    const refused = cli(brain, ['onboard', ...args, '--target', brain]);
+    const refused = cli(brainfab, ['onboard', ...args, '--target', brainfab]);
     assert.equal(refused.status, 2, args.join(' '));
     assert.match(refused.stderr, message);
   }
 });
 
-test('the brain registers its own harness settings from the registry, and ships the runtime', () => {
+test('brainfab registers its own harness settings from the registry, and ships the runtime', () => {
   // The repository's tracked settings are what the installer would write for the source layout.
   const plan = install.planTelemetry(ROOT, { sourceRoot: ROOT, dir: install.SOURCE_PATH });
   assert.deepEqual(plan.filter(item => item.changed).map(item => item.rel), []);
@@ -5322,7 +5322,7 @@ test('the brain registers its own harness settings from the registry, and ships 
   // No instruction an agent reads mentions the collector.
   for (const rel of ['project/AGENTS.md', 'skills', 'agents', '.claude/commands', '.pi/prompts', '.codex/prompts', '.gemini/commands', 'commands', 'references']) {
     const walk = file => fs.statSync(file).isDirectory() ? fs.readdirSync(file).flatMap(name => walk(path.join(file, name))) : [file];
-    for (const file of walk(path.join(ROOT, rel))) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /runtime\/telemetry|agent-brain\/telemetry|factory telemetry/i, path.relative(ROOT, file));
+    for (const file of walk(path.join(ROOT, rel))) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /runtime\/telemetry|brainfab\/telemetry|factory telemetry/i, path.relative(ROOT, file));
   }
 });
 
@@ -5340,11 +5340,11 @@ test('Codex keeps a tool’s cwd as context, not session attribution or delivery
   assert.deepEqual([tool.cwd, tool.sessionCwd, tool.physicalCwd, tool.project, tool.root, tool.branch], [b, a, a, a, a, 'main']);
   assert.equal(Object.hasOwn(tool, 'ticket'), false);
   const legacy = { ...tool, sessionCwd: undefined, root: b, project: b, branch: 'FAC-987-other', ticket: 'FAC-987', ticketFrom: 'branch' };
-  assert.equal(core.append(legacy, { env: { AGENT_BRAIN_TELEMETRY_DIR: store } }), true);
+  assert.equal(core.append(legacy, { env: { BRAINFAB_TELEMETRY_DIR: store } }), true);
   const [summary] = summarize([...events, { ...legacy, t: tool.t }]);
   assert.deepEqual([summary.root, summary.project, summary.branch, summary.tools], [a, a, 'main', 2]);
   assert.equal(Object.hasOwn(summary, 'ticket'), false);
-  const checked = target => cli(ROOT, ['onboard', 'codex', '--check', '--target', target], { AGENT_BRAIN_TELEMETRY_DIR: store });
+  const checked = target => cli(ROOT, ['onboard', 'codex', '--check', '--target', target], { BRAINFAB_TELEMETRY_DIR: store });
   const there = checked(b);
   assert.equal(there.status, 1);
   assert.match(there.stdout, /no event from a real session/);
@@ -5382,7 +5382,7 @@ test('the same committed Codex hooks run from a real sibling worktree and clone 
   };
   start(nested, nested, 'original-nested');
   assert.equal(lines(store).length, 1);
-  const check = (target, harness = 'codex', dir = store) => cli(ROOT, ['onboard', harness, '--check', '--target', target], { AGENT_BRAIN_TELEMETRY_DIR: dir });
+  const check = (target, harness = 'codex', dir = store) => cli(ROOT, ['onboard', harness, '--check', '--target', target], { BRAINFAB_TELEMETRY_DIR: dir });
   assert.match(check(root).stdout, /^codex: 1 events from 1 sessions/);
   const silent = check(sibling);
   assert.equal(silent.status, 1, 'the main checkout does not prove sibling delivery');
@@ -5408,7 +5408,7 @@ test('the same committed Codex hooks run from a real sibling worktree and clone 
   assert.match(nestedDelivery.stdout, /^codex: 1 events from 1 sessions/);
 
   const piStore = tmpDir('pi-worktree-check');
-  const env = { AGENT_BRAIN_TELEMETRY_DIR: piStore };
+  const env = { BRAINFAB_TELEMETRY_DIR: piStore };
   assert.ok(core.record('pi', { event: 'session_start', sessionId: 'from-main', cwd: root }, { env }));
   assert.equal(check(root, 'pi', piStore).status, 0);
   assert.equal(check(sibling, 'pi', piStore).status, 1);
@@ -5436,7 +5436,7 @@ test('a non-Git Codex launcher is portable from descendants and refuses ambiguou
     assert.deepEqual([result.status, result.stdout, result.stderr], [0, '{}', '']);
     assert.equal(lines(store).at(-1).sessionCwd, cwd);
     assert.equal(fs.readFileSync(path.join(target, settings), 'utf8'), before);
-    const checked = cli(ROOT, ['onboard', 'codex', '--check', '--target', target], { AGENT_BRAIN_TELEMETRY_DIR: store });
+    const checked = cli(ROOT, ['onboard', 'codex', '--check', '--target', target], { BRAINFAB_TELEMETRY_DIR: store });
     assert.equal(checked.status, 0, checked.stderr);
     assert.match(checked.stdout, /1 events from 1 sessions/);
   }
@@ -5511,7 +5511,7 @@ test('Antigravity dry-run, pull and onboarding preserve the optional enabled set
       assert.equal(dry.status, 0, dry.stderr);
       assert.match(dry.stdout, /would register factory telemetry/);
       assert.equal(fs.readFileSync(file, 'utf8'), original);
-      assert.equal(fs.existsSync(path.join(target, '.agent-brain/install-state.json')), false);
+      assert.equal(fs.existsSync(path.join(target, '.brainfab/install-state.json')), false);
       const first = pull();
       assert.equal(first.status, 0, first.stderr);
       const settings = readJson(file);
@@ -5533,7 +5533,7 @@ test('Antigravity dry-run, pull and onboarding preserve the optional enabled set
         let ran = false;
         const result = install.probe(target, 'antigravity', { allowTargetCode: true, run: () => { ran = true; } });
         assert.equal(ran, false, 'a disabled definition must not launch a synthetic hook');
-        assert.deepEqual(result, { ok: false, disabled: true, reason: '.agents/hooks.json sets agent-brain-telemetry.enabled to false' });
+        assert.deepEqual(result, { ok: false, disabled: true, reason: '.agents/hooks.json sets brainfab-telemetry.enabled to false' });
         assert.match(onboard.stdout, /probe \(sh-only\): skipped \(disabled: .*enabled to false\); no delivery verified/);
         assert.match(onboard.stdout, /when enabled, reports:/);
         assert.doesNotMatch(onboard.stdout, /one normalized event recorded|FAILED:/);
@@ -5554,9 +5554,9 @@ test('invalid Antigravity enabled types fail preflight before pull or onboarding
     for (const args of [['pull', '--dry-run'], ['pull'], ['onboard']]) {
       const result = cli(ROOT, [...args, '--target', target]);
       assert.equal(result.status, 2, result.stderr);
-      assert.match(result.stderr, /agent-brain-telemetry\.enabled must be a boolean/);
+      assert.match(result.stderr, /brainfab-telemetry\.enabled must be a boolean/);
       assert.equal(fs.readFileSync(file, 'utf8'), original);
-      for (const unwritten of ['.agent-brain/install-state.json', '.claude/settings.json', '.codex/hooks.json', '.pi/settings.json']) {
+      for (const unwritten of ['.brainfab/install-state.json', '.claude/settings.json', '.codex/hooks.json', '.pi/settings.json']) {
         assert.equal(fs.existsSync(path.join(target, unwritten)), false, unwritten);
       }
     }
@@ -5571,7 +5571,7 @@ test('pull preflight refuses an invalid Antigravity tool group without writing',
   assert.equal(result.status, 2);
   assert.match(result.stderr, /PostToolUse must use matcher groups/);
   assert.deepEqual(readJson(file), invalid);
-  assert.equal(fs.existsSync(path.join(target, '.agent-brain/install-state.json')), false);
+  assert.equal(fs.existsSync(path.join(target, '.brainfab/install-state.json')), false);
   assert.equal(fs.existsSync(path.join(target, '.claude/settings.json')), false);
 });
 
@@ -5589,8 +5589,8 @@ test('repeat pull with tracing preserves the native hook/extension order without
   assert.equal(first.status, 0, first.stderr);
   const claudeFile = path.join(target, '.claude/settings.json'), piFile = path.join(target, '.pi/settings.json');
   const claude = readJson(claudeFile), pi = readJson(piFile);
-  const tracing = `node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"`;
-  const piTracing = '../.agent-brain/observability/pi.js';
+  const tracing = `node "$HOME/.cache/brainfab/bootstrap/bootstrap-claude.cjs"`;
+  const piTracing = '../.brainfab/observability/pi.js';
   const tracingGroup = claude.hooks.Stop.find(group => group.hooks.some(hook => hook.command === tracing));
   claude.hooks.Stop = [tracingGroup, { hooks: [] }, ...claude.hooks.Stop.filter(group => group !== tracingGroup)];
   pi.extensions = [piTracing, ...pi.extensions.filter(value => value !== piTracing)];
@@ -5609,11 +5609,11 @@ test('repeat pull with tracing preserves the native hook/extension order without
 test('a pull installs the runtime, registers every harness, and a second pull changes nothing', () => {
   const target = tmpDir('pulled');
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', target]).status, 0);
-  const pull = () => spawnSync(process.execPath, [path.join(ROOT, 'scripts/agent-brain.js'), 'pull', '--target', target], { encoding: 'utf8' });
-  const dry = spawnSync(process.execPath, [path.join(ROOT, 'scripts/agent-brain.js'), 'pull', '--target', target, '--dry-run'], { encoding: 'utf8' });
+  const pull = () => spawnSync(process.execPath, [path.join(ROOT, 'scripts/brainfab.js'), 'pull', '--target', target], { encoding: 'utf8' });
+  const dry = spawnSync(process.execPath, [path.join(ROOT, 'scripts/brainfab.js'), 'pull', '--target', target, '--dry-run'], { encoding: 'utf8' });
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /would register the branch guard .* in \.claude\/settings\.json, \.pi\/settings\.json, and \.agents\/hooks\.json/);
-  assert.match(dry.stdout, /would register factory telemetry from \.agent-brain\/telemetry for claude, codex, antigravity, pi\n$/);
+  assert.match(dry.stdout, /would register factory telemetry from \.brainfab\/telemetry for claude, codex, antigravity, pi\n$/);
   assert.equal(fs.existsSync(path.join(target, '.codex')), false, 'a dry run writes nothing');
 
   const custom = '../custom/telemetry/pi.cjs';
@@ -5642,7 +5642,7 @@ test('a pull installs the runtime, registers every harness, and a second pull ch
   assert.ok(!(source.PreCompact || []).some(group => group.hooks.some(hook => hook.command === sourceCommand)));
   const store = tmpDir('post-compact-launcher');
   const completion = spawnSync('/bin/sh', ['-c', claude.hooks.PostCompact[1].hooks[0].command], { cwd: target, encoding: 'utf8', timeout: 5000,
-    env: { ...process.env, AGENT_BRAIN_TELEMETRY_DIR: store, AGENT_BRAIN_TELEMETRY: 'on', HERDR_ENV: '0', CLAUDE_PROJECT_DIR: target },
+    env: { ...process.env, BRAINFAB_TELEMETRY_DIR: store, BRAINFAB_TELEMETRY: 'on', HERDR_ENV: '0', CLAUDE_PROJECT_DIR: target },
     input: JSON.stringify({ hook_event_name: 'PostCompact', session_id: 'completed', cwd: target, compact_summary: 'PRIVATE_SUMMARY' }),
   });
   assert.deepEqual([completion.status, completion.stdout, completion.stderr], [0, '', '']);
@@ -5656,10 +5656,10 @@ test('a pull installs the runtime, registers every harness, and a second pull ch
   assert.deepEqual(claude.hooks.PostToolUse.find(group => group.matcher === 'Read'), read);
   assert.ok(fs.existsSync(path.join(target, '.claude/skills/documentation/scripts/artifact-context.cjs')));
   const agy = readJson(path.join(target, '.agents/hooks.json'));
-  assert.ok(agy['agent-brain-branch-guard']);
-  assert.ok(agy['agent-brain-artifact-sync']);
+  assert.ok(agy['brainfab-branch-guard']);
+  assert.ok(agy['brainfab-artifact-sync']);
   assert.ok(agy[install.ANTIGRAVITY_NAME]);
-  for (const bin of ['git', 'gh']) fs.accessSync(path.join(target, '.agent-brain/guard/bin', bin), fs.constants.X_OK);
+  for (const bin of ['git', 'gh']) fs.accessSync(path.join(target, '.brainfab/guard/bin', bin), fs.constants.X_OK);
   const extensions = readJson(path.join(target, '.pi/settings.json')).extensions;
   assert.equal(extensions.length, 4);
   assert.equal(extensions.filter(value => value === custom).length, 1);
@@ -5671,12 +5671,12 @@ test('a pull installs the runtime, registers every harness, and a second pull ch
   assert.match(second.stdout, /Factory telemetry: registered for claude, codex, antigravity, pi; already registered\.\n$/);
   assert.deepEqual(['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json'].map(rel => fs.readFileSync(path.join(target, rel), 'utf8')), before);
 
-  // An invalid harness file stops the pull before it writes a brain file.
+  // An invalid harness file stops the pull before it writes a brainfab file.
   const broken = tmpDir('broken');
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', broken]).status, 0);
   fs.mkdirSync(path.join(broken, '.codex'));
   fs.writeFileSync(path.join(broken, '.codex/hooks.json'), 'not json');
-  const refused = spawnSync(process.execPath, [path.join(ROOT, 'scripts/agent-brain.js'), 'pull', '--target', broken], { encoding: 'utf8' });
+  const refused = spawnSync(process.execPath, [path.join(ROOT, 'scripts/brainfab.js'), 'pull', '--target', broken], { encoding: 'utf8' });
   assert.equal(refused.status, 2);
-  assert.equal(fs.existsSync(path.join(broken, '.agent-brain')), false);
+  assert.equal(fs.existsSync(path.join(broken, '.brainfab')), false);
 });

@@ -12,11 +12,12 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { ticketSource, parseBlastRadius, headerFields } = require('./brain-git-check');
+const { ticketSource, parseBlastRadius, headerFields } = require('./brainfab-git-check');
 
-// Strip any PATH directory holding the brain's branch-guard shim (FAC-49), identified by its marker rather than
+// Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
-const SHIM_MARKER = '# agent-brain-guard-shim';
+const SHIM_MARKER = '# brainfab-guard-shim';
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): a 4.x shim, removed in 7.0.0
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -27,7 +28,8 @@ function isGuardShimDir(dir) {
       try {
         const buf = Buffer.alloc(256);
         const n = fs.readSync(fd, buf, 0, buf.length, 0);
-        if (buf.subarray(0, n).toString('utf8').includes(SHIM_MARKER)) return true;
+        const head = buf.subarray(0, n).toString('utf8');
+        if (head.includes(SHIM_MARKER) || head.includes(LEGACY_SHIM_MARKER)) return true;
       } finally { fs.closeSync(fd); }
     } catch { /* absent or unreadable */ }
   }
@@ -336,7 +338,11 @@ function pendingTeardown(branch, cwd, mergedHead) {
   const path = require('path');
   const run = args => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   let ledger;
-  try { ledger = JSON.parse(fs.readFileSync(path.join(path.resolve(cwd, run(['rev-parse', '--git-common-dir'])), 'brain-env-ledger.json'), 'utf8')); } catch { return null; }
+  // migration (FAC-102): agent-env's rule. The ledger keeps its pre-5.0.0 name while only that one exists. Removed in 7.0.0.
+  const common = path.resolve(cwd, run(['rev-parse', '--git-common-dir']));
+  const ledgerName = fs.existsSync(path.join(common, 'brainfab-env-ledger.json')) || !fs.existsSync(path.join(common, 'brain-env-ledger.json'))
+    ? 'brainfab-env-ledger.json' : 'brain-env-ledger.json';
+  try { ledger = JSON.parse(fs.readFileSync(path.join(common, ledgerName), 'utf8')); } catch { return null; }
   const holders = [];
   let current = null;
   for (const line of run(['worktree', 'list', '--porcelain']).split('\n')) {
@@ -353,7 +359,8 @@ function pendingTeardown(branch, cwd, mergedHead) {
   if (!entry.branchTip || !isAncestor(entry.branchTip, tip)) return null;
   try {
     const admin = run(['-C', holders[0], 'rev-parse', '--absolute-git-dir']);
-    return fs.readFileSync(path.join(admin, 'brain-env-mark'), 'utf8').trim() === entry.mark ? holders[0] : null;
+    const markOf = name => { try { return fs.readFileSync(path.join(admin, name), 'utf8').trim(); } catch { return null; } };
+    return (markOf('brainfab-env-mark') ?? markOf('brain-env-mark') /* migration (FAC-102) */) === entry.mark ? holders[0] : null;
   } catch { return null; }
 }
 

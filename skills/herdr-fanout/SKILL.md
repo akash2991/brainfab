@@ -68,16 +68,16 @@ pane=$(printf '%s' "$out" | python3 -c 'import sys,json;print(json.load(sys.stdi
   agent that writes gets its own worktree, `--cwd` set to it, and a name built
   from its basename (`development-setup` DS1, DS2).
 
-If first-party brain tracing is enabled for Pi/Claude, start through the exact-lineage helper rather than assuming the daemon inherits your environment:
+If first-party brainfab tracing is enabled for Pi/Claude, start through the exact-lineage helper rather than assuming the daemon inherits your environment:
 
 ```bash
-node "$HOME/.cache/agent-brain/bootstrap/brain-trace.cjs" launch \
+node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" launch \
   --pane "$pane" --harness claude --name "<herdr-agent-name>" \
   --cwd "$PWD" --model "<approved-model-id>" --effort "<approved-effort>" \
   --persona "<adopted-persona>" --ticket "<established-ticket-id>"
 ```
 
-In Claude, also pass `--actor <current-hook-actor>` using the exact capability supplied to this actor by its hook context. Do not reuse a parent's actor. Pi may use its bound tool environment. For an explicit subprocess rather than a pane, use `brain-trace.cjs exec --actor <current-hook-actor> --harness pi|claude -- <native-args>`. Arbitrary Bash commands are not rewritten and do not automatically establish child lineage.
+In Claude, also pass `--actor <current-hook-actor>` using the exact capability supplied to this actor by its hook context. Do not reuse a parent's actor. Pi may use its bound tool environment. For an explicit subprocess rather than a pane, use `brainfab-trace.cjs exec --actor <current-hook-actor> --harness pi|claude -- <native-args>`. Arbitrary Bash commands are not rewritten and do not automatically establish child lineage.
 
 `--name` is the legal Herdr agent handle (for example `proj-42-auth`), not the persona-bearing visible tab label. Keep the visible label separate using the tab-label operation described below; the tracing helper has no extra label flag.
 
@@ -117,8 +117,8 @@ agents' visible names.
 
 Each sub-agent has none of your conversation. A one-line instruction gets
 one-line-quality work. Every brief starts with the persona to adopt, the same
-one the tab label shows: `/brain <persona>` in a harness whose project install
-carries the brain command (Claude, Gemini, Pi), otherwise "Read
+one the tab label shows: `/brainfab <persona>` in a harness whose project install
+carries brainfab command (Claude, Gemini, Pi), otherwise "Read
 `.agents/agents/<persona>.md`, adopt it, and declare before working", as for
 Codex, whose prompts are a manual global install. It then
 states: the exact files/paths and how to see them; what the slice is and the

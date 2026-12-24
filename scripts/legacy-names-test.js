@@ -9,7 +9,7 @@ const path = require('path');
 const test = require('node:test');
 
 const {
-  upgradeState, upgradeTracing, migrateProjectState, migrateUserState, envValue, LEGACY_COMMAND_FILES,
+  upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, legacyEnvWarnings, LEGACY_COMMAND_FILES,
 } = require('./lib/legacy-names');
 
 function tmp() {
@@ -117,24 +117,22 @@ test('migrateProjectState refuses an old folder that is a symlink', () => {
   assert.throws(() => migrateProjectState(root), /not a directory/);
 });
 
-test('migrateUserState moves each old folder only when the new one is absent', () => {
+test('userPath prefers the new location, then an existing old one', () => {
   const home = tmp();
-  const common = path.join(home, 'repo.git');
-  write(home, '.cache/agent-brain/bootstrap/bootstrap.js', 'x');
-  write(home, '.config/agent-brain/langfuse.json', '{}');
-  write(home, '.config/brainfab/langfuse.json', '{"current":true}');
+  const current = path.join(home, '.brainfab', 'port-claims.json');
+  const legacy = path.join(home, '.agent-brain', 'port-claims.json');
+  assert.equal(userPath(current, legacy), current, 'neither exists: the new one');
   write(home, '.agent-brain/port-claims.json', '{}');
-  write(home, 'repo.git/agent-brain/artifact-sync/main.json', '{}');
-  const dry = migrateUserState({ home, gitCommonDir: common, dryRun: true });
-  assert.equal(dry.moved.length, 3);
-  assert.equal(fs.existsSync(path.join(home, '.cache/brainfab')), false);
-  const result = migrateUserState({ home, gitCommonDir: common });
-  assert.equal(result.moved.length, 3);
-  assert.deepEqual(result.left, [path.join(home, '.config', 'agent-brain')]);
-  assert.equal(fs.readFileSync(path.join(home, '.cache/brainfab/bootstrap/bootstrap.js'), 'utf8'), 'x');
-  assert.ok(fs.existsSync(path.join(home, '.brainfab/port-claims.json')));
-  assert.ok(fs.existsSync(path.join(common, 'brainfab/artifact-sync/main.json')));
-  assert.equal(read(home, '.config/brainfab/langfuse.json').current, true);
+  assert.equal(userPath(current, legacy), legacy, 'only the old one exists: keep sharing it with 4.x');
+  write(home, '.brainfab/port-claims.json', '{}');
+  assert.equal(userPath(current, legacy), current, 'both exist: the new one');
+});
+
+test('legacyEnvWarnings names each old variable that is set', () => {
+  assert.deepEqual(legacyEnvWarnings({ BRAIN_TRACING_ENABLED: 'false', AGENT_BRAIN_TELEMETRY: 'off', BRAINFAB_PR_MAX_LINES: '1' }), [
+    'BRAIN_TRACING_ENABLED is now BRAINFAB_TRACING_ENABLED; the old name stops working in brainfab 6.0.0',
+    'AGENT_BRAIN_TELEMETRY is now BRAINFAB_TELEMETRY; the old name stops working in brainfab 6.0.0',
+  ]);
 });
 
 test('envValue prefers the new name and warns once for the old one', () => {

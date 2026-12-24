@@ -5,7 +5,6 @@
 // earlier install left behind, never to write it again. The whole module is removed in 6.0.0.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const STATE_DIR = '.brainfab';
@@ -112,17 +111,31 @@ function migrateProjectState(targetRoot, { dryRun = false } = {}) {
   const moved = moving.map(name => `${LEGACY_STATE_DIR}/${name} -> ${STATE_DIR}/${name}`);
   if (dryRun) return { action: 'moved', moved, kept, dryRun: true, message: kept.length ? orchestratorNote(kept) : undefined };
 
-  if (kept.length === 0) {
+  const whole = kept.length === 0;
+  if (whole) {
     fs.renameSync(legacy, current); // One atomic step when there is no live record to leave behind.
   } else {
     fs.mkdirSync(current, { mode: legacyStat.mode & 0o777 });
     for (const name of moving) fs.renameSync(path.join(legacy, name), path.join(current, name));
   }
-  const stateFile = path.join(current, 'install-state.json');
-  if (lstatIfPresent(stateFile)) writeJsonAtomic(stateFile, upgradeState(readJsonFile(stateFile)));
-  const tracingFile = path.join(current, 'tracing.json');
-  if (lstatIfPresent(tracingFile)) writeJsonAtomic(tracingFile, upgradeTracing(readJsonFile(tracingFile)));
-  return { action: 'moved', moved, kept, message: kept.length ? orchestratorNote(kept) : undefined };
+  const originals = new Map();
+  for (const [name, upgrade] of [['install-state.json', upgradeState], ['tracing.json', upgradeTracing]]) {
+    const file = path.join(current, name);
+    if (!lstatIfPresent(file)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    originals.set(file, text);
+    writeJsonAtomic(file, upgrade(JSON.parse(text)));
+  }
+  // Puts everything back as it was, for a pull that refuses after the move and before it writes a file.
+  const undo = () => {
+    for (const [file, text] of originals) fs.writeFileSync(file, text);
+    if (whole) fs.renameSync(current, legacy);
+    else {
+      for (const name of moving) fs.renameSync(path.join(current, name), path.join(legacy, name));
+      fs.rmdirSync(current);
+    }
+  };
+  return { action: 'moved', moved, kept, undo, message: kept.length ? orchestratorNote(kept) : undefined };
 }
 
 function orchestratorNote(kept) {
@@ -130,38 +143,32 @@ function orchestratorNote(kept) {
     + `then run: node .agents/skills/orchestrator/scripts/orchestrator.js migrate-db`;
 }
 
-// User-level folders an earlier version wrote, and where they live now. `gitCommonDir` adds the artifact sync's state.
-function userStatePairs(home = os.homedir(), gitCommonDir = null) {
-  const pairs = [
-    [path.join(home, '.cache', 'agent-brain'), path.join(home, '.cache', 'brainfab')],
-    [path.join(home, '.config', 'agent-brain'), path.join(home, '.config', 'brainfab')],
-    [path.join(home, '.local', 'state', 'agent-brain'), path.join(home, '.local', 'state', 'brainfab')],
-    [path.join(home, '.agent-brain'), path.join(home, '.brainfab')],
-  ];
-  if (gitCommonDir) pairs.push([path.join(gitCommonDir, 'agent-brain'), path.join(gitCommonDir, 'brainfab')]);
-  return pairs;
-}
-
-// Moves each old user-level folder to its new place when the new one does not exist yet. A folder whose new place
-// already exists is left where it is and reported: the new one is current.
-function migrateUserState({ home = os.homedir(), gitCommonDir = null, dryRun = false } = {}) {
-  const moved = [];
-  const left = [];
-  for (const [from, to] of userStatePairs(home, gitCommonDir)) {
-    const fromStat = lstatIfPresent(from);
-    if (!fromStat || fromStat.isSymbolicLink() || !fromStat.isDirectory()) continue;
-    if (lstatIfPresent(to)) { left.push(from); continue; }
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-      fs.renameSync(from, to);
-    }
-    moved.push(`${from} -> ${to}`);
-  }
-  return { moved, left };
+// User-level paths (~/.cache, ~/.config, ~/.local/state, ~/.brainfab, <git common dir>/brainfab) are shared with
+// projects still on 4.x, so they are never moved. Each reader resolves its own path: the new one when it exists,
+// otherwise the old one when that exists, otherwise the new one. That rule is inlined where installed code needs
+// it, because runtime/ and skills/ files run without scripts/lib. This is the shared form for scripts/.
+function userPath(current, legacy) {
+  if (lstatIfPresent(current)) return current;
+  if (legacy && lstatIfPresent(legacy)) return legacy; // migration: pre-5.0.0 location
+  return current;
 }
 
 // The BRAIN_* variables became BRAINFAB_*. The new name wins; the old one is read, with one warning per name, until
 // 6.0.0. `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
+// User-settable variables whose old names still work through 5.x. AGENT_BRAIN_TELEMETRY* were the telemetry names.
+const LEGACY_ENV_NAMES = Object.freeze({
+  BRAIN_TRACING_ENABLED: 'BRAINFAB_TRACING_ENABLED', BRAIN_TRACE_STATE_DIR: 'BRAINFAB_TRACE_STATE_DIR',
+  BRAIN_TRACE_HOOK_INLINE_MS: 'BRAINFAB_TRACE_HOOK_INLINE_MS', BRAIN_TRACE_HOOK_LIFETIME_MS: 'BRAINFAB_TRACE_HOOK_LIFETIME_MS',
+  BRAIN_PR_MAX_LINES: 'BRAINFAB_PR_MAX_LINES', BRAIN_PR_MAX_FILES: 'BRAINFAB_PR_MAX_FILES',
+  AGENT_BRAIN_TELEMETRY: 'BRAINFAB_TELEMETRY', AGENT_BRAIN_TELEMETRY_DIR: 'BRAINFAB_TELEMETRY_DIR',
+});
+
+// One line per old name that is set, for the CLI to print.
+function legacyEnvWarnings(env = process.env) {
+  return Object.entries(LEGACY_ENV_NAMES).filter(([old]) => env[old] !== undefined)
+    .map(([old, now]) => `${old} is now ${now}; the old name stops working in brainfab 6.0.0`);
+}
+
 const warned = new Set();
 function envValue(suffix, env = process.env, warn = message => process.stderr.write(`${message}\n`)) {
   const current = env[`BRAINFAB_${suffix}`];
@@ -176,5 +183,5 @@ function envValue(suffix, env = process.env, warn = message => process.stderr.wr
 
 module.exports = {
   STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, ORCHESTRATOR_RECORD,
-  upgradeState, upgradeTracing, migrateProjectState, userStatePairs, migrateUserState, envValue,
+  upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, LEGACY_ENV_NAMES, legacyEnvWarnings,
 };

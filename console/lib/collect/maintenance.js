@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function displayName(f) {
-  return f.id === 'agent-skills' ? 'BrainFab' : f.name;
+  return f.id === 'brainfab' ? 'Brainfab' : f.name;
 }
 
 // Only count saved grade summaries. Case definitions, mtimes and commits are not runs.

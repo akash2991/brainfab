@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {spawn}=require('node:child_process');
 const {createFlow}=require('../runtime/langfuse/flow.cjs');
 const {handleClaudeHook}=require('../runtime/langfuse/claude.cjs');
-function fixture(t){const cwd=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'brain-actor-race-')));t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));return{cwd,stateDir:path.join(cwd,'state'),sessionId:crypto.randomUUID()};}
+function fixture(t){const cwd=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'brainfab-actor-race-')));t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));return{cwd,stateDir:path.join(cwd,'state'),sessionId:crypto.randomUUID()};}
 const actor=output=>output.hookSpecificOutput.additionalContext.match(/--actor ([A-Za-z0-9_-]+)/)[1];
 test('duplicate startup hooks atomically publish one native actor and one capability across processes',async t=>{
  const f=fixture(t),program=`const{createFlow}=require(${JSON.stringify(require.resolve('../runtime/langfuse/flow.cjs'))});const{handleClaudeHook}=require(${JSON.stringify(require.resolve('../runtime/langfuse/claude.cjs'))});const f=${JSON.stringify(f)};const flow=createFlow({harness:'claude',cwd:f.cwd,stateDir:f.stateDir,env:{},flushOutbox:async()=>({accepted:0})});handleClaudeHook({cwd:f.cwd,session_id:f.sessionId,hook_event_name:'SessionStart'},{flow}).then(output=>console.log(JSON.stringify({output,run:flow.session(f.sessionId)})));`;

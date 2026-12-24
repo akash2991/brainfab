@@ -7,13 +7,13 @@ const os = require('os');
 const path = require('path');
 const test = require('node:test');
 
-const { compareVersions, nextVersions, readBrainVersion, changelogErrors, sectionsBetween, describeDrift } = require('./lib/brain-version');
+const { compareVersions, nextVersions, readBrainfabVersion, changelogErrors, sectionsBetween, describeDrift } = require('./lib/brainfab-version');
 const { validate, shippedMatcher } = require('./validate-changelog');
 const { pullInstall, installStatus, STATE_PATH, CHANGELOG_PATH } = require('./lib/pull-install');
 const { validateManagedRelPath } = require('./lib/install-paths');
 
 const ROOT = path.resolve(__dirname, '..');
-const CURRENT = readBrainVersion(ROOT);
+const CURRENT = readBrainfabVersion(ROOT);
 
 const temporaryDirs = [];
 test.after(() => {
@@ -21,7 +21,7 @@ test.after(() => {
 });
 
 function tmpDir(name) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `brain-version-${name}-`));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `brainfab-version-${name}-`));
   temporaryDirs.push(dir);
   return dir;
 }
@@ -34,7 +34,7 @@ function log(...sections) {
   return `# Changelog\n\nIntro.\n\n${sections.map(([version, entry]) => `## ${version} - 2026-01-02\n\n### Changed\n- ${entry}\n`).join('\n')}`;
 }
 
-// A copy of the brain at a later version, with one changelog section per step.
+// A copy of brainfab at a later version, with one changelog section per step.
 function laterSource(steps) {
   const root = tmpDir('source');
   for (const entry of ['manifest.json', 'package.json', 'CHANGELOG.md', 'project', 'skills', 'agents', 'references', 'templates', 'runtime', '.claude', '.gemini', '.pi', '.codex', 'commands']) {
@@ -62,7 +62,7 @@ test('versions compare and step by semver', () => {
   assert.deepEqual(nextVersions('1.4.7'), ['2.0.0', '1.5.0', '1.4.8']);
   assert.equal(describeDrift(null, '1.0.0').kind, 'unversioned');
   assert.equal(describeDrift('1.0.0', '1.0.0').kind, 'same');
-  assert.equal(describeDrift('1.0.0', '1.0.1').line, 'brain: 1.0.0 → 1.0.1 (patch)');
+  assert.equal(describeDrift('1.0.0', '1.0.1').line, 'brainfab: 1.0.0 → 1.0.1 (patch)');
   assert.equal(describeDrift('1.0.9', '1.1.0').kind, 'minor');
   assert.equal(describeDrift('1.9.9', '2.0.0').kind, 'major');
   assert.equal(describeDrift('2.0.0', '1.9.9').kind, 'downgrade');
@@ -91,7 +91,7 @@ test('sectionsBetween returns what an update brings: after the installed version
 
 test('what ships is what package.json files lists', () => {
   const shipped = shippedMatcher(readJson(path.join(ROOT, 'package.json')).files);
-  for (const rel of ['skills/linear/SKILL.md', 'skills/linear/scripts/deep/x.js', 'agents/scout.md', 'project/AGENTS.md', 'manifest.json', 'scripts/lib/pull-install.js', '.claude/commands/brain-status.md', 'runtime/langfuse/pi.js', 'CHANGELOG.md']) {
+  for (const rel of ['skills/linear/SKILL.md', 'skills/linear/scripts/deep/x.js', 'agents/scout.md', 'project/AGENTS.md', 'manifest.json', 'scripts/lib/pull-install.js', '.claude/commands/brainfab-status.md', 'runtime/langfuse/pi.js', 'CHANGELOG.md']) {
     assert.ok(shipped(rel), `${rel} ships`);
   }
   // Near misses of the exclusions still ship, as npm packs them.
@@ -245,15 +245,15 @@ test('a pull records the version, installs the changelog beside the state, and l
   const target = tmpDir('target');
   fs.writeFileSync(path.join(target, 'CHANGELOG.md'), 'the project\'s own\n');
   const first = pullInstall({ sourceRoot: ROOT, target });
-  assert.equal(readJson(path.join(target, STATE_PATH)).brain.version, CURRENT);
+  assert.equal(readJson(path.join(target, STATE_PATH)).brainfab.version, CURRENT);
   assert.equal(readJson(path.join(target, STATE_PATH)).schema, 1);
   assert.deepEqual(fs.readFileSync(path.join(target, CHANGELOG_PATH)), fs.readFileSync(path.join(ROOT, 'CHANGELOG.md')));
   assert.equal(fs.readFileSync(path.join(target, 'CHANGELOG.md'), 'utf8'), 'the project\'s own\n');
-  assert.match(first.message, new RegExp(`^brain: unversioned install → ${CURRENT.replaceAll('.', '\\.')}\nchangelog: \\.agent-brain/CHANGELOG\\.md\n`));
-  assert.match(pullInstall({ sourceRoot: ROOT, target }).message, new RegExp(`^brain: ${CURRENT.replaceAll('.', '\\.')} \\(same version\\)\n`));
-  assert.throws(() => validateManagedRelPath('CHANGELOG.md', 'install path'), /outside managed brain layout/);
-  assert.throws(() => validateManagedRelPath('CHANGELOG.md', 'state path'), /outside managed brain layout/);
-  assert.throws(() => validateManagedRelPath('.agent-brain/install-state.json', 'state path'), /reserved state path/);
+  assert.match(first.message, new RegExp(`^brainfab: unversioned install → ${CURRENT.replaceAll('.', '\\.')}\nchangelog: \\.brainfab/CHANGELOG\\.md\n`));
+  assert.match(pullInstall({ sourceRoot: ROOT, target }).message, new RegExp(`^brainfab: ${CURRENT.replaceAll('.', '\\.')} \\(same version\\)\n`));
+  assert.throws(() => validateManagedRelPath('CHANGELOG.md', 'install path'), /outside managed brainfab layout/);
+  assert.throws(() => validateManagedRelPath('CHANGELOG.md', 'state path'), /outside managed brainfab layout/);
+  assert.throws(() => validateManagedRelPath('.brainfab/install-state.json', 'state path'), /reserved state path/);
 });
 
 test('an update names both versions and prints the changelog between them; dry-run records nothing', () => {
@@ -264,16 +264,16 @@ test('an update names both versions and prints the changelog between them; dry-r
   const source = laterSource([[minor, 'FAC-900 — a new rule'], [minorPatch, 'FAC-901 — a fix to it']]);
 
   const preview = pullInstall({ sourceRoot: source, target, dryRun: true });
-  assert.ok(preview.message.startsWith(`brain: ${CURRENT} → ${minorPatch} (minor)\nchanges since ${CURRENT}:\n\n${minorPatch} - 2026-12-01\n  ### Changed\n  - FAC-901 — a fix to it\n\n${minor} - 2026-12-01\n  ### Changed\n  - FAC-900 — a new rule\n`), preview.message);
+  assert.ok(preview.message.startsWith(`brainfab: ${CURRENT} → ${minorPatch} (minor)\nchanges since ${CURRENT}:\n\n${minorPatch} - 2026-12-01\n  ### Changed\n  - FAC-901 — a fix to it\n\n${minor} - 2026-12-01\n  ### Changed\n  - FAC-900 — a new rule\n`), preview.message);
   assert.doesNotMatch(preview.message, /FAC-52/, 'what was already installed is not repeated');
-  assert.equal(readJson(path.join(target, STATE_PATH)).brain.version, CURRENT);
+  assert.equal(readJson(path.join(target, STATE_PATH)).brainfab.version, CURRENT);
 
   const applied = pullInstall({ sourceRoot: source, target });
   assert.deepEqual(applied.plan.writes, [CHANGELOG_PATH]);
-  assert.equal(readJson(path.join(target, STATE_PATH)).brain.version, minorPatch);
+  assert.equal(readJson(path.join(target, STATE_PATH)).brainfab.version, minorPatch);
 
   const back = pullInstall({ sourceRoot: ROOT, target, dryRun: true });
-  assert.ok(back.message.startsWith(`brain: ${minorPatch} → ${CURRENT} (downgrade)\nthis downgrade removes:\n\n${minorPatch} - 2026-12-01\n`), back.message);
+  assert.ok(back.message.startsWith(`brainfab: ${minorPatch} → ${CURRENT} (downgrade)\nthis downgrade removes:\n\n${minorPatch} - 2026-12-01\n`), back.message);
   assert.match(back.message, /FAC-900 — a new rule/);
   const statusBack = installStatus({ sourceRoot: ROOT, target });
   assert.equal(statusBack.behind, false);
@@ -284,14 +284,14 @@ test('an update names both versions and prints the changelog between them; dry-r
   fs.writeFileSync(installed, fs.readFileSync(installed, 'utf8').replace('FAC-900 — a new rule', 'FAC-999 — locally edited history'));
   for (const message of [pullInstall({ sourceRoot: ROOT, target, dryRun: true }).message, installStatus({ sourceRoot: ROOT, target }).message]) {
     assert.doesNotMatch(message, /FAC-999|FAC-901|this downgrade removes:\n|would remove:/);
-    assert.match(message, /cannot list what this downgrade removes: \.agent-brain\/CHANGELOG\.md is missing or was edited since the install/);
+    assert.match(message, /cannot list what this downgrade removes: \.brainfab\/CHANGELOG\.md is missing or was edited since the install/);
   }
   fs.rmSync(installed);
   for (const message of [pullInstall({ sourceRoot: ROOT, target, dryRun: true }).message, installStatus({ sourceRoot: ROOT, target }).message]) {
     assert.match(message, /cannot list what this downgrade removes/);
   }
   assert.equal(pullInstall({ sourceRoot: ROOT, target }).plan.version, CURRENT, 'the downgrade itself still applies');
-  assert.equal(readJson(path.join(target, STATE_PATH)).brain.version, CURRENT);
+  assert.equal(readJson(path.join(target, STATE_PATH)).brainfab.version, CURRENT);
 });
 
 test('an install from before versioning updates cleanly, and a malformed recorded version is refused', () => {
@@ -300,29 +300,29 @@ test('an install from before versioning updates cleanly, and a malformed recorde
   const statePath = path.join(target, STATE_PATH);
   // A real install from before versioning has neither the version nor the changelog.
   const old = readJson(statePath);
-  delete old.brain;
+  delete old.brainfab;
   old.files = old.files.filter(file => file.path !== CHANGELOG_PATH);
   fs.rmSync(path.join(target, CHANGELOG_PATH));
   fs.writeFileSync(statePath, `${JSON.stringify(old, null, 2)}\n`);
-  assert.match(installStatus({ sourceRoot: ROOT, target }).message, /^installed: unversioned \(installed before the brain had versions\)\navailable: .*\nbehind: by an unknown amount/);
+  assert.match(installStatus({ sourceRoot: ROOT, target }).message, /^installed: unversioned \(installed before brainfab had versions\)\navailable: .*\nbehind: by an unknown amount/);
   const upgraded = pullInstall({ sourceRoot: ROOT, target });
-  assert.match(upgraded.message, /^brain: unversioned install → /);
+  assert.match(upgraded.message, /^brainfab: unversioned install → /);
   assert.deepEqual(upgraded.plan.writes, [CHANGELOG_PATH]);
-  assert.equal(readJson(statePath).brain.version, CURRENT);
+  assert.equal(readJson(statePath).brainfab.version, CURRENT);
   assert.ok(readJson(statePath).files.some(file => file.path === CHANGELOG_PATH));
 
-  fs.writeFileSync(statePath, `${JSON.stringify({ ...old, brain: { version: 'latest' } })}\n`);
-  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /brain\.version is not semver/);
-  assert.throws(() => installStatus({ sourceRoot: ROOT, target }), /brain\.version is not semver/);
+  fs.writeFileSync(statePath, `${JSON.stringify({ ...old, brainfab: { version: 'latest' } })}\n`);
+  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /brainfab\.version is not semver/);
+  assert.throws(() => installStatus({ sourceRoot: ROOT, target }), /brainfab\.version is not semver/);
 });
 
 test('status reports drift and local edits, and changes nothing', () => {
   const target = tmpDir('target');
-  const cli = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'agent-brain.js'), ...args], { encoding: 'utf8' });
+  const cli = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'brainfab.js'), ...args], { encoding: 'utf8' });
 
   const absent = cli('status', '--target', target);
   assert.equal(absent.status, 0, absent.stderr);
-  assert.match(absent.stdout, /^brain: not installed in /);
+  assert.match(absent.stdout, /^brainfab: not installed in /);
   assert.equal(cli('status', '--target', target, '--check').status, 1);
   assert.deepEqual(fs.readdirSync(target), []);
 
@@ -341,11 +341,11 @@ test('status reports drift and local edits, and changes nothing', () => {
   assert.equal(snapshot(), before, 'status writes nothing');
 
   fs.appendFileSync(path.join(target, 'SOUL.md'), 'local edit\n');
-  fs.rmSync(path.join(target, '.claude/commands/brain.md'));
+  fs.rmSync(path.join(target, '.claude/commands/brainfab.md'));
   const edited = cli('status', '--target', target, '--check');
   assert.equal(edited.status, 1);
   assert.match(edited.stdout, /edited since install \(a pull replaces these\):\n  SOUL\.md\n/);
-  assert.match(edited.stdout, /missing since install \(a pull restores these\):\n  \.claude\/commands\/brain\.md\n/);
+  assert.match(edited.stdout, /missing since install \(a pull restores these\):\n  \.claude\/commands\/brainfab\.md\n/);
   assert.equal(cli('status', '--target', target).status, 0, 'without --check, status only reports');
 
   // A project's own part of AGENTS.md and models.json is its to edit: reported apart, and no failure.
@@ -362,7 +362,7 @@ test('status reports drift and local edits, and changes nothing', () => {
   assert.equal(pullInstall({ sourceRoot: ROOT, target: own }).plan.writes.length, 0, 'and a pull indeed keeps both');
   assert.equal(cli('status', '--target', own, '--check').status, 0, 'still clean after that pull recorded the merged files');
 
-  // The other side: an edit to the brain's part of either file is one a pull overwrites, and it fails the check.
+  // The other side: an edit to brainfab's part of either file is one a pull overwrites, and it fails the check.
   const overwritten = (rel, edit, why) => {
     const file = path.join(own, rel);
     const saved = fs.readFileSync(file);
@@ -383,12 +383,12 @@ test('status reports drift and local edits, and changes nothing', () => {
   overwritten('AGENTS.md', (file, text) => fs.writeFileSync(file, `${text.replace('# ', '#  ')}\nAnd a note in the project's own section.\n`), 'an edit to the shared text beside a project edit');
   overwritten('AGENTS.md', (file, text) => fs.writeFileSync(file, `${text}\n## This project\n`), 'a second project heading, which a pull refuses');
   overwritten('AGENTS.md', file => fs.chmodSync(file, 0o755), 'a changed mode');
-  overwritten('models.json', (file, text) => { const m = JSON.parse(text); m['code-reviewer'].model = 'something-else'; fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`); }, 'a brain-owned model changed');
+  overwritten('models.json', (file, text) => { const m = JSON.parse(text); m['code-reviewer'].model = 'something-else'; fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`); }, 'a brainfab-owned model changed');
   overwritten('models.json', (file, text) => { const m = JSON.parse(text); m.artifacts = { not: 'a list' }; fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`); }, 'artifacts that are not a list, which a pull replaces');
   overwritten('models.json', (file, text) => { const m = JSON.parse(text); delete m.artifacts; fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`); }, 'artifacts deleted, which a pull restores');
   overwritten('models.json', file => fs.writeFileSync(file, '{ not json'), 'malformed JSON, which a pull refuses');
 
-  // An install whose state has no record of the brain's part cannot tell the two apart, so it does not pass.
+  // An install whose state has no record of brainfab's part cannot tell the two apart, so it does not pass.
   const statePath = path.join(own, STATE_PATH);
   const noOwned = readJson(statePath);
   for (const file of noOwned.files) delete file.owned;

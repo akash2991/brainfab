@@ -1,4 +1,4 @@
-# Using agent-skills with Command Code
+# Using brainfab with Command Code
 
 [Command Code](https://commandcode.ai) has a native skills system. The built-in `cmd skills` command clones a GitHub repo, recursively discovers every `SKILL.md`, and installs the ones you pick.
 
@@ -9,7 +9,7 @@ The Command Code binary is available as `cmd` (with aliases `cmdc` on Windows an
 **Project scope** (installs into `.commandcode/skills/` at the current git root — the default):
 
 ```bash
-cmd skills add addyosmani/agent-skills
+cmd skills add akash2991/brainfab
 ```
 
 In an interactive terminal this shows a multi-select so you can choose which of the 25 skills to install. Pipe/non-interactive invocations install all discovered skills.
@@ -17,21 +17,21 @@ In an interactive terminal this shows a multi-select so you can choose which of 
 **Install a specific skill:**
 
 ```bash
-cmd skills add addyosmani/agent-skills -s spec-driven-development
+cmd skills add akash2991/brainfab -s spec-driven-development
 ```
 
 **User scope** (installs into `~/.commandcode/skills/`, available in every project):
 
 ```bash
-cmd skills add addyosmani/agent-skills --global
+cmd skills add akash2991/brainfab --global
 ```
 
 **Other supported forms:**
 
 ```bash
-cmd skills add addyosmani/agent-skills@main            # a specific branch
-cmd skills add addyosmani/agent-skills/skills/interview-me   # a specific path in the repo
-cmd skills add addyosmani/agent-skills --force         # overwrite / update if already installed
+cmd skills add akash2991/brainfab@main            # a specific branch
+cmd skills add akash2991/brainfab/skills/interview-me   # a specific path in the repo
+cmd skills add akash2991/brainfab --force         # overwrite / update if already installed
 ```
 
 ## Manage

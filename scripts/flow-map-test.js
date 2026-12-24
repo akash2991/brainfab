@@ -18,7 +18,7 @@ test('a flow is deterministic, agent, or mixed by its code and agent steps; huma
 });
 
 test('a det step is code today only when something runs it', () => {
-  const det = toStep(['x', 'det', 'scripts/build-brain.js']);
+  const det = toStep(['x', 'det', 'scripts/build-brainfab.js']);
   const bare = toStep(['x', 'det', null]);
   assert.strictEqual(actor(det, 'today'), 'code');
   assert.strictEqual(actor(bare, 'today'), 'agent');
@@ -35,7 +35,7 @@ test('invalid data is reported: missing script, script on a judgment step, unkno
   const bad = {
     areas: ['A'],
     flows: [
-      { id: 'one', area: 'A', steps: [['s', 'det', 'no/such/file.js'], ['t', 'judgment', 'scripts/build-brain.js']] },
+      { id: 'one', area: 'A', steps: [['s', 'det', 'no/such/file.js'], ['t', 'judgment', 'scripts/build-brainfab.js']] },
       { id: 'one', area: 'B', steps: [['u', 'weird']] },
     ],
   };

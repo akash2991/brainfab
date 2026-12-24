@@ -20,13 +20,13 @@
 // Prints shell exports: AGENT_NAME (`<TICKET-slug> (<persona>)`, the visible name), WORKTREE, COMPOSE_PROJECT_NAME and
 // HOST_PORT_<n>. Progress and tool output go to stderr, so stdout stays a list of exports.
 //
-// Ownership. The ledger (<git common dir>/brain-env-ledger.json) is written before the first side effect and records
+// Ownership. The ledger (<git common dir>/brainfab-env-ledger.json) is written before the first side effect and records
 // each one as it happens, so teardown can clean up a spawn that failed part-way. The worktree registration spawn made
 // carries a random mark (in git's administrative directory) that the ledger repeats: a registration at the same path
 // without it is not this environment's. The branch counts as spawn's only when the `add -b` that created it is proven
 // spawn's (the intent recorded before `add` grants nothing), and only while it continues the commit spawn last
 // recorded; a resume narrows that before it records a new commit. Teardown decides the branch once and records it;
-// an interrupted delete is resolved by whether the branch is still there, never tried again. The Compose reservation (~/.agent-brain/compose-claims.json) makes everything
+// an interrupted delete is resolved by whether the branch is still there, never tried again. The Compose reservation (~/.brainfab/compose-claims.json) makes everything
 // under the project name this environment's while it is held; spawn takes it only for an empty project, and both
 // commands refuse a project holding containers started outside this worktree.
 //
@@ -40,7 +40,7 @@
 // The remote branch is merge-pr.js's (P7). Anything else is left in place and named. A teardown that stops part-way
 // can be run again: whatever is already gone is skipped.
 //
-// Spawn and teardown each run whole under one lifecycle lock per repository (<git common dir>/brain-env-lifecycle.lock);
+// Spawn and teardown each run whole under one lifecycle lock per repository (<git common dir>/brainfab-env-lifecycle.lock);
 // the port-claim and Compose-reservation locks are taken inside it, never the other way round.
 
 const { execFileSync, spawnSync } = require('child_process');
@@ -50,12 +50,12 @@ const path = require('path');
 
 const NAME = /^[A-Z][A-Z0-9]*-\d+-[a-z0-9]+(-[a-z0-9]+)*$/;
 const PERSONA = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const FORBIDDEN_PARENTS = /(^|\/)(\.?herdr|\.claude|\.agents|\.gemini|\.pi|\.hermes|\.agent-brain)(\/|$)/;
+const FORBIDDEN_PARENTS = /(^|\/)(\.?herdr|\.claude|\.agents|\.gemini|\.pi|\.hermes|\.brainfab|\.agent-brain)(\/|$)/; // .agent-brain: the pre-5.0.0 name (FAC-102)
 
 function plan(name, mainCheckout) {
   if (!NAME.test(name)) throw new Error(`"${name}" is not <TICKET>-<slug>, for example ENG-123-login-form (DS2)`);
   const worktree = path.join(path.dirname(mainCheckout), name);
-  if (FORBIDDEN_PARENTS.test(worktree)) throw new Error(`${worktree} is inside a harness or brain directory (DS2)`);
+  if (FORBIDDEN_PARENTS.test(worktree)) throw new Error(`${worktree} is inside a harness or brainfab directory (DS2)`);
   return { name, branch: name, worktree, composeProject: name.toLowerCase() };
 }
 
@@ -91,9 +91,10 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
-// Strip any PATH directory holding the brain's branch-guard shim (FAC-49), identified by its marker rather than
+// Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
-const SHIM_MARKER = '# agent-brain-guard-shim';
+const SHIM_MARKER = '# brainfab-guard-shim';
+const LEGACY_SHIM_MARKER = '# agent-brain-guard-shim'; // migration (FAC-102): a 4.x shim, removed in 7.0.0
 function isGuardShimDir(dir) {
   for (const name of ['git', 'gh']) {
     try {
@@ -103,7 +104,8 @@ function isGuardShimDir(dir) {
       try {
         const buf = Buffer.alloc(256);
         const n = fs.readSync(fd, buf, 0, buf.length, 0);
-        if (buf.subarray(0, n).toString('utf8').includes(SHIM_MARKER)) return true;
+        const head = buf.subarray(0, n).toString('utf8');
+        if (head.includes(SHIM_MARKER) || head.includes(LEGACY_SHIM_MARKER)) return true;
       } finally { fs.closeSync(fd); }
     } catch { /* absent or unreadable */ }
   }
@@ -151,13 +153,22 @@ function repoKey(root) {
   return fs.realpathSync(path.resolve(root, git(['rev-parse', '--git-common-dir'], root)));
 }
 
+// migration (FAC-102): before 5.0.0 these files were brain-env-*. A repository whose ledger still has the old name keeps
+// both old names, so a 4.x checkout and a 5.x one read the same ledger and take the same lock. Removed in 7.0.0.
+function envFilePrefix(common) {
+  const current = path.join(common, 'brainfab-env-ledger.json');
+  return fs.existsSync(current) || !fs.existsSync(path.join(common, 'brain-env-ledger.json')) ? 'brainfab-env' : 'brain-env';
+}
+
 function ledgerFile(root) {
-  return path.join(path.resolve(root, git(['rev-parse', '--git-common-dir'], root)), 'brain-env-ledger.json');
+  const common = path.resolve(root, git(['rev-parse', '--git-common-dir'], root));
+  return path.join(common, `${envFilePrefix(common)}-ledger.json`);
 }
 
 // The one lock every spawn and teardown in this repository takes first.
 function lifecycleFile(root) {
-  return path.join(path.resolve(root, git(['rev-parse', '--git-common-dir'], root)), 'brain-env-lifecycle');
+  const common = path.resolve(root, git(['rev-parse', '--git-common-dir'], root));
+  return path.join(common, `${envFilePrefix(common)}-lifecycle`);
 }
 
 // A missing file is empty. A file that exists but does not parse is an error: treating it as empty would make every
@@ -177,8 +188,16 @@ function writeJson(file, value) {
 
 // Port claims are machine-wide (DS3): two repositories on this machine must not get the same host ports before their
 // containers start. The file lives in the user's home. Its shape is { "<repoKey>": { "<ENV-NAME>": [ports] } }.
+// migration (FAC-102): claims are shared with projects still on 4.x, so the pre-5.0.0 file is used while only it exists.
+function sharedClaims(name) {
+  const home = require('os').homedir();
+  const current = path.join(home, '.brainfab', name);
+  const legacy = path.join(home, '.agent-brain', name);
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
+}
+
 function claimFile() {
-  return path.join(require('os').homedir(), '.agent-brain', 'port-claims.json');
+  return sharedClaims('port-claims.json');
 }
 
 // Every port claimed by any entry other than this repository's entry for this environment. An entry in the older flat
@@ -298,7 +317,7 @@ function claimedPorts(repo, name) {
 // Compose project names are machine-wide in Docker, so their reservations are too: { "<project>": { repo, env, daemon } }.
 // While a reservation is held, everything Docker holds under that project name belongs to that environment (DS11).
 function composeClaimFile() {
-  return path.join(require('os').homedir(), '.agent-brain', 'compose-claims.json');
+  return sharedClaims('compose-claims.json');
 }
 
 function composeReservation(project) {
@@ -341,12 +360,20 @@ function adminDir(root, worktree) {
 // mid-checkout left proof; afterwards it is also written as a file in the registration and the lock is lifted.
 // A registration is this environment's only when its mark file or its lock reason carries the ledger's mark and, while
 // the directory exists, the checkout there points back to that same registration.
-const MARK = 'brain-env-mark';
-const LOCK_PREFIX = 'brain-env:';
+const MARK = 'brainfab-env-mark';
+const LOCK_PREFIX = 'brainfab-env:';
+// migration (FAC-102): a registration a 4.x spawn made carries these names. Removed in 7.0.0.
+const LEGACY_MARK = 'brain-env-mark';
+const LEGACY_LOCK_PREFIX = 'brain-env:';
 
 function markOf(admin) {
-  try { return fs.readFileSync(path.join(admin, MARK), 'utf8').trim(); } catch { return null; }
+  for (const name of [MARK, LEGACY_MARK]) {
+    try { return fs.readFileSync(path.join(admin, name), 'utf8').trim(); } catch { /* try the next name */ }
+  }
+  return null;
 }
+
+const lockedFor = (admin, mark) => [LOCK_PREFIX, LEGACY_LOCK_PREFIX].some(prefix => lockReasonOf(admin) === `${prefix}${mark}`);
 
 function lockReasonOf(admin) {
   try { return fs.readFileSync(path.join(admin, 'locked'), 'utf8').trim(); } catch { return null; }
@@ -359,7 +386,7 @@ function ownedRegistration(root, worktree, mark) {
   const admin = adminDir(root, worktree);
   if (!admin) return null;
   const byFile = Boolean(mark) && markOf(admin) === mark;
-  const byLock = Boolean(mark) && lockReasonOf(admin) === `${LOCK_PREFIX}${mark}`;
+  const byLock = Boolean(mark) && lockedFor(admin, mark);
   if (!byFile && !byLock) throw new Error(`the worktree registered at ${worktree} is not the one spawn made (no matching mark); leave it, or clean it up by hand`);
   if (fs.existsSync(worktree)) {
     let back;
@@ -398,7 +425,7 @@ function settleBranchIntent(root, ledger, name, worktree, branch) {
   const admin = adminDir(root, worktree);
   let proven = false;
   if (admin && pending.mark && pending.mark === entry.mark) {
-    const byMark = markOf(admin) === pending.mark || lockReasonOf(admin) === `${LOCK_PREFIX}${pending.mark}`;
+    const byMark = markOf(admin) === pending.mark || lockedFor(admin, pending.mark);
     let head = '';
     try { head = fs.readFileSync(path.join(admin, 'HEAD'), 'utf8').trim(); } catch { /* no HEAD: not proven */ }
     proven = byMark && head === `ref: refs/heads/${branch}`;
@@ -816,7 +843,7 @@ async function teardown(p, opts, root, owner, ledger) {
   //    read; then the reservation.
   if (reserved) {
     if (!resources.empty) {
-      const empty = fs.mkdtempSync(path.join(require('os').tmpdir(), 'brain-teardown-'));
+      const empty = fs.mkdtempSync(path.join(require('os').tmpdir(), 'brainfab-teardown-'));
       try {
         run('docker', ['compose', '-p', entry.composeProject, 'down', '--volumes', '--remove-orphans'], empty, process.env);
       } finally {

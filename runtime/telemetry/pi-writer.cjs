@@ -10,7 +10,7 @@ const SHUTDOWN_MS = 750;
 
 function writeJob({ event, now, store }, append = require('./core.cjs').append) {
   if (typeof store !== 'string' || !path.isAbsolute(store)) return false; // Never fall back to the child's default.
-  return append(event, { now, env: { AGENT_BRAIN_TELEMETRY_DIR: store } });
+  return append(event, { now, env: { BRAINFAB_TELEMETRY_DIR: store } });
 }
 
 // Only a plain Node executable is known to interpret the module passed to fork. Pi's

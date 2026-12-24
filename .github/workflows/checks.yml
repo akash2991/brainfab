@@ -22,7 +22,7 @@ jobs:
       - run: node scripts/validate-artifact-paths.js
       - run: node scripts/validate-commands.js
       - run: node scripts/validate-models.js
-      - name: Brain version and changelog
+      - name: Brainfab version and changelog
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             node scripts/validate-changelog.js --base "origin/${{ github.base_ref }}"
@@ -40,8 +40,8 @@ jobs:
           node --test scripts/validate-commands-test.js
           node --test scripts/validate-models-test.js
           node --test scripts/artifact-sync-test.js
-          node --test scripts/agent-brain-pull-test.js
-          node --test scripts/brain-version-test.js
+          node --test scripts/brainfab-pull-test.js
+          node --test scripts/brainfab-version-test.js
           node --test scripts/validate-agents-test.js
           node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js
           node --test scripts/flow-map-test.js
@@ -54,4 +54,4 @@ jobs:
         run: npm ci --prefix runtime/langfuse --ignore-scripts --no-audit --no-fund --legacy-peer-deps
       - name: Check tracing privacy, lineage, adapters and installer
         run: node --test scripts/langfuse-test.js scripts/langfuse-audit-test.js scripts/langfuse-runtime-*-test.js
-      - run: node scripts/build-brain.js
+      - run: node scripts/build-brainfab.js

@@ -1,15 +1,16 @@
 'use strict';
 // Spend and usage from Langfuse (Observations API v2). One fetch serves every
-// factory: rows are split by the projectName the brain's tracing stamps on them.
+// factory: rows are split by the projectName brainfab's tracing stamps on them.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DAY, startOfToday } = require('../util');
+const { userPath } = require('../../../scripts/lib/legacy-names');
 
 const WINDOW_DAYS = 14;
 
 function config() {
-  const file = process.env.CONSOLE_LANGFUSE_CONFIG || path.join(os.homedir(), '.config', 'agent-brain', 'langfuse.json');
+  const file = process.env.CONSOLE_LANGFUSE_CONFIG || userPath(path.join(os.homedir(), '.config', 'brainfab', 'langfuse.json'), path.join(os.homedir(), '.config', 'agent-brain', 'langfuse.json'));
   let c;
   try { c = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error(`no Langfuse credentials at ${file}`); }
   if (!c.publicKey || !c.secretKey || !c.baseUrl) throw new Error(`${file} needs publicKey, secretKey and baseUrl`);

@@ -10,6 +10,7 @@
 // loopback-only with its foreign-origin checks (server.js, prompt-api.js).
 const fs = require('node:fs');
 const path = require('node:path');
+const { userPath } = require('../../scripts/lib/legacy-names');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
@@ -174,13 +175,13 @@ function capture(config, scopedRoot, intake) {
   c.turns=c.turns||{}; c.topics=c.topics||{}; c.routes=c.routes||{};
   if(scopedRoot!==undefined && c.root!==scopedRoot) throw Error('No orchestrator conversation for this factory');
   const gaps = [], turns = [], sessions = {}, reportDigests = {};
-  const db = new DatabaseSync(path.join(c.root, '.agent-brain/orchestrator.db'), {readOnly:true});
+  const db = new DatabaseSync(path.join(c.root, '.brainfab/orchestrator.db'), {readOnly:true});
   try {
     if (db.prepare('select root from project').get()?.root !== c.root) throw Error('Project identity mismatch');
     const owner = db.prepare('select agent_session from owner').get()?.agent_session;
     const sources = orchestratorSources(c, owner);
     if (!sources.length) throw Error('No orchestrator transcript found');
-    if (intake?.watchTarget) intake.watchTarget(sources.map(s => s.file), path.join(c.root, '.agent-brain'));
+    if (intake?.watchTarget) intake.watchTarget(sources.map(s => s.file), path.dirname(userPath(path.join(c.root, '.brainfab', 'orchestrator.db'), path.join(c.root, '.agent-brain', 'orchestrator.db'))));
     for (const src of sources) {
       const owners = new Map(), seen = new Set();
       for (const e of readSource(src, c.root, gaps)) {

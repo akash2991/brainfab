@@ -22,7 +22,7 @@ function harness(options = {}) {
     begin: opts => ({ ...opts, harness: 'pi', traceId: hash(`trace:${++runs}`).slice(0, 32), rootSpanId: hash(`root:${runs}`).slice(0, 16),
       sessionId: opts.nativeSessionId, nativeSessionId: opts.nativeSessionId, runId: String(runs), startedAt: now, skillsInvoked: [], skillsLoaded: [] }),
     session: () => null, resolve: run => run, update: (run, patch) => ({ ...run, ...patch }),
-    captureBrainCommand: run => run,
+    captureBrainfabCommand: run => run,
     createToolLaunch(run) { return this.store.createLaunch(run, { multiUse: true }); },
     captureSkill: (run, event) => ({ ...run, skillsLoaded: event.success && event.toolName === 'read' ? ['test-driven-development'] : [] }),
     readState: key => states.get(key), writeState: (key, value) => states.set(key, value),
@@ -32,7 +32,7 @@ function harness(options = {}) {
   };
   const pi = { on: (name, handler) => { const list = handlers.get(name) || []; list.push(handler); handlers.set(name, list); },
     registerTool: tool => { pi.contextTool = tool; }, getThinkingLevel: () => 'low',
-    registerFlag: (name, config) => { assert.equal(name, 'brain-tracing'); assert.equal(config.default, false); },
+    registerFlag: (name, config) => { assert.equal(name, 'brainfab-tracing'); assert.equal(config.default, false); },
     getFlag: () => options.perRun ?? true };
   const ctx = { cwd: options.cwd || fs.realpathSync(os.tmpdir()), model: { id: 'test-model', provider: 'test-provider' }, thinkingLevel: 'low',
     isProjectTrusted: () => options.trusted !== false,
@@ -42,7 +42,7 @@ function harness(options = {}) {
   return { pi, flow, records, bindings, states, controller, emit, ctx, get runs() { return runs; }, get flushes() { return flushes; } };
 }
 
-const canary = 'sk-lf-BRAIN_SYNTHETIC_ONLY_PI_TEST password=NOT_REAL brain@example.invalid 000-00-0000';
+const canary = 'sk-lf-BRAINFAB_SYNTHETIC_ONLY_PI_TEST password=NOT_REAL brainfab@example.invalid 000-00-0000';
 
 test('Pi exports metadata/usage only; payloads and arguments never reach records/checkpoints', async () => {
   const h = harness();
@@ -72,7 +72,7 @@ test('Bash carries only an exact non-secret launch nonce; original command is no
   await h.emit('before_agent_start', { messageType: 'user', prompt: canary });
   const input = { command: `printf '%s' '${canary}'` };
   await h.emit('tool_call', { toolName: 'bash', input });
-  assert.ok(input.command.startsWith(`export BRAIN_TRACE_LAUNCH_ID='${h.bindings[0].nonce}'\n`));
+  assert.ok(input.command.startsWith(`export BRAINFAB_TRACE_LAUNCH_ID='${h.bindings[0].nonce}'\n`));
   assert.ok(input.command.endsWith(`printf '%s' '${canary}'`));
   assert.ok(!JSON.stringify([...h.states.values(), ...h.bindings]).includes(canary));
 });
@@ -151,15 +151,15 @@ test('reasoning counts never create negative output usage', () => {
 });
 
 function project(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-pi-policy-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-pi-policy-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, '.git'));
   return root;
 }
 function marker(root, declaration = { schema: 1, enabled: true, captureMode: 'metadata-only' }) {
-  const file = path.join(root, '.agent-brain/tracing.json');
-  fs.mkdirSync(path.join(root, '.agent-brain/observability'), { recursive: true });
-  fs.writeFileSync(path.join(root, '.agent-brain/observability/pi.js'), '// never executed by injected flow');
+  const file = path.join(root, '.brainfab/tracing.json');
+  fs.mkdirSync(path.join(root, '.brainfab/observability'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.brainfab/observability/pi.js'), '// never executed by injected flow');
   fs.writeFileSync(file, typeof declaration === 'string' ? declaration : JSON.stringify(declaration));
   return file;
 }
@@ -235,7 +235,7 @@ test('direct controller honors global kill switches and native trust, with marke
   const root = project(t);
   for (const declared of [false, true]) {
     if (declared) marker(root);
-    for (const name of ['BRAIN_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
+    for (const name of ['BRAINFAB_TRACING_ENABLED', 'LANGFUSE_TRACING_ENABLED']) {
       const original = process.env[name];
       try {
         for (const value of ['false', '0', 'FALSE']) {

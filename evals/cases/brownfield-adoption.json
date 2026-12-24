@@ -34,7 +34,7 @@
     {
       "id": 1,
       "kind": "dialogue",
-      "prompt": "The brain was injected into a repo with three services and no docs. What do we do first?",
+      "prompt": "Brainfab was injected into a repo with three services and no docs. What do we do first?",
       "expected_output": "An adoption plan: service inventory, service docs created, as-is HLD/LLD/schema per service with unknowns marked, baseline verification recorded, a conformance table and a boundaries verdict, then a top-down roadmap: contracts first, service boundaries, a backend-driven client one API at a time, the inside of each service, and a final docs pass; no PRD",
       "expectations": [
         "Documents the current state before proposing refactors",

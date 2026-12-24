@@ -1,6 +1,6 @@
-# agent-brain
+# brainfab
 
-This repository is where the brain is built: the personas in `agents/`, the skills in `skills/`, the conventions as skills with rule ids, the shared references in `references/`, the document templates in `templates/`, and the checks and evals that keep them honest. Agents working here maintain those assets. They do not run under the organization the brain ships; that is `project/AGENTS.md`, and its way of working and coding conventions are not rules for this repository.
+This repository is where brainfab is built: the personas in `agents/`, the skills in `skills/`, the conventions as skills with rule ids, the shared references in `references/`, the document templates in `templates/`, and the checks and evals that keep them honest. Agents working here maintain those assets. They do not run under the organization brainfab ships; that is `project/AGENTS.md`, and its way of working and coding conventions are not rules for this repository.
 
 For owner-facing progress and final replies in this repository, follow only [Owner-facing updates](project/AGENTS.md#owner-facing-updates) from the project instructions; the rest of that file does not govern this repository.
 
@@ -15,13 +15,13 @@ agents/          personas, one file per role (docs/persona-anatomy.md)
 skills/          the flat skill dump (docs/skill-anatomy.md)
 references/      shared checklists and the way-of-working contracts
 templates/       documents a project fills in under docs/: ARCHITECTURE, PRD, HLD, LLD, LEARNINGS, ...
-manifest.json    which skills and personas make up the brain
-package.json     the brain's version (`version`) and the list of what a project receives (`files`)
-CHANGELOG.md     one section per brain version, newest first
-scripts/         validators, the eval runner, and build-brain.js
+manifest.json    which skills and personas make up brainfab
+package.json     brainfab's version (`version`) and the list of what a project receives (`files`)
+CHANGELOG.md     one section per brainfab version, newest first
+scripts/         validators, the eval runner, and build-brainfab.js
 infra/           source-only, never installed: dev-machines/ (Terraform, scripts, and policy for the EC2 machines developers work on)
 console/         source-only, never installed: the megafactory's page over every registered factory (console/README.md)
-.claude/commands/ .gemini/commands/ commands/ .pi/prompts/   slash commands: /brain, /brain-status, /orchestrator (plus the upstream set in the first three)
+.claude/commands/ .gemini/commands/ commands/ .pi/prompts/   slash commands: /brainfab, /brainfab-status, /orchestrator (plus the upstream set in the first three)
 evals/           trigger and routing evals; every skill needs a case
 docs/            anatomies and per-tool setup guides
 ```
@@ -37,9 +37,9 @@ docs/            anatomies and per-tool setup guides
 | Models and the artifact map are config, never prose | `node scripts/validate-models.js` |
 | Artifacts due for a sync on this branch (`documentation` W12) | `node skills/documentation/scripts/artifact-sync.js due` |
 | Trigger and routing evals | `node scripts/run-evals.js --min-rank1 80` |
-| Brain version and changelog | `node scripts/validate-changelog.js --base origin/main` |
-| Assemble the brain from `manifest.json` | `node scripts/build-brain.js` → `build/` |
-| Register and prove the telemetry hooks for an agent harness (`runtime/telemetry/README.md`) | `node scripts/agent-brain.js onboard [<harness>]` |
+| Brainfab version and changelog | `node scripts/validate-changelog.js --base origin/main` |
+| Assemble brainfab from `manifest.json` | `node scripts/build-brainfab.js` → `build/` |
+| Register and prove the telemetry hooks for an agent harness (`runtime/telemetry/README.md`) | `node scripts/brainfab.js onboard [<harness>]` |
 | Console (the megafactory's page) | `node console/bin/console.js serve`; tests: `node --test console/test/*-test.js` |
 | Flow map (which flows are code, agent, or mixed): edit `docs/flow-map.json`, then | `node scripts/build-flow-map.js` → `docs/flow-map.html` |
 
@@ -51,23 +51,23 @@ When gathering context from a document that describes code, check this checkout 
 
 ## Versioning and changelog
 
-The brain has one version: `version` in `package.json`, semver `X.Y.Z`. It is what a project's `.agent-brain/install-state.json` records and what `agent-brain status` compares, so a project can see how far behind it is and read what changed. `plugin.json` and the `0.6.x` tags are the upstream plugin's version, not the brain's.
+Brainfab has one version: `version` in `package.json`, semver `X.Y.Z`. It is what a project's `.brainfab/install-state.json` records and what `brainfab status` compares, so a project can see how far behind it is and read what changed. `plugin.json` and the `0.6.x` tags are the upstream plugin's version, not brainfab's.
 
 Every change to something a project receives (anything `package.json` `files` lists) moves the version one step and adds that version's section to `CHANGELOG.md`, in the same PR. A change to nothing a project receives (docs, evals, validators, `infra/`) needs neither.
 
 | Step | When | Examples |
 |---|---|---|
 | Major | a project must act after pulling, or something it relied on is gone | a skill, persona, or rule removed or renumbered; the installed layout moved; a `pull` flag removed or its meaning changed |
-| Minor | something is added and nothing a project relied on changes | a new skill, persona, rule, command, template, or `agent-brain` option |
+| Minor | something is added and nothing a project relied on changes | a new skill, persona, rule, command, template, or `brainfab` option |
 | Patch | the same things, working better | rewording, a fixed script, a corrected reference |
 
 A changelog section is `## X.Y.Z - YYYY-MM-DD`, then entries under `### Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. An entry is `- <ticket> — <what changed, for an agent or a person in a project>`: name the skill, rule id, or command, and for a major say what the project must do. Released sections are not rewritten.
 
-`node scripts/validate-changelog.js --base origin/main` enforces this, and CI runs it on every PR: the step, the section, and that the changelog is append-only: untouched when the version does not step, and exactly one new section above `main`'s, which stay as they are, when it does. When `main` moves to the version a branch claimed, or past the one it is on, merge `main` and step again. After the merge, the merging agent tags the merge commit so a project can pin it: `git tag brain-vX.Y.Z <merge-commit> && git push origin brain-vX.Y.Z`.
+`node scripts/validate-changelog.js --base origin/main` enforces this, and CI runs it on every PR: the step, the section, and that the changelog is append-only: untouched when the version does not step, and exactly one new section above `main`'s, which stay as they are, when it does. When `main` moves to the version a branch claimed, or past the one it is on, merge `main` and step again. After the merge, the merging agent tags the merge commit so a project can pin it: `git tag brainfab-vX.Y.Z <merge-commit> && git push origin brainfab-vX.Y.Z`.
 
 ## Mandatory double-pass PR review
 
-This gate applies to the brain repository itself, not automatically to projects consuming it. Changes here can propagate to every repository that installs or updates from the brain, so every change—including documentation and instruction changes—must follow this workflow:
+This gate applies to brainfab repository itself, not automatically to projects consuming it. Changes here can propagate to every repository that installs or updates from brainfab, so every change—including documentation and instruction changes—must follow this workflow:
 
 1. **Raise the PR.** The authoring agent opens a PR with the changes and verification evidence.
 2. **Two independent review passes.** Two separate, fresh agent instances review the same PR revision independently: one for each entry under `independent` in [models.json](models.json), on its harness, model, and effort. Neither reviewer is the author, and neither receives the other's findings before submitting its own. Each submits its findings on the PR, including an explicit no-findings result when applicable.

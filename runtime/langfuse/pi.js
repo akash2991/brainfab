@@ -91,11 +91,11 @@ function createController(pi, options = {}) {
   // Pi 1.3 parses registered boolean flags separately from resource discovery.
   // Only this deliberate per-process switch permits a marker-absent target;
   // neither registering the extension nor a lineage nonce grants consent.
-  pi.registerFlag?.('brain-tracing', {
+  pi.registerFlag?.('brainfab-tracing', {
     description: 'Opt this Pi run into metadata-only tracing when no project declaration exists; refusal and trust/kill switches still win.',
     type: 'boolean', default: false
   });
-  const allowed = ctx => isTracingAllowed(ctx, { enabled: options.enabled !== false, perRun: pi.getFlag?.('brain-tracing') === true });
+  const allowed = ctx => isTracingAllowed(ctx, { enabled: options.enabled !== false, perRun: pi.getFlag?.('brainfab-tracing') === true });
   const roots = new Map();
   const tools = new Map();
   const clock = options.clock || Date.now;
@@ -190,18 +190,18 @@ function createController(pi, options = {}) {
     return true;
   }
   const optionalPersona = (value, cwd) => optionalLabel(value) && flow.knownPersona?.(cwd, value) ? value : undefined;
-  const setStatus = text => { if (lastContext?.hasUI) lastContext.ui.setStatus('brain-tracing', text); };
+  const setStatus = text => { if (lastContext?.hasUI) lastContext.ui.setStatus('brainfab-tracing', text); };
   const observe = (event, handler) => pi.on(event, async (data, ctx) => {
     if (ctx) lastContext = ctx;
     if (!allowed(ctx || lastContext)) {
-      if (event === 'session_start') setStatus('brain tracing: off');
+      if (event === 'session_start') setStatus('brainfab tracing: off');
       if (event === 'session_shutdown') cleanup();
       return undefined;
     }
     try { return await handler(data, ctx); }
     catch {
       try { flow?.writeState('health', { ...(flow.readState('health') || {}), captureFailureObserved: true }); } catch {}
-      setStatus(`brain tracing: ${mode()}; telemetry unavailable`); return undefined;
+      setStatus(`brainfab tracing: ${mode()}; telemetry unavailable`); return undefined;
     }
   });
   const ensure = ctx => {
@@ -269,8 +269,8 @@ function createController(pi, options = {}) {
       agentName: optionalLabel(process.env.PI_SUBAGENT_NAME),
       ...(previous?.ticketSource === 'explicit' ? { ticketId: previous.ticketId } : {}),
       requestedModel: ctx.model?.id, requestedEffort: effort(ctx) });
-    if (rawInput) run = flow.captureBrainCommand(run, { text: rawInput, cwd: ctx.cwd });
-    else if (typeof data(event, 'prompt') === 'string') run = flow.captureBrainCommand(run, { text: data(event, 'prompt'), cwd: ctx.cwd });
+    if (rawInput) run = flow.captureBrainfabCommand(run, { text: rawInput, cwd: ctx.cwd });
+    else if (typeof data(event, 'prompt') === 'string') run = flow.captureBrainfabCommand(run, { text: data(event, 'prompt'), cwd: ctx.cwd });
     const requestedSkill = /^\/skill:([a-z][a-z0-9-]{0,79})(?:\s|$)/.exec(rawInput || '')?.[1];
     const expandedSkill = typeof data(event, 'prompt') === 'string' ? /^<skill name="([a-z][a-z0-9-]{0,79})" location="/.exec(data(event, 'prompt'))?.[1] : null;
     if (requestedSkill && expandedSkill === requestedSkill) run = flow.captureSkill(run, { toolName: 'Skill', input: { skill: requestedSkill }, invoked: true, success: true, cwd: ctx.cwd });
@@ -320,7 +320,7 @@ function createController(pi, options = {}) {
     flow.acknowledgeSession?.(nativeId(ctx));
     // Consume startup lineage in this adapter. Only a freshly bound tool call
     // may propagate another nonce; descendants must not reuse a grandparent's.
-    if (!options.flow) delete process.env.BRAIN_TRACE_LAUNCH_ID;
+    if (!options.flow) delete process.env.BRAINFAB_TRACE_LAUNCH_ID;
     if (flow.readObservation && !roots.size) {
       // No transcript replay. Retry only captures named by our private metadata
       // index, with their original owner, grant and revision after restart.
@@ -338,7 +338,7 @@ function createController(pi, options = {}) {
         handoff(key, session);
       }
     }
-    setStatus(`brain tracing: ${mode()}`);
+    setStatus(`brainfab tracing: ${mode()}`);
     return true;
   };
   observe('session_start', (_event, ctx) => { start(ctx); });
@@ -425,7 +425,7 @@ function createController(pi, options = {}) {
         capabilityBudgetExceeded = true;
         try { flow.writeState('health', { ...(flow.readState('health') || {}), piCapabilityBudgetExceeded: true }); } catch {}
       }
-      event.input.command = `export BRAIN_TRACE_LAUNCH_ID='${binding.nonce}'\n${event.input.command}`;
+      event.input.command = `export BRAINFAB_TRACE_LAUNCH_ID='${binding.nonce}'\n${event.input.command}`;
     }
     // execution_start precedes tool_call in Pi 1.3. Save the later execution
     // arguments separately without confusing them with model-issued arguments.
@@ -542,10 +542,10 @@ function createController(pi, options = {}) {
     } catch (error) { captureError = error; }
     finally { delivery = await flow.flush({ timeoutMs: 2500 }); }
     if (captureError) throw captureError;
-    setStatus(state.pending.size ? `brain tracing: ${mode()}; awaiting child`
-      : delivery?.accepted > 0 ? `brain tracing: ${mode()}; transport accepted (not ingestion verified)`
-        : ['state_unavailable', 'invalid_outbox', 'failure'].includes(delivery?.status) ? `brain tracing: ${mode()}; telemetry unavailable`
-          : `brain tracing: ${mode()}; no acknowledged export`);
+    setStatus(state.pending.size ? `brainfab tracing: ${mode()}; awaiting child`
+      : delivery?.accepted > 0 ? `brainfab tracing: ${mode()}; transport accepted (not ingestion verified)`
+        : ['state_unavailable', 'invalid_outbox', 'failure'].includes(delivery?.status) ? `brainfab tracing: ${mode()}; telemetry unavailable`
+          : `brainfab tracing: ${mode()}; no acknowledged export`);
   });
   for (const eventName of ['session_compact', 'session_compact_failed', 'session_tree']) {
     observe(eventName, event => {
@@ -585,26 +585,26 @@ function createController(pi, options = {}) {
     mintedCapabilities.clear(); capabilityBudgetExceeded = false;
     active = undefined; rawInput = undefined; inputCapture = undefined;
     flow = undefined;
-    const guard = Symbol.for('agent-brain.observability.controller');
+    const guard = Symbol.for('brainfab.observability.controller');
     if (globalThis[guard]?.owner === roots) delete globalThis[guard];
   }
 
   const contextTool = {
-    name: 'brain_context', label: 'Brain context',
-    description: 'Set or query the active brain persona and ticket for this session. Only non-secret identifiers; never include task content or credentials.',
+    name: 'brainfab_context', label: 'Brainfab context',
+    description: 'Set or query the active brainfab persona and ticket for this session. Only non-secret identifiers; never include task content or credentials.',
     parameters: { type: 'object', properties: { persona: { type: 'string' }, ticketId: { type: 'string' } }, additionalProperties: false },
     execute: async (_id, args, _signal, _onUpdate, ctx) => {
-      if (!allowed(ctx)) return { content: [{ type: 'text', text: 'Brain tracing is disabled or requires project trust.' }], details: undefined };
+      if (!allowed(ctx)) return { content: [{ type: 'text', text: 'Brainfab tracing is disabled or requires project trust.' }], details: undefined };
       lastContext = ctx;
       ensure(ctx);
       const state = current() || begin(ctx);
       state.run = flow.resolve(state.run) || state.run;
       const persona = args.persona || state.run.persona || 'unknown';
       if (!/^[a-z][a-z0-9-]{0,79}$/.test(persona) || (args.ticketId && !/^[A-Z][A-Z0-9]{1,15}-[1-9]\d*$/.test(args.ticketId))) {
-        return { content: [{ type: 'text', text: 'Invalid non-secret brain context identifiers.' }], details: undefined, isError: true };
+        return { content: [{ type: 'text', text: 'Invalid non-secret brainfab context identifiers.' }], details: undefined, isError: true };
       }
-      if (args.persona && flow.knownPersona && !flow.knownPersona(ctx.cwd, args.persona)) return { content: [{ type: 'text', text: 'Persona was not found in the installed brain; it was not attributed.' }], details: undefined, isError: true };
-      if (args.persona || args.ticketId) state.run = flow.captureBrainCommand(state.run, { commandName: 'brain', commandArgs: `${persona}${args.ticketId ? ` --ticket ${args.ticketId}` : ''}`, cwd: ctx.cwd });
+      if (args.persona && flow.knownPersona && !flow.knownPersona(ctx.cwd, args.persona)) return { content: [{ type: 'text', text: 'Persona was not found in the installed brainfab; it was not attributed.' }], details: undefined, isError: true };
+      if (args.persona || args.ticketId) state.run = flow.captureBrainfabCommand(state.run, { commandName: 'brainfab', commandArgs: `${persona}${args.ticketId ? ` --ticket ${args.ticketId}` : ''}`, cwd: ctx.cwd });
       const result = { persona: state.run.persona || 'UNKNOWN', ticketId: state.run.ticketId || 'UNKNOWN', ticketSource: state.run.ticketSource || 'unknown',
         runtimeName: state.run.runtimeName, agentName: state.run.agentName, project: state.run.projectName, projectId: state.run.projectId,
         nativeSessionId: state.run.nativeSessionId, sessionId: flow.resolve(state.run)?.sessionId || 'UNKNOWN', ancestryPending: !flow.resolve(state.run),
@@ -613,12 +613,12 @@ function createController(pi, options = {}) {
       return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
     }
   };
-  if (pi.registerTool && !globalThis[Symbol.for('agent-brain.observability.context-tool-proxy')]) pi.registerTool(contextTool);
+  if (pi.registerTool && !globalThis[Symbol.for('brainfab.observability.context-tool-proxy')]) pi.registerTool(contextTool);
   return { start, getFlow: () => flow, getRoots: () => roots, getContextTool: () => contextTool };
 }
 
-module.exports = function brainObservability(pi) {
-  const guard = Symbol.for('agent-brain.observability.controller');
+module.exports = function brainfabObservability(pi) {
+  const guard = Symbol.for('brainfab.observability.controller');
   if (globalThis[guard]) return globalThis[guard].controller;
   const controller = createController(pi);
   globalThis[guard] = { controller, owner: controller.getRoots() };

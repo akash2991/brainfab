@@ -7,13 +7,13 @@ const {capture,ownerText,maskCredentials}=require('../lib/orchestrator'),{subscr
 function fixture(t){
   const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'bf-orch-'))),old=process.env.HOME;process.env.HOME=home;t.after(()=>{process.env.HOME=old;fs.rmSync(home,{recursive:true,force:true});});
   const root=path.join(home,'project'),pi='00000000-0000-4000-9000-000000000001',piDir=path.join(home,'.pi/agent/sessions','--'+root.split('/').filter(Boolean).join('-')+'--'),cDir=path.join(home,'.claude/projects',root.replace(/[^A-Za-z0-9]/g,'-'));
-  for(const d of [piDir,cDir,path.join(root,'.agent-brain')])fs.mkdirSync(d,{recursive:true});
+  for(const d of [piDir,cDir,path.join(root,'.brainfab')])fs.mkdirSync(d,{recursive:true});
   const piFile=path.join(piDir,'2026-12-13_'+pi+'.jsonl');let piLast=null;fs.writeFileSync(piFile,JSON.stringify({type:'session',id:pi,cwd:root})+'\n');
   const piAdd=(role,content,at)=>{const id=crypto.randomBytes(4).toString('hex');fs.appendFileSync(piFile,JSON.stringify({type:'message',id,parentId:piLast,timestamp:at,message:{role,content}})+'\n');piLast=id;return id;};
-  const db=new DatabaseSync(path.join(root,'.agent-brain/orchestrator.db'));db.exec('create table project(root);create table owner(agent_session);create table decisions(id);');db.prepare('insert into project values(?)').run(root);db.prepare('insert into owner values(?)').run(piFile);db.close();
+  const db=new DatabaseSync(path.join(root,'.brainfab/orchestrator.db'));db.exec('create table project(root);create table owner(agent_session);create table decisions(id);');db.prepare('insert into project values(?)').run(root);db.prepare('insert into owner values(?)').run(piFile);db.close();
   const config=path.join(home,'manifest.json');fs.writeFileSync(config,JSON.stringify({root,parent:pi,turns:{},routes:{},topics:{}}),{mode:0o600});
   const claude=(id)=>{const file=path.join(cDir,id+'.jsonl');let last=null;fs.writeFileSync(file,'');return {file,add:(type,content,extra={})=>{const uuid=crypto.randomUUID();fs.appendFileSync(file,JSON.stringify({type,uuid,parentUuid:last,sessionId:id,cwd:root,timestamp:extra.at||new Date().toISOString(),message:{role:type,content},...extra})+'\n');last=uuid;return uuid;},raw:r=>fs.appendFileSync(file,JSON.stringify(r)+'\n')};};
-  const setOwner=v=>{const d=new DatabaseSync(path.join(root,'.agent-brain/orchestrator.db'));d.prepare('update owner set agent_session=?').run(v);d.close();};
+  const setOwner=v=>{const d=new DatabaseSync(path.join(root,'.brainfab/orchestrator.db'));d.prepare('update owner set agent_session=?').run(v);d.close();};
   return {root,config,pi,piAdd,claude,setOwner};
 }
 const start=(c,command='node skills/orchestrator/scripts/orchestrator.js start',ok=true,extra={})=>{const id='toolu_'+crypto.randomBytes(6).toString('hex');c.add('assistant',[{type:'tool_use',id,name:'Bash',input:{command}}],extra);c.add('user',[{type:'tool_result',tool_use_id:id,content:ok?'owner':'refused',is_error:!ok}],extra);};
@@ -68,7 +68,7 @@ test('a prompt arriving in the live session, or a new orchestrator session takin
 });
 
 test('the owner text drops harness wrappers, and masking touches only the credential',()=>{
-  assert.equal(ownerText('<command-message>brain</command-message>\n<command-name>/brain</command-name>\n<command-args>web-engineer go</command-args>'),'/brain web-engineer go');
+  assert.equal(ownerText('<command-message>brainfab</command-message>\n<command-name>/brainfab</command-name>\n<command-args>web-engineer go</command-args>'),'/brainfab web-engineer go');
   assert.equal(ownerText('<pasted_content id="1">the brief</pasted_content id="1">\n<system-reminder>x</system-reminder>'),'the brief');
   assert.equal(maskCredentials('use Bearer abcdefghijklmnopqrstuvwx then continue'),'use Bearer [masked] then continue');
   assert.equal(maskCredentials('see https://example.invalid/a and /opt/app/.env'),'see https://example.invalid/a and /opt/app/.env');
@@ -112,7 +112,7 @@ test('a factory that is not the manifest project says so instead of blaming its 
 });
 
 test('a Pi skill command shows as typed, and masking stays bounded and local',()=>{
-  assert.equal(ownerText('<skill name="brain" location="/x/skills/brain/SKILL.md">\nReferences are relative to /x.\n\n# Brain\nlong body\n</skill>\n\nweb-engineer go'),'/skill:brain web-engineer go');
+  assert.equal(ownerText('<skill name="brainfab" location="/x/skills/brainfab/SKILL.md">\nReferences are relative to /x.\n\n# Brainfab\nlong body\n</skill>\n\nweb-engineer go'),'/skill:brainfab web-engineer go');
   assert.equal(ownerText('<skill name="plan" location="/x/SKILL.md">body</skill>'),'/skill:plan');
   assert.equal(maskCredentials('it starts with -----BEGIN OPENSSH PRIVATE KEY----- and then the explanation continues'),'it starts with -----BEGIN OPENSSH PRIVATE KEY----- and then the explanation continues');
   assert.equal(maskCredentials('-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAabcdefghijklmnop\nqrstuvwxyz0123456789ABCDEFGH\nrest of my note'),'-----BEGIN RSA PRIVATE KEY-----\n[masked]\nrest of my note');

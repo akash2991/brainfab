@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath } = require('./install-paths');
-const { readBrainVersion, changelogErrors } = require('./brain-version');
+const { readBrainfabVersion, changelogErrors } = require('./brainfab-version');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -70,9 +70,9 @@ function validateSourceTree(root, relRoot) {
   }
 }
 
-function brainCommandFiles(root, dir) {
+function brainfabCommandFiles(root, dir) {
   const ext = dir.endsWith('commands') && !dir.startsWith('.claude') ? 'toml' : 'md';
-  return fs.readdirSync(path.join(root, dir)).filter(f => new RegExp(`^(brain|brain-status|orchestrator)\\.${ext}$`).test(f));
+  return fs.readdirSync(path.join(root, dir)).filter(f => new RegExp(`^(brainfab|brainfab-status|orchestrator)\\.${ext}$`).test(f));
 }
 
 function splitFrontmatter(text) {
@@ -83,7 +83,7 @@ function splitFrontmatter(text) {
   return { frontmatter: match[0], body: text.slice(match[0].length) };
 }
 
-function buildBrain(options = {}) {
+function buildBrainfab(options = {}) {
   const root = canonicalPath(options.root || DEFAULT_ROOT);
   const requestedOut = path.resolve(options.out || path.join(root, 'build'));
   assertSafeOutput(root, requestedOut);
@@ -113,11 +113,11 @@ function buildBrain(options = {}) {
   validateSourceTree(root, 'runtime/telemetry');
   for (const rel of ['AGENTS.md', 'SOUL.md', '.env.example', 'models.json', 'CHANGELOG.md']) validateManagedRelPath(rel, 'source path');
   for (const dir of ['.claude/commands', '.gemini/commands', 'commands', '.pi/prompts', '.codex/prompts']) {
-    for (const f of brainCommandFiles(root, dir)) validateManagedRelPath(`${dir}/${f}`, 'source path');
+    for (const f of brainfabCommandFiles(root, dir)) validateManagedRelPath(`${dir}/${f}`, 'source path');
   }
 
   // A bundle without a version and a changelog that agrees with it cannot report drift.
-  const version = readBrainVersion(root);
+  const version = readBrainfabVersion(root);
   const changelogPath = path.join(root, 'CHANGELOG.md');
   if (!fs.existsSync(changelogPath)) throw new Error(`missing ${changelogPath}`);
   const changelogProblems = changelogErrors(fs.readFileSync(changelogPath, 'utf8'), version);
@@ -149,17 +149,17 @@ function buildBrain(options = {}) {
   copy(changelogPath, path.join(out, 'CHANGELOG.md'));
   const skillList = skills.map(s => `- \`skills/${s}/SKILL.md\``).join('\n');
   const org = fs.readFileSync(path.join(root, 'project', 'AGENTS.md'), 'utf8')
-    .replace(/^<!-- brain:skills.*$/m, skillList);
+    .replace(/^<!-- brainfab:skills.*$/m, skillList);
   fs.writeFileSync(path.join(out, 'AGENTS.md'), org);
 
   for (const dir of ['.claude/commands', '.gemini/commands', 'commands', '.pi/prompts', '.codex/prompts']) {
-    for (const f of brainCommandFiles(root, dir)) {
+    for (const f of brainfabCommandFiles(root, dir)) {
       copy(path.join(root, dir, f), path.join(out, dir, f));
     }
   }
-  fs.writeFileSync(path.join(out, 'README.md'), `# Brain ${version}\n\nBuilt from manifest.json: ${skills.length} skills, ${personas.length} personas.\n\nInstall into a project with:\n\n\`\`\`sh\nnpx --yes --package=github:akash2991/brainfab#main agent-brain pull\n\`\`\`\n\nThis README describes the generated bundle and is not installed into consumer repositories.\n`);
+  fs.writeFileSync(path.join(out, 'README.md'), `# Brainfab ${version}\n\nBuilt from manifest.json: ${skills.length} skills, ${personas.length} personas.\n\nInstall into a project with:\n\n\`\`\`sh\nnpx --yes --package=github:akash2991/brainfab#main brainfab pull\n\`\`\`\n\nThis README describes the generated bundle and is not installed into consumer repositories.\n`);
 
   return { out, version, skills: skills.length, personas: personas.length };
 }
 
-module.exports = { buildBrain, assertSafeOutput, splitFrontmatter };
+module.exports = { buildBrainfab, assertSafeOutput, splitFrontmatter };

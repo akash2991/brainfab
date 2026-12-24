@@ -257,12 +257,12 @@ test('the registered Claude command blocks (exit 2) when the guard file is missi
   const project = tmpDir('claude-cmd');
   const run = () => spawnSync('sh', ['-c', CLAUDE_GUARD_COMMAND], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' } }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
   assert.equal(run().status, 2, 'a missing guard must block');
-  fs.mkdirSync(path.join(project, '.agent-brain/guard'), { recursive: true });
-  for (const f of ['guard.cjs', 'claude-hook.cjs', 'pi.cjs']) fs.copyFileSync(path.join(ROOT, 'runtime/guard', f), path.join(project, '.agent-brain/guard', f));
+  fs.mkdirSync(path.join(project, '.brainfab/guard'), { recursive: true });
+  for (const f of ['guard.cjs', 'claude-hook.cjs', 'pi.cjs']) fs.copyFileSync(path.join(ROOT, 'runtime/guard', f), path.join(project, '.brainfab/guard', f));
   const ok = run();
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(ok.stdout, '');
-  fs.writeFileSync(path.join(project, '.agent-brain/guard/guard.cjs'), 'throw new Error("broken")');
+  fs.writeFileSync(path.join(project, '.brainfab/guard/guard.cjs'), 'throw new Error("broken")');
   assert.equal(run().status, 2, 'a crashing guard must block');
 });
 
@@ -278,11 +278,11 @@ test('the Pi extension blocks a refused bash call and ignores other tools', () =
 });
 
 test('registration keeps every other setting, replaces an old guard entry in place, and is idempotent', () => {
-  const langfuse = { type: 'command', command: 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"', timeout: 8 };
+  const langfuse = { type: 'command', command: 'node "$HOME/.cache/brainfab/bootstrap/bootstrap-claude.cjs"', timeout: 8 };
   const own = { type: 'command', command: 'node my-hook.js' };
   const vendored = { type: 'command', command: 'node ./vendor/runtime/guard/claude-hook.cjs' };
   // A project command that runs the guard and then something of its own is the project's, not this installer's.
-  const audited = { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.agent-brain/guard/claude-hook.cjs" && node audit.cjs' };
+  const audited = { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.brainfab/guard/claude-hook.cjs" && node audit.cjs' };
   const current = {
     claude: { enabledPlugins: { x: true }, hooks: { SessionStart: [{ hooks: [langfuse] }], PreToolUse: [
       { matcher: '^(?:Agent|Task|Skill)$', hooks: [langfuse] },
@@ -290,7 +290,7 @@ test('registration keeps every other setting, replaces an old guard entry in pla
       { matcher: 'Edit', hooks: [own] },
       { matcher: 'Bash', hooks: [vendored, audited] },
     ] } },
-    pi: { packages: ['npm:x'], extensions: ['../.agent-brain/observability/pi.js', PI_GUARD_EXTENSION, 'mine.ts', PI_GUARD_EXTENSION, './vendor/runtime/guard/pi.cjs'] },
+    pi: { packages: ['npm:x'], extensions: ['../.brainfab/observability/pi.js', PI_GUARD_EXTENSION, 'mine.ts', PI_GUARD_EXTENSION, './vendor/runtime/guard/pi.cjs'] },
   };
   const next = withGuard(current);
   assert.deepEqual(next.claude.enabledPlugins, { x: true });
@@ -303,7 +303,7 @@ test('registration keeps every other setting, replaces an old guard entry in pla
     // A file of the same name somewhere else is the project's own hook and stays.
     { matcher: 'Bash', hooks: [vendored, audited] },
   ]);
-  assert.deepEqual(next.pi, { packages: ['npm:x'], extensions: ['../.agent-brain/observability/pi.js', PI_GUARD_EXTENSION, 'mine.ts', './vendor/runtime/guard/pi.cjs'] });
+  assert.deepEqual(next.pi, { packages: ['npm:x'], extensions: ['../.brainfab/observability/pi.js', PI_GUARD_EXTENSION, 'mine.ts', './vendor/runtime/guard/pi.cjs'] });
   assert.deepEqual(withGuard(next), next, 'a second registration changes nothing');
   assert.deepEqual(withGuard({ claude: {}, pi: {} }), {
     claude: { hooks: { PreToolUse: [{ matcher: CLAUDE_GUARD_MATCHER, hooks: [{ type: 'command', command: CLAUDE_GUARD_COMMAND, timeout: 10 }] }] } },
@@ -352,13 +352,13 @@ test('Antigravity hook denies guarded commands, denies malformed/missing-command
   // A broken guard.cjs or missing agy-hook.cjs fails closed with a valid deny JSON at exit 0 via AGY_GUARD_COMMAND.
   const project = tmpDir('agy-failclosed');
   fs.mkdirSync(path.join(project, '.agents'), { recursive: true });
-  fs.mkdirSync(path.join(project, '.agent-brain/guard'), { recursive: true });
-  fs.copyFileSync(hook, path.join(project, '.agent-brain/guard/agy-hook.cjs'));
-  fs.writeFileSync(path.join(project, '.agent-brain/guard/guard.cjs'), 'throw new Error("broken")');
+  fs.mkdirSync(path.join(project, '.brainfab/guard'), { recursive: true });
+  fs.copyFileSync(hook, path.join(project, '.brainfab/guard/agy-hook.cjs'));
+  fs.writeFileSync(path.join(project, '.brainfab/guard/guard.cjs'), 'throw new Error("broken")');
   const brokenMod = spawnSync('sh', ['-c', AGY_GUARD_COMMAND], { cwd: path.join(project, '.agents'), input: JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } }), encoding: 'utf8' });
   assert.equal(brokenMod.status, 0);
   assert.equal(JSON.parse(brokenMod.stdout).decision, 'deny');
-  fs.unlinkSync(path.join(project, '.agent-brain/guard/agy-hook.cjs'));
+  fs.unlinkSync(path.join(project, '.brainfab/guard/agy-hook.cjs'));
   const missingHook = spawnSync('sh', ['-c', AGY_GUARD_COMMAND], { cwd: path.join(project, '.agents'), input: JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } }), encoding: 'utf8' });
   assert.equal(missingHook.status, 0);
   assert.equal(JSON.parse(missingHook.stdout).decision, 'deny');
@@ -467,7 +467,7 @@ test('W12 create matcher allows only explicit, noninteractive same-repo candidat
 
 function prFixture() {
   const root = fs.realpathSync(tmpDir('pr-repo'));
-  const guard = path.join(root, '.agent-brain/guard');
+  const guard = path.join(root, '.brainfab/guard');
   fs.cpSync(path.join(ROOT, 'runtime/guard'), guard, { recursive: true });
   const fakeBin = tmpDir('pr-bin');
   fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh
@@ -496,7 +496,7 @@ exit "\${W12_GH_STATUS:-0}"
   git('commit', '--allow-empty', '-m', 'head');
   git('update-ref', 'refs/remotes/origin/topic', 'HEAD');
   const hook = path.join(root, '.agents/skills/documentation/scripts/artifact-sync.js');
-  const state = path.join(root, '.git/agent-brain/artifact-sync');
+  const state = path.join(root, '.git/brainfab/artifact-sync');
   fs.mkdirSync(path.dirname(hook), { recursive: true });
   return { root, guard, env, run, git, hook, state };
 }
@@ -564,7 +564,7 @@ const timer = setInterval(() => {
   const call = extra => run('gh', createArgs, { input: 'from stdin\n', env: { ...env, ...extra } });
   assert.equal(call({ W12_GH_STATUS: '23' }).status, 23);
   assert.equal(call({ W12_GH_SIGNAL: '1' }).signal, 'SIGTERM');
-  assert.equal(call({ BRAIN_ARTIFACT_SYNC: '1' }).status, 0);
+  assert.equal(call({ BRAINFAB_ARTIFACT_SYNC: '1' }).status, 0);
   const success = call();
   assert.equal(success.status, 0, success.error?.message || success.stderr);
   assert.equal(success.stdout, 'https://github.com/Owner/Repo/pull/1\n');
@@ -642,10 +642,10 @@ test('unsafe or invalid settings are refused', () => {
 });
 
 function pull(target, extra = []) {
-  return spawnSync(process.execPath, [path.join(ROOT, 'scripts/agent-brain.js'), 'pull', '--target', target, ...extra], { encoding: 'utf8', env: { ...process.env, HOME: tmpDir('home') } });
+  return spawnSync(process.execPath, [path.join(ROOT, 'scripts/brainfab.js'), 'pull', '--target', target, ...extra], { encoding: 'utf8', env: { ...process.env, HOME: tmpDir('home') } });
 }
 
-test('agent-brain pull ships the guard and registers it in both harnesses, keeping existing settings', () => {
+test('brainfab pull ships the guard and registers it in both harnesses, keeping existing settings', () => {
   const target = tmpDir('pull');
   writeJson(path.join(target, '.claude/settings.json'), { permissions: { allow: ['Bash(ls:*)'] }, hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'node mine.js' }] }] } });
   writeJson(path.join(target, '.pi/settings.json'), { extensions: ['mine.ts'] });
@@ -657,17 +657,17 @@ test('agent-brain pull ships the guard and registers it in both harnesses, keepi
   for (const rel of ['.claude/settings.json', '.pi/settings.json']) assert.equal(fs.statSync(path.join(target, rel)).mode & 0o777, 0o664, rel);
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /Branch guard: registered/);
-  for (const f of ['guard.cjs', 'claude-hook.cjs', 'pi.cjs', 'agy-hook.cjs', 'exec-guard.cjs', 'bin/git', 'bin/gh']) assert.deepEqual(fs.readFileSync(path.join(target, '.agent-brain/guard', f)), fs.readFileSync(path.join(ROOT, 'runtime/guard', f)));
+  for (const f of ['guard.cjs', 'claude-hook.cjs', 'pi.cjs', 'agy-hook.cjs', 'exec-guard.cjs', 'bin/git', 'bin/gh']) assert.deepEqual(fs.readFileSync(path.join(target, '.brainfab/guard', f)), fs.readFileSync(path.join(ROOT, 'runtime/guard', f)));
   // The Antigravity hook command, run from .agents/ the way Antigravity runs it, refuses from the installed copy.
   const agyHooks = readJson(path.join(target, '.agents/hooks.json'));
   assert.equal(agyHooks[AGY_HOOK_NAME].PreToolUse[0].matcher, AGY_GUARD_MATCHER);
   assert.equal(agyHooks[AGY_HOOK_NAME].PreToolUse[0].hooks[0].command, AGY_GUARD_COMMAND);
-  assert.ok(agyHooks['agent-brain-artifact-sync'].Stop.length === 1, 'artifact sync Stop hook coexists in .agents/hooks.json');
+  assert.ok(agyHooks['brainfab-artifact-sync'].Stop.length === 1, 'artifact sync Stop hook coexists in .agents/hooks.json');
   const agyRun = spawnSync('sh', ['-c', AGY_GUARD_COMMAND], { cwd: path.join(target, '.agents'), input: JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'git branch -D x' } } }), encoding: 'utf8' });
   assert.equal(agyRun.status, 0, agyRun.stderr);
   assert.equal(JSON.parse(agyRun.stdout).decision, 'deny');
   // The installed PATH shim is executable and blocks guarded git commands.
-  const shimRun = spawnSync(path.join(target, '.agent-brain/guard/bin/git'), ['worktree', 'prune'], { encoding: 'utf8' });
+  const shimRun = spawnSync(path.join(target, '.brainfab/guard/bin/git'), ['worktree', 'prune'], { encoding: 'utf8' });
   assert.equal(shimRun.status, 126);
   assert.match(shimRun.stderr, /branch guard/);
   const claude = readJson(path.join(target, '.claude/settings.json'));
@@ -698,7 +698,7 @@ test('a new settings file gets the mode the umask allows', () => {
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
 
-test('pull refuses invalid settings before writing any brain file, and dry-run writes nothing', () => {
+test('pull refuses invalid settings before writing any brainfab file, and dry-run writes nothing', () => {
   const target = tmpDir('refuse');
   fs.mkdirSync(path.join(target, '.claude'));
   fs.writeFileSync(path.join(target, '.claude/settings.json'), '{oops');

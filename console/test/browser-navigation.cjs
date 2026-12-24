@@ -10,7 +10,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
       p.setDefaultTimeout(60000);
       const errors=[];
       p.on('pageerror',e=>errors.push(e.name));
-      for(const scope of ['all','agent-skills','freedo']) {
+      for(const scope of ['all','brainfab','freedo']) {
         const base=`${url}/#/${scope}`;
         for(const old of ['runs/closed','orchestrator/sessions/S1']) {
           await p.goto(`${base}/${old}`);

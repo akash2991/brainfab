@@ -9,10 +9,10 @@ const test = require('node:test');
 const { audit, auditPrivacy, auditChild } = require('./langfuse-audit');
 
 const canaries = {
-  langfuse_key: 'sk-lf-BRAIN_SYNTHETIC_ONLY_INVALID',
-  provider_key: 'sk-proj-BRAIN_SYNTHETIC_ONLY_INVALID',
-  password: 'BRAIN_SYNTHETIC_PASSWORD_INVALID',
-  email: 'brain-canary@example.invalid', ssn: '000-00-0000'
+  langfuse_key: 'sk-lf-BRAINFAB_SYNTHETIC_ONLY_INVALID',
+  provider_key: 'sk-proj-BRAINFAB_SYNTHETIC_ONLY_INVALID',
+  password: 'BRAINFAB_SYNTHETIC_PASSWORD_INVALID',
+  email: 'brainfab-canary@example.invalid', ssn: '000-00-0000'
 };
 
 function nested(type = 'AGENT') {

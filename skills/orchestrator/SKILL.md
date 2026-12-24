@@ -25,7 +25,7 @@ The skill's `scripts/orchestrator.js` does every exact step: the record, ownersh
 
 ## Core Process
 
-`orch` below stands for `node <this skill's directory>/scripts/orchestrator.js`, the script `/orchestrator` started: `skills/orchestrator/…` in the brain repository, `.claude/skills/orchestrator/…` or `.agents/skills/orchestrator/…` in a project. Text arguments may contain anything; pass a long one as `-` on stdin. `new`, `resume`, `relaunch`, `deliver`, and `status --ask` can wait minutes, so run them with a ten-minute tool timeout; `orch --help` lists every command and the defaults.
+`orch` below stands for `node <this skill's directory>/scripts/orchestrator.js`, the script `/orchestrator` started: `skills/orchestrator/…` in brainfab repository, `.claude/skills/orchestrator/…` or `.agents/skills/orchestrator/…` in a project. Text arguments may contain anything; pass a long one as `-` on stdin. `new`, `resume`, `relaunch`, `deliver`, and `status --ask` can wait minutes, so run them with a ten-minute tool timeout; `orch --help` lists every command and the defaults.
 
 ### 1. Take the project
 
@@ -79,7 +79,7 @@ orch new --title "<short, distinct name>" --intent "<one sentence: what this ses
 ```
 
 - **Title and intent** are what later requests are matched against. Make them name the line of work, such as "Login page layout bugs", not just this one request.
-- **Persona**: pick one from the persona table in `AGENTS.md`. The worker opens with `/brain <persona>` and follows the project's rules, including ticket-first.
+- **Persona**: pick one from the persona table in `AGENTS.md`. The worker opens with `/brainfab <persona>` and follows the project's rules, including ticket-first.
 - **Harness, model, effort**: leave them to the script's defaults (`orch --help` prints them). Pass `--harness pi`, `--model`, or `--effort` only when the user names them. Claude and Pi are tracked; any other Herdr agent kind launches untracked, with no prompt record and no resume.
 - **Ticket**: pass `--ticket` only when the issue is confirmed for this assignment. Otherwise have the worker verify the issue or file one when required, then report it back. A `--from` session's ticket is context, not confirmation for the new assignment.
 - **Worktree**: the worker starts in the project root and makes its own worktree under the project's rules. Pass `--cwd` only to start it elsewhere. A worker reports its worktree by any path inside it; the checkout the orchestrator started in (which `start` prints as `protected_checkout`) and any main working tree are refused.

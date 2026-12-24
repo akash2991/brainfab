@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const test = require('node:test');
 
-const { buildBrain, assertSafeOutput, splitFrontmatter } = require('./lib/build-brain');
+const { buildBrainfab, assertSafeOutput, splitFrontmatter } = require('./lib/build-brainfab');
 const { stripFencedCodeBlocks, frontmatterYamlErrors, parseFrontmatter } = require('./lib/skill-lint');
 const { pullInstall, planInstall, validateRelPath, mergeProjectAgents, STATE_PATH } = require('./lib/pull-install');
 const { CLAUDE_COMMAND, CLAUDE_READ_COMMAND, PI_EXTENSION, AGY_HOOK_NAME, AGY_COMMAND } = require('./lib/artifact-sync-settings');
@@ -22,9 +22,9 @@ test.after(() => {
 });
 
 function tmpDir(name) {
-  // Resolve the temp root: on macOS os.tmpdir() can be the /tmp symlink, which buildBrain
+  // Resolve the temp root: on macOS os.tmpdir() can be the /tmp symlink, which buildBrainfab
   // rightly refuses as an output before the overlap check these tests exercise.
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `agent-brain-${name}-`));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `brainfab-${name}-`));
   temporaryDirs.push(dir);
   return dir;
 }
@@ -47,7 +47,7 @@ function state(target) {
 }
 
 function runCli(args, opts = {}) {
-  return spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'agent-brain.js'), ...args], {
+  return spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'brainfab.js'), ...args], {
     cwd: opts.cwd || ROOT,
     env: { ...process.env, HOME: opts.home || tmpDir('home') },
     encoding: 'utf8'
@@ -68,10 +68,10 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
   for (const host of ['.pi', '.hermes', '.gemini']) {
     for (const dir of ['skills', 'references', 'templates']) assert.ok(!fs.existsSync(path.join(target, host, dir)), `unnecessary copy: ${host}/${dir}`);
   }
-  assert.ok(fs.existsSync(path.join(target, '.claude', 'commands', 'brain.md')));
-  assert.ok(fs.existsSync(path.join(target, '.gemini', 'commands', 'brain.toml')));
-  assert.ok(fs.existsSync(path.join(target, '.pi', 'prompts', 'brain.md')));
-  assert.ok(fs.existsSync(path.join(target, '.codex', 'prompts', 'brain.md')));
+  assert.ok(fs.existsSync(path.join(target, '.claude', 'commands', 'brainfab.md')));
+  assert.ok(fs.existsSync(path.join(target, '.gemini', 'commands', 'brainfab.toml')));
+  assert.ok(fs.existsSync(path.join(target, '.pi', 'prompts', 'brainfab.md')));
+  assert.ok(fs.existsSync(path.join(target, '.codex', 'prompts', 'brainfab.md')));
   assert.ok(!fs.existsSync(path.join(target, 'README.md')), 'consumer README must not be installed');
   assert.ok(!fs.existsSync(path.join(home, '.codex')), 'installer must not write global codex prompts');
 
@@ -94,12 +94,12 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
     if (declared === undefined) assert.equal(toolsLine, null, `${file}: preserve the native default loadout, not a context-only restriction`);
     else {
       assert.ok(toolsLine, `${file}: installed Pi persona has a native tool allowlist`);
-      assert.equal(toolsLine[1].split(',').map(tool => tool.trim()).filter(tool => tool === 'brain_context').length, 1, `${file}: brain_context appears exactly once`);
+      assert.equal(toolsLine[1].split(',').map(tool => tool.trim()).filter(tool => tool === 'brainfab_context').length, 1, `${file}: brainfab_context appears exactly once`);
     }
   }
-  assert.match(fs.readFileSync(path.join(target, '.claude/commands/brain.md'), 'utf8'), /\.claude\/skills\//);
-  assert.match(fs.readFileSync(path.join(target, '.pi/prompts/brain.md'), 'utf8'), /\.pi\/agents\//);
-  for (const file of ['.pi/prompts/brain.md', '.codex/prompts/brain.md', '.gemini/commands/brain.toml']) {
+  assert.match(fs.readFileSync(path.join(target, '.claude/commands/brainfab.md'), 'utf8'), /\.claude\/skills\//);
+  assert.match(fs.readFileSync(path.join(target, '.pi/prompts/brainfab.md'), 'utf8'), /\.pi\/agents\//);
+  for (const file of ['.pi/prompts/brainfab.md', '.codex/prompts/brainfab.md', '.gemini/commands/brainfab.toml']) {
     const command = fs.readFileSync(path.join(target, file), 'utf8');
     assert.match(command, /\.agents\/skills\//);
     assert.doesNotMatch(command, /\.(pi|hermes|gemini)\/skills\//);
@@ -136,7 +136,7 @@ test('fixed executable-bit semantics are refused before managed files or setting
     let probeCount = 0;
     sub.mock.method(fs, 'openSync', (file, ...args) => {
       const fd = open(file, ...args);
-      if (typeof file === 'string' && path.basename(file).startsWith('.agent-brain-mode-probe-')) { probes.add(fd); probeCount += 1; }
+      if (typeof file === 'string' && path.basename(file).startsWith('.brainfab-mode-probe-')) { probes.add(fd); probeCount += 1; }
       return fd;
     });
     sub.mock.method(fs, 'closeSync', fd => { probes.delete(fd); return close(fd); });
@@ -159,7 +159,7 @@ test('fixed executable-bit semantics are refused before managed files or setting
 test('pull repairs real executable-bit drift on a capable filesystem', { skip: process.platform === 'win32' }, () => {
   const target = tmpDir('mode-drift');
   pullInstall({ sourceRoot: ROOT, target });
-  const executable = '.agent-brain/guard/bin/git';
+  const executable = '.brainfab/guard/bin/git';
   const file = path.join(target, executable);
   const bytes = fs.readFileSync(file);
   fs.chmodSync(file, 0o644);
@@ -182,7 +182,7 @@ test('migration replaces wrappers and removes only previously managed root copie
     fs.writeFileSync(path.join(target, rel), content);
     return { path: rel, sha256: crypto.createHash('sha256').update(content).digest('hex'), mode: '0644' };
   });
-  fs.mkdirSync(path.join(target, '.agent-brain'));
+  fs.mkdirSync(path.join(target, '.brainfab'));
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: entries }));
   fs.mkdirSync(path.join(target, '.claude/skills/coding-standards'), { recursive: true });
   fs.writeFileSync(path.join(target, '.claude/skills/coding-standards/SKILL.md'), 'Read ../../../skills/coding-standards/SKILL.md');
@@ -208,7 +208,7 @@ test('existing harness folders do not trigger extra copies; managed duplicates a
     fs.writeFileSync(path.join(target, host, 'skills/custom/SKILL.md'), 'unrelated third-party skill');
     fs.writeFileSync(path.join(target, host, 'settings.json'), '{"keep":"unchanged"}\n');
   }
-  fs.mkdirSync(path.join(target, '.agent-brain'));
+  fs.mkdirSync(path.join(target, '.brainfab'));
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: entries }));
   const result = pullInstall({ sourceRoot: ROOT, target });
   assert.equal(result.plan.prunes.length, 9);
@@ -247,7 +247,7 @@ test('shared documents stay at root; installed links are rebased without changin
       entries.push({ path: installed, sha256: crypto.createHash('sha256').update(data).digest('hex'), mode: '0644' });
     }
   }
-  fs.mkdirSync(path.join(target, '.agent-brain'));
+  fs.mkdirSync(path.join(target, '.brainfab'));
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: entries }));
   const result = pullInstall({ sourceRoot: source, target });
   assert.equal(result.plan.prunes.length, 4);
@@ -292,7 +292,7 @@ test('build and fresh pull exclude authoring docs and dev-machine provisioning b
   fs.mkdirSync(path.join(dir, '.terraform'), { recursive: true });
   for (const file of ['terraform.tfvars', 'terraform.tfstate', 'terraform.tfstate.backup', '.terraform/private']) fs.writeFileSync(path.join(dir, file), 'do not distribute');
   const build = tmpDir('runtime-build');
-  buildBrain({ root: source, out: build });
+  buildBrainfab({ root: source, out: build });
   const target = tmpDir('runtime-target');
   pullInstall({ sourceRoot: source, target });
   for (const output of [build, target]) {
@@ -319,7 +319,7 @@ test('update prunes managed authoring docs and provisioning without deleting unm
     for (const file of ['cloud.md', 'scripts/cloud-up.sh', 'scripts/cloud-lib.sh', 'scripts/android-ec2-build.sh']) retired.push(`${host}/skills/development-setup/${file}`);
   }
   for (const rel of retired) {
-    const content = Buffer.from('previously installed brain file');
+    const content = Buffer.from('previously installed brainfab file');
     fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
     fs.writeFileSync(path.join(target, rel), content);
     previous.files.push({ path: rel, sha256: crypto.createHash('sha256').update(content).digest('hex'), mode: '0644' });
@@ -345,7 +345,7 @@ test('dry-run is nonmutating', () => {
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /would install/);
   assert.ok(!fs.existsSync(path.join(target, 'AGENTS.md')));
-  assert.ok(!fs.existsSync(path.join(target, '.agent-brain')));
+  assert.ok(!fs.existsSync(path.join(target, '.brainfab')));
 });
 
 test('ambiguous AGENTS.md refuses before partial writes', () => {
@@ -356,10 +356,10 @@ test('ambiguous AGENTS.md refuses before partial writes', () => {
   assert.match(res.stderr, /exactly one "## This project" heading/);
   assert.equal(fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8'), 'local file\n');
   assert.ok(!fs.existsSync(path.join(target, 'SOUL.md')));
-  assert.ok(!fs.existsSync(path.join(target, '.agent-brain')));
+  assert.ok(!fs.existsSync(path.join(target, '.brainfab')));
 });
 
-test('brain files are replaced on first install and subsequent pulls without backups', () => {
+test('brainfab files are replaced on first install and subsequent pulls without backups', () => {
   const target = tmpDir('replace');
   const rel = '.agents/skills/test-driven-development/SKILL.md';
   fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
@@ -374,26 +374,26 @@ test('brain files are replaced on first install and subsequent pulls without bac
   assert.equal(fs.readFileSync(path.join(target, rel), 'utf8'), expected);
   assert.deepEqual(fs.readFileSync(path.join(target, '.env.example')), fs.readFileSync(path.join(ROOT, 'project/.env.example')));
   assert.equal(fs.readFileSync(path.join(target, '.env'), 'utf8'), 'PROJECT_PRIVATE=untouched\n');
-  assert.deepEqual(fs.readdirSync(path.join(target, '.agent-brain')).sort(), ['CHANGELOG.md', 'guard', 'install-state.json', 'observability', 'telemetry']);
+  assert.deepEqual(fs.readdirSync(path.join(target, '.brainfab')).sort(), ['CHANGELOG.md', 'guard', 'install-state.json', 'observability', 'telemetry']);
 });
 
-test('updates and retired file pruning ignore local edits to brain-owned files', () => {
+test('updates and retired file pruning ignore local edits to brainfab-owned files', () => {
   const target = tmpDir('update-prune');
   pullInstall({ sourceRoot: ROOT, target });
   const tmp = tmpDir('build');
   const buildDir = path.join(tmp, 'build');
-  buildBrain({ root: ROOT, out: buildDir });
+  buildBrainfab({ root: ROOT, out: buildDir });
   fs.writeFileSync(path.join(buildDir, 'AGENTS.md'), '# New shared instructions\n' + fs.readFileSync(path.join(buildDir, 'AGENTS.md'), 'utf8'));
-  fs.rmSync(path.join(buildDir, '.codex', 'prompts', 'brain.md'));
+  fs.rmSync(path.join(buildDir, '.codex', 'prompts', 'brainfab.md'));
   const plan = planInstall(ROOT, target, buildDir);
   assert.deepEqual(plan.conflicts, []);
   assert.ok(plan.writes.includes('AGENTS.md'));
-  assert.ok(plan.prunes.includes('.codex/prompts/brain.md'));
+  assert.ok(plan.prunes.includes('.codex/prompts/brainfab.md'));
 
-  fs.appendFileSync(path.join(target, '.codex', 'prompts', 'brain.md'), '\nlocal edit\n');
+  fs.appendFileSync(path.join(target, '.codex', 'prompts', 'brainfab.md'), '\nlocal edit\n');
   const editedRetired = planInstall(ROOT, target, buildDir);
   assert.deepEqual(editedRetired.conflicts, []);
-  assert.ok(editedRetired.prunes.includes('.codex/prompts/brain.md'));
+  assert.ok(editedRetired.prunes.includes('.codex/prompts/brainfab.md'));
 });
 
 test('pullInstall applies updates and prunes unmodified retired files', () => {
@@ -429,10 +429,10 @@ test('symlink path components are refused', () => {
   const res = runCli(['pull', '--target', target]);
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /path component is not a directory/);
-  assert.ok(!fs.existsSync(path.join(target, '.agent-brain')));
+  assert.ok(!fs.existsSync(path.join(target, '.brainfab')));
 
   const stateTarget = tmpDir('state-symlink');
-  fs.symlinkSync(outside, path.join(stateTarget, '.agent-brain'), 'dir');
+  fs.symlinkSync(outside, path.join(stateTarget, '.brainfab'), 'dir');
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target: stateTarget }), /state directory is not a directory/);
   assert.ok(!fs.existsSync(path.join(outside, 'install-state.json')));
 });
@@ -462,7 +462,7 @@ test('tampered state is rejected as untrusted input', () => {
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /duplicate path/);
 
   const reserved = structuredClone(cleanState);
-  reserved.files[0].path = '.agent-brain/install-state.json';
+  reserved.files[0].path = '.brainfab/install-state.json';
   fs.writeFileSync(stateFile, JSON.stringify(reserved));
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /reserved state path/);
 });
@@ -473,10 +473,10 @@ test('state cannot manage or prune VCS and outside-layout paths', () => {
   const gitHead = path.join(target, '.git', 'HEAD');
   fs.writeFileSync(gitHead, 'ref: refs/heads/main\n');
   const hash = crypto.createHash('sha256').update(fs.readFileSync(gitHead)).digest('hex');
-  fs.mkdirSync(path.join(target, '.agent-brain'), { recursive: true });
+  fs.mkdirSync(path.join(target, '.brainfab'), { recursive: true });
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: [{ path: '.git/HEAD', sha256: hash, mode: '0644' }] }));
 
-  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /reserved or unsafe path|outside managed brain layout/);
+  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /reserved or unsafe path|outside managed brainfab layout/);
   assert.equal(fs.readFileSync(gitHead, 'utf8'), 'ref: refs/heads/main\n');
 });
 
@@ -487,7 +487,7 @@ test('dangling symlinks at managed paths and state paths are refused without wri
   assert.notEqual(finalRes.status, 0);
   assert.match(finalRes.stderr, /not a regular file/);
   assert.ok(!fs.existsSync(path.join(finalTarget, 'SOUL.md')));
-  assert.ok(!fs.existsSync(path.join(finalTarget, '.agent-brain')));
+  assert.ok(!fs.existsSync(path.join(finalTarget, '.brainfab')));
 
   const parentTarget = tmpDir('dangling-parent');
   fs.mkdirSync(path.join(parentTarget, '.agents'));
@@ -498,11 +498,11 @@ test('dangling symlinks at managed paths and state paths are refused without wri
   assert.ok(!fs.existsSync(path.join(parentTarget, 'SOUL.md')));
 
   const stateDirTarget = tmpDir('dangling-state-dir');
-  fs.symlinkSync(path.join(stateDirTarget, 'missing-state-dir'), path.join(stateDirTarget, '.agent-brain'));
+  fs.symlinkSync(path.join(stateDirTarget, 'missing-state-dir'), path.join(stateDirTarget, '.brainfab'));
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target: stateDirTarget }), /state directory is not a directory/);
 
   const stateFileTarget = tmpDir('dangling-state-file');
-  fs.mkdirSync(path.join(stateFileTarget, '.agent-brain'));
+  fs.mkdirSync(path.join(stateFileTarget, '.brainfab'));
   fs.symlinkSync(path.join(stateFileTarget, 'missing-state-file'), path.join(stateFileTarget, STATE_PATH));
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target: stateFileTarget }), /state file is not a regular file/);
   assert.ok(!fs.existsSync(path.join(stateFileTarget, 'AGENTS.md')));
@@ -513,7 +513,7 @@ test('source and target overlap is refused before mutation', () => {
   const child = path.join(source, 'tmp-overlap-target');
   fs.mkdirSync(child, { recursive: true });
   assert.throws(() => pullInstall({ sourceRoot: source, target: child }), /overlapping source and target/);
-  assert.ok(!fs.existsSync(path.join(child, '.agent-brain')));
+  assert.ok(!fs.existsSync(path.join(child, '.brainfab')));
 
   const aliasParent = tmpDir('alias-parent');
   const alias = path.join(aliasParent, 'source-link');
@@ -531,31 +531,31 @@ test('builder output protections reject source descendants, aliases, symlinks, a
   const source = sourceFixture();
   const sentinel = path.join(source, 'skills', 'sentinel.txt');
   fs.writeFileSync(sentinel, 'keep');
-  assert.throws(() => buildBrain({ root: source, out: path.join(source, 'skills') }), /overlapping source/);
+  assert.throws(() => buildBrainfab({ root: source, out: path.join(source, 'skills') }), /overlapping source/);
   assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
 
   const aliasParent = tmpDir('build-alias');
   const alias = path.join(aliasParent, 'source-link');
   fs.symlinkSync(source, alias, 'dir');
-  assert.throws(() => buildBrain({ root: source, out: path.join(alias, 'docs') }), /overlapping source/);
+  assert.throws(() => buildBrainfab({ root: source, out: path.join(alias, 'docs') }), /overlapping source/);
   assert.ok(fs.existsSync(path.join(source, 'docs', 'skill-anatomy.md')));
 
   const external = tmpDir('external-out');
   fs.writeFileSync(path.join(external, 'keep.txt'), 'keep');
-  assert.throws(() => buildBrain({ root: source, out: external }), /external output must be empty/);
+  assert.throws(() => buildBrainfab({ root: source, out: external }), /external output must be empty/);
   assert.equal(fs.readFileSync(path.join(external, 'keep.txt'), 'utf8'), 'keep');
 
   const symlinkOut = path.join(tmpDir('symlink-out'), 'out');
   fs.symlinkSync(tmpDir('symlink-out-real'), symlinkOut, 'dir');
-  assert.throws(() => buildBrain({ root: source, out: symlinkOut }), /output must be a directory/);
+  assert.throws(() => buildBrainfab({ root: source, out: symlinkOut }), /output must be a directory/);
 });
 
 test('case-alias source output is rejected when filesystem resolves it', (t) => {
   const source = sourceFixture();
-  const variant = source.replace(/agent-brain-source-/, 'AGENT-BRAIN-SOURCE-');
+  const variant = source.replace(/brainfab-source-/, 'AGENT-BRAINFAB-SOURCE-');
   if (variant === source || !fs.existsSync(variant)) t.skip('filesystem is case-sensitive for the temp path');
   assert.equal(fs.realpathSync.native(variant), fs.realpathSync.native(source));
-  assert.throws(() => buildBrain({ root: source, out: path.join(variant, 'skills') }), /overlapping source/);
+  assert.throws(() => buildBrainfab({ root: source, out: path.join(variant, 'skills') }), /overlapping source/);
 });
 
 test('package tarball includes dot assets and CLI works from extracted package', () => {
@@ -564,12 +564,12 @@ test('package tarball includes dot assets and CLI works from extracted package',
   const packed = JSON.parse(out)[0];
   const tarball = path.join(packDir, packed.filename);
   const list = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' });
-  assert.match(list, /package\/\.claude\/commands\/brain\.md/);
-  assert.match(list, /package\/\.gemini\/commands\/brain\.toml/);
-  assert.match(list, /package\/\.pi\/prompts\/brain\.md/);
-  assert.match(list, /package\/\.codex\/prompts\/brain\.md/);
+  assert.match(list, /package\/\.claude\/commands\/brainfab\.md/);
+  assert.match(list, /package\/\.gemini\/commands\/brainfab\.toml/);
+  assert.match(list, /package\/\.pi\/prompts\/brainfab\.md/);
+  assert.match(list, /package\/\.codex\/prompts\/brainfab\.md/);
   assert.match(list, /package\/project\/\.env\.example/);
-  assert.match(list, /package\/scripts\/agent-brain\.js/);
+  assert.match(list, /package\/scripts\/brainfab\.js/);
   assert.doesNotMatch(list, /package\/docs\/(?:skill|persona)-anatomy\.md/);
   assert.doesNotMatch(list, /package\/skills\/development-setup\/terraform\//);
   assert.doesNotMatch(list, /package\/infra\//);
@@ -579,20 +579,20 @@ test('package tarball includes dot assets and CLI works from extracted package',
   const extract = tmpDir('extract');
   execFileSync('tar', ['-xzf', tarball, '-C', extract]);
   const target = tmpDir('package-target');
-  const res = spawnSync(process.execPath, [path.join(extract, 'package', 'scripts', 'agent-brain.js'), 'pull', '--target', target], { encoding: 'utf8' });
+  const res = spawnSync(process.execPath, [path.join(extract, 'package', 'scripts', 'brainfab.js'), 'pull', '--target', target], { encoding: 'utf8' });
   assert.equal(res.status, 0, res.stderr);
   assert.ok(fs.existsSync(path.join(target, 'AGENTS.md')));
   assert.ok(fs.existsSync(path.join(target, '.agents', 'skills', 'coding-standards', 'SKILL.md')));
 
   const manifest = JSON.parse(fs.readFileSync(path.join(extract, 'package', 'package.json'), 'utf8'));
   assert.equal(manifest.name, 'brainfab');
-  assert.equal(manifest.bin.brainfab, manifest.bin['agent-brain']);
+  assert.equal(manifest.bin.brainfab, manifest.bin['brainfab']);
   const binTarget = tmpDir('npm-bin-target');
   const cache = tmpDir('npm-cache');
   const npx = args => execFileSync('npx', ['--yes', '--offline', '--cache', cache, ...args], { cwd: binTarget, encoding: 'utf8' });
   assert.match(npx(['--package', tarball, 'brainfab', 'pull']), /installed \d+ managed file\(s\)/);
-  assert.match(npx(['--package', tarball, 'agent-brain', 'status', '--check']), /up to date/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(binTarget, STATE_PATH), 'utf8')).brain.version, manifest.version);
+  assert.match(npx(['--package', tarball, 'brainfab', 'status', '--check']), /up to date/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(binTarget, STATE_PATH), 'utf8')).brainfab.version, manifest.version);
 
   const localTarget = tmpDir('npm-local-target');
   const npm = args => execFileSync('npm', ['--offline', '--cache', cache, ...args], { cwd: localTarget, encoding: 'utf8' });
@@ -609,7 +609,7 @@ test('package tarball includes dot assets and CLI works from extracted package',
   fs.unlinkSync(localSoul);
   const sourceBefore = fs.readFileSync(sourceSoul);
   assert.match(npm(['exec', '--', 'brainfab', 'pull']), /installed \d+ managed file\(s\)/);
-  assert.match(npm(['exec', '--', 'agent-brain', 'status', '--check']), /up to date/);
+  assert.match(npm(['exec', '--', 'brainfab', 'status', '--check']), /up to date/);
   assert.deepEqual(fs.readFileSync(sourceSoul), sourceBefore);
   assert.deepEqual(fs.readFileSync(localSoul), sourceBefore);
 });
@@ -619,7 +619,7 @@ test('foreign state cannot claim Git internals or arbitrary project files', () =
   fs.mkdirSync(path.join(target, '.git'));
   const head = 'ref: refs/heads/main\n';
   fs.writeFileSync(path.join(target, '.git/HEAD'), head);
-  fs.mkdirSync(path.join(target, '.agent-brain'));
+  fs.mkdirSync(path.join(target, '.brainfab'));
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: [{ path: '.git/HEAD', sha256: crypto.createHash('sha256').update(head).digest('hex'), mode: '0644' }] }));
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /reserved or unsafe path/);
   assert.equal(fs.readFileSync(path.join(target, '.git/HEAD'), 'utf8'), head);
@@ -630,7 +630,7 @@ test('foreign state cannot claim Git internals or arbitrary project files', () =
 });
 
 test('dangling symlinks at files, parents, and state are refused before writes', () => {
-  for (const rel of ['AGENTS.md', '.agents/skills', '.agent-brain', STATE_PATH]) {
+  for (const rel of ['AGENTS.md', '.agents/skills', '.brainfab', STATE_PATH]) {
     const target = tmpDir('dangling');
     const dest = path.join(target, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -651,7 +651,7 @@ test('realpath aliases cannot bypass source overlap or erase source via build ou
   assert.ok(!fs.existsSync(path.join(source, 'consumer', STATE_PATH)));
   const before = fs.readFileSync(path.join(source, 'docs/skill-anatomy.md'));
   for (const out of [source, path.dirname(source), path.join(source, 'skills'), path.join(alias, 'docs')]) {
-    assert.throws(() => buildBrain({ root: source, out }), /refusing output overlapping/);
+    assert.throws(() => buildBrainfab({ root: source, out }), /refusing output overlapping/);
   }
   assert.deepEqual(fs.readFileSync(path.join(source, 'docs/skill-anatomy.md')), before);
   const external = tmpDir('nonempty-output');
@@ -692,7 +692,7 @@ test('AGENTS.md updates shared content while preserving only the project section
   const projectSection = '## This project\n\nFreedo is a brownfield project.\n';
   fs.writeFileSync(path.join(target, 'AGENTS.md'), '# Old shared rules\n\n' + projectSection);
   fs.writeFileSync(path.join(target, '.env.example'), 'OLD_EXAMPLE=old\n');
-  fs.mkdirSync(path.join(target, '.agent-brain'));
+  fs.mkdirSync(path.join(target, '.brainfab'));
   // Upgrade from the earlier preservation-based installer without manual edits.
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: [], localFiles: ['AGENTS.md', '.env.example'] }));
   pullInstall({ sourceRoot: ROOT, target });
@@ -708,7 +708,7 @@ test('AGENTS.md updates shared content while preserving only the project section
   assert.ok(fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8').endsWith('Project-only edit\n'));
 });
 
-test('AGENTS migration repairs only exact installed brain paths in project notes', () => {
+test('AGENTS migration repairs only exact installed brainfab paths in project notes', () => {
   const target = tmpDir('project-paths');
   fs.writeFileSync(path.join(target, 'AGENTS.md'), '# Old shared\n\n## This project\nBrownfield note. Run `skills/linear/scripts/create-workflow.sh`. Keep `skills/custom/tool.sh`.\n');
   pullInstall({ sourceRoot: ROOT, target });
@@ -744,7 +744,7 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   assert.match(gemini, /^Skills \(load each as the work needs it with activate_skill\): brownfield-adoption, /m);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^skills:/m, 'pi-herdr-agents would send /skill: for each at launch');
 
-  assert.match(nativePersona(scout, 'pi'), /^tools: read, grep, find, ls, bash, mcp, codemode, mcp__linear__extract_images, .*mcp__linear__get_issue, .*brain_context$/m);
+  assert.match(nativePersona(scout, 'pi'), /^tools: read, grep, find, ls, bash, mcp, codemode, mcp__linear__extract_images, .*mcp__linear__get_issue, .*brainfab_context$/m);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /mcp__linear__\*|tool_search|save_issue/);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^tools:.*\b(edit|write)\b/m, 'Pi read-only persona gains no application write permission');
   assert.deepEqual(nativeTools('linear', 'claude'), ['Read', 'Glob', 'Grep', 'Skill', 'Edit', 'Write', 'mcp__linear']);
@@ -763,10 +763,10 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   const productManager = fs.readFileSync(path.join(ROOT, 'agents/product-manager.md'), 'utf8');
   const claudeProductManager = nativePersona(productManager, 'claude');
   assert.doesNotMatch(claudeProductManager, /^tools:.*\bBash\b/m, 'Claude product-manager still has no shell');
-  assert.doesNotMatch(claudeProductManager, /brain_context/, 'the Pi extension tool is not inserted into Claude');
+  assert.doesNotMatch(claudeProductManager, /brainfab_context/, 'the Pi extension tool is not inserted into Claude');
   for (const file of fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'))) {
     const source = fs.readFileSync(path.join(ROOT, 'agents', file), 'utf8');
-    for (const harness of ['claude', 'gemini']) assert.doesNotMatch(nativePersona(source, harness), /brain_context/, `${file}: no unknown Pi tool in ${harness}`);
+    for (const harness of ['claude', 'gemini']) assert.doesNotMatch(nativePersona(source, harness), /brainfab_context/, `${file}: no unknown Pi tool in ${harness}`);
     const pi = nativePersona(source, 'pi');
     const line = pi.match(/^tools: (.*)$/m);
     const declared = parseFrontmatter(source).tools;
@@ -775,15 +775,15 @@ test('native persona copies carry harness tool names; the labels stay in the sou
       assert.equal(pi, source);
     } else {
       const tools = line[1].split(',').map(tool => tool.trim());
-      assert.equal(tools.filter(tool => tool === 'brain_context').length, 1, `${file}: one Pi bookkeeping tool`);
+      assert.equal(tools.filter(tool => tool === 'brainfab_context').length, 1, `${file}: one Pi bookkeeping tool`);
     }
     // Synthetic loadout contract mirrors Pi's registered-name intersection;
     // this is not claimed as execution of the installed native SDK.
     for (const tracingRegistered of [true, false]) {
-      const registered = ['read', 'bash', 'edit', 'write', ...(tracingRegistered ? ['brain_context'] : [])];
+      const registered = ['read', 'bash', 'edit', 'write', ...(tracingRegistered ? ['brainfab_context'] : [])];
       const requested = line ? line[1].split(',').map(tool => tool.trim()) : registered;
       const active = requested.filter(tool => registered.includes(tool));
-      assert.equal(active.includes('brain_context'), tracingRegistered, `${file}: bookkeeping follows registration without enabling telemetry`);
+      assert.equal(active.includes('brainfab_context'), tracingRegistered, `${file}: bookkeeping follows registration without enabling telemetry`);
       if (!line) assert.deepEqual(active, registered, `${file}: default application tools are not removed`);
     }
   }
@@ -975,7 +975,7 @@ for (const layout of ['source', 'installed']) {
   });
 }
 
-test("models.json keeps the project's artifacts and takes the brain's models", () => {
+test("models.json keeps the project's artifacts and takes brainfab's models", () => {
   const target = tmpDir('models-artifacts');
   pullInstall({ sourceRoot: ROOT, target });
   const mine = [{ path: 'docs/HLD.md', sources: ['src/**'] }];
@@ -992,7 +992,7 @@ test('an install from before the rename upgrades: review-models.json is pruned a
   const target = tmpDir('legacy-models');
   const legacy = Buffer.from('{"code-reviewer":{}}\n');
   fs.writeFileSync(path.join(target, 'review-models.json'), legacy);
-  fs.mkdirSync(path.join(target, '.agent-brain'));
+  fs.mkdirSync(path.join(target, '.brainfab'));
   fs.writeFileSync(path.join(target, STATE_PATH), JSON.stringify({ schema: 1, files: [{ path: 'review-models.json', sha256: crypto.createHash('sha256').update(legacy).digest('hex'), mode: '0644' }] }));
   const first = pullInstall({ sourceRoot: ROOT, target });
   assert.deepEqual(first.plan.prunes, ['review-models.json']);
@@ -1051,13 +1051,13 @@ test("settings: a project's own wrapper is kept, malformed entries are refused, 
 test("an unmanaged models.json, or an edited review-models.json, stops the pull before anything is written", () => {
   const target = tmpDir('models-collision');
   fs.writeFileSync(path.join(target, 'models.json'), '{"gpt-4":{"max_tokens":8192}}');
-  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /models\.json: an existing file the brain did not install/);
+  assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), /models\.json: an existing file brainfab did not install/);
   assert.equal(fs.readFileSync(path.join(target, 'models.json'), 'utf8'), '{"gpt-4":{"max_tokens":8192}}');
   assert.ok(!fs.existsSync(path.join(target, STATE_PATH)));
   const legacyTarget = tmpDir('legacy-edited');
   const legacy = Buffer.from('{"code-reviewer":{}}\n');
   fs.writeFileSync(path.join(legacyTarget, 'review-models.json'), '{"code-reviewer":{"model":"mine"}}\n');
-  fs.mkdirSync(path.join(legacyTarget, '.agent-brain'));
+  fs.mkdirSync(path.join(legacyTarget, '.brainfab'));
   fs.writeFileSync(path.join(legacyTarget, STATE_PATH), JSON.stringify({ schema: 1, files: [{ path: 'review-models.json', sha256: crypto.createHash('sha256').update(legacy).digest('hex'), mode: '0644' }] }));
   assert.throws(() => pullInstall({ sourceRoot: ROOT, target: legacyTarget }), /review-models\.json: edited since it was installed/);
   assert.ok(fs.existsSync(path.join(legacyTarget, 'review-models.json')));

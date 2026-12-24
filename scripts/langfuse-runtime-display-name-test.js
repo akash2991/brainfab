@@ -16,16 +16,16 @@ const safeName = 'proj-42-auth';
 const ds2Names = ['PROJ-42 auth survey (scout)', 'PROJ-42-auth (scout)'];
 const unsafeNames = [
   'password', 'secret', 'bearer', 'api-key',
-  'sk-lf-SYNTHETIC_DISPLAY_ONLY', 'brain@example.invalid', '123-45-6789',
+  'sk-lf-SYNTHETIC_DISPLAY_ONLY', 'brainfab@example.invalid', '123-45-6789',
   'https://example.invalid/private?token=synthetic',
-  Buffer.from('brain@example.invalid').toString('base64url'),
+  Buffer.from('brainfab@example.invalid').toString('base64url'),
   Buffer.from('password=DISPLAY_ONLY').toString('base64url'),
-  Buffer.from('brain@example.invalid').toString('hex'),
-  'brain%40example.invalid', 'x'.repeat(129)
+  Buffer.from('brainfab@example.invalid').toString('hex'),
+  'brainfab%40example.invalid', 'x'.repeat(129)
 ];
 
 function fixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-pi-name-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-pi-name-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project');
   const stateDir = path.join(root, 'state');
@@ -34,8 +34,8 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   };
-  put('.agent-brain/tracing.json', JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
-  put('.agent-brain/observability/pi.js', '// runtime discovery sentinel, never executed\n');
+  put('.brainfab/tracing.json', JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
+  put('.brainfab/observability/pi.js', '// runtime discovery sentinel, never executed\n');
   put('.pi/agents/scout.md', 'Synthetic installed role\n');
   put('.pi/agents/backend-engineer.md', 'Synthetic installed role\n');
   const records = [];
@@ -141,9 +141,9 @@ for (const { name, startupName } of [
       assert.equal(child.flow.resolve(child.run()), null);
       const input = { command: 'true' };
       await child.emit('tool_call', { toolName: 'bash', input });
-      const nonce = /^export BRAIN_TRACE_LAUNCH_ID='([a-z0-9_-]{32,128})'/i.exec(input.command)?.[1];
+      const nonce = /^export BRAINFAB_TRACE_LAUNCH_ID='([a-z0-9_-]{32,128})'/i.exec(input.command)?.[1];
       assert.ok(nonce, 'real tool launch issues an exact descendant capability');
-      descendant = f.make({ BRAIN_TRACE_LAUNCH_ID: nonce });
+      descendant = f.make({ BRAINFAB_TRACE_LAUNCH_ID: nonce });
       await start(descendant);
       assert.equal(descendant.flow.resolve(descendant.run()), null, 'descendant cannot escape unresolved ancestry');
       await finish(descendant);
@@ -196,7 +196,7 @@ for (const { name, startupName } of [
 
 test('unsupported optional role evidence is omitted, not inferred from display names; strict context stays strict', async t => {
   const f = fixture(t);
-  for (const agent of ['not-installed', 'scout (role)', 'brain@example.invalid']) {
+  for (const agent of ['not-installed', 'scout (role)', 'brainfab@example.invalid']) {
     const h = f.make();
     await withMetadata(ds2Names[0], agent, async () => { await start(h); await finish(h); });
     assert.equal(h.run().persona, null);

@@ -33,7 +33,11 @@ const OUTBOX_SLOT = '.outbox-v1.tmp';
 // never eviction that could authorize an obsolete replay.
 const REVISION_LIMIT = 16384;
 const REVISION_BYTES = 4 * 1024 * 1024;
-const defaultStateDir = () => path.join(os.homedir(), '.local', 'state', 'agent-brain', 'langfuse');
+// Shared with projects still on 4.x, so never moved: the new folder when it exists, otherwise the pre-5.0.0 one when
+// that exists (migration, FAC-102), otherwise the new one.
+const preferExisting = (current, legacy) => (fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy);
+const defaultStateDir = () => preferExisting(path.join(os.homedir(), '.local', 'state', 'brainfab', 'langfuse'),
+  path.join(os.homedir(), '.local', 'state', 'agent-brain', 'langfuse'));
 const privateOwner = stat => typeof process.getuid !== 'function' || stat.uid === process.getuid();
 
 function privateDirectory(directory) {
@@ -335,7 +339,8 @@ function loadCredentials({ env = process.env, home = os.homedir(), agentDir = pa
     if (tuple.some(key => env[key] !== undefined)) {
       return validateCredentials({ publicKey: env.LANGFUSE_PUBLIC_KEY, secretKey: env.LANGFUSE_SECRET_KEY, baseUrl: env.LANGFUSE_BASE_URL });
     }
-    const candidates = configPath ? [configPath] : [path.join(home, '.config', 'agent-brain', 'langfuse.json'), path.join(agentDir, 'langfuse.json')];
+    const candidates = configPath ? [configPath] : [path.join(home, '.config', 'brainfab', 'langfuse.json'),
+      path.join(home, '.config', 'agent-brain', 'langfuse.json') /* migration (FAC-102): pre-5.0.0 location */, path.join(agentDir, 'langfuse.json')];
     for (const file of candidates) {
       let bytes;
       try { bytes = privateRead(file, 8192); }
@@ -461,6 +466,7 @@ function wireRecord(record) {
 }
 function wireScope(spans) {
   return spans.some(span => span.attributes.some(({ key, value }) => key === 'langfuse.observation.metadata.privacy' && value.stringValue === '"full-content"'))
+    // The Langfuse tracer names stay agent-brain.* on purpose: dashboards filter on them (FAC-102, owner's hold).
     ? 'agent-brain.observations' : 'agent-brain.metadata';
 }
 function wireBody(spans) {

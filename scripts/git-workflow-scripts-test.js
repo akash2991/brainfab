@@ -6,7 +6,7 @@ const fs = require('fs');
 const { execFileSync } = require('child_process');
 const os = require('os');
 const path = require('path');
-const check = require('../skills/git-workflow-and-versioning/scripts/brain-git-check');
+const check = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');
 const { mergeBlockers } = require('../skills/git-workflow-and-versioning/scripts/merge-pr');
 const { install, MARKER } = require('../skills/git-workflow-and-versioning/scripts/install-hooks');
 const { checkCommitMessage } = check;
@@ -82,7 +82,7 @@ test('an oversized PR fails unless the body records an exception', () => {
   assert.deepStrictEqual(check.checkSize(big, 'Size-exception: one generated migration', {}), []);
   assert.strictEqual(check.checkSize(big, 'Size-exception:', {}).length, 1);
   assert.strictEqual(check.checkSize(pn(Array(11).fill('1\t0\tx').map((l, i) => l + i).join('\n')), '', {}).length, 1);
-  assert.deepStrictEqual(check.checkSize(big, '', { BRAIN_PR_MAX_LINES: '500' }), []);
+  assert.deepStrictEqual(check.checkSize(big, '', { BRAINFAB_PR_MAX_LINES: '500' }), []);
 });
 
 test('a changelog line is required in the global file and in the service it touches', () => {
@@ -180,16 +180,16 @@ test('the blast radius is exactly one opening-block declaration with a real reas
 test('hooks install once and never overwrite a foreign hook', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooks-'));
   fs.writeFileSync(path.join(dir, 'pre-push'), '#!/bin/sh\necho mine\n');
-  const first = install(dir, 'skills/x/brain-git-check.js');
+  const first = install(dir, 'skills/x/brainfab-git-check.js');
   assert.match(first[0], /commit-msg: installed/);
   assert.match(first[1], /pre-push: skipped/);
   assert.ok(fs.readFileSync(path.join(dir, 'commit-msg'), 'utf8').includes(MARKER));
-  assert.match(install(dir, 'skills/x/brain-git-check.js')[0], /installed/);
+  assert.match(install(dir, 'skills/x/brainfab-git-check.js')[0], /installed/);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'pre-push'), 'utf8'), '#!/bin/sh\necho mine\n');
   fs.rmSync(dir, { recursive: true });
 });
 
-const { checkPushedRefs, checkChangelog, parseNumstat: numstat, ticketSource } = require('../skills/git-workflow-and-versioning/scripts/brain-git-check');
+const { checkPushedRefs, checkChangelog, parseNumstat: numstat, ticketSource } = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');
 const { hookBody } = require('../skills/git-workflow-and-versioning/scripts/install-hooks');
 const { originRepo, isApproved } = require('../skills/git-workflow-and-versioning/scripts/merge-pr');
 
@@ -252,7 +252,7 @@ test('the ticket check in merge and in the commit check share one pattern', () =
 });
 
 test('the hook skips with a warning when the check script is missing from the checkout', () => {
-  const body = hookBody('pre-push', 'skills/x/brain-git-check.js');
+  const body = hookBody('pre-push', 'skills/x/brainfab-git-check.js');
   assert.match(body, /if \[ ! -f "\$CHECK" \]; then .* exit 0; fi/);
   assert.match(body, /node "\$CHECK" push$/m);
 });
@@ -289,7 +289,7 @@ test('a repository with no changelog fails P13 rather than passing silently', ()
 });
 
 const { isPending } = require('../skills/git-workflow-and-versioning/scripts/merge-pr');
-const { requiredChangelogs: reqChangelogs } = require('../skills/git-workflow-and-versioning/scripts/brain-git-check');
+const { requiredChangelogs: reqChangelogs } = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');
 
 test('a run still in progress blocks the merge, even when an older run of the same check passed', () => {
   const view = { state: 'OPEN', title: 'ENG-1: x', reviewDecision: 'APPROVED', statusCheckRollup: [
@@ -775,7 +775,7 @@ test('merge-pr leaves a checked-out branch only to a teardown that will delete i
   assert.strictEqual(pendingTeardown('ENG-4-swap', repo, head('ENG-4-swap')), null);
   // ...also when that registration carries some other mark
   const admin = execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: path.join(parent, 'ENG-4-swap'), encoding: 'utf8' }).trim();
-  fs.writeFileSync(path.join(admin, 'brain-env-mark'), 'not-spawns');
+  fs.writeFileSync(path.join(admin, 'brainfab-env-mark'), 'not-spawns');
   assert.strictEqual(pendingTeardown('ENG-4-swap', repo, head('ENG-4-swap')), null);
   // a local-only commit beyond the merged head: P7 is open now, not pending teardown
   spawn('ENG-5-extra');

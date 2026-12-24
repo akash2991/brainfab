@@ -13,12 +13,12 @@ const { handleClaudeHook } = require('../runtime/langfuse/claude.cjs');
 const { runContext } = require('../runtime/langfuse/context-cli.cjs');
 
 function fixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-real-flow-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-real-flow-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'); fs.mkdirSync(cwd);
   const put = (rel, body) => { const file = path.join(cwd, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body); };
-  put('.agent-brain/tracing.json', JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
-  put('.agent-brain/observability/pi.js', '// discovery fixture, never executed\n');
+  put('.brainfab/tracing.json', JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
+  put('.brainfab/observability/pi.js', '// discovery fixture, never executed\n');
   put('.claude/agents/backend-engineer.md', 'Synthetic known role\n');
   put('.agents/skills/coding-standards/SKILL.md', 'Synthetic known skill\n');
   const records = []; let now = Date.now();
@@ -43,7 +43,7 @@ test('unfinished actor identities are allocated locally without racing terminal 
 test('Claude adapter uses real context/privacy/flow for exact native child lineage and semantic attribution', async t => {
   const { flow, records, sessionId, hook } = fixture(t);
   await hook('SessionStart', { model: 'claude-opus-4-6' });
-  await hook('UserPromptSubmit', { prompt: '/brain backend-engineer --ticket TEST-17' });
+  await hook('UserPromptSubmit', { prompt: '/brainfab backend-engineer --ticket TEST-17' });
   await hook('PreToolUse', { tool_use_id: 'dispatch', tool_name: 'Agent' });
   await hook('SubagentStart', { agent_id: 'exact-child', agent_type: 'backend-engineer' });
   await hook('SubagentStop', { agent_id: 'exact-child' });
@@ -57,9 +57,9 @@ test('Claude adapter uses real context/privacy/flow for exact native child linea
   assert.ok(records.some(record => record.context.persona === 'backend-engineer' && record.context.ticketId === 'TEST-17'));
 });
 
-test('real flow distinguishes skill expansion from brain command, and detects an interrupted unidentified second prompt', async t => {
+test('real flow distinguishes skill expansion from brainfab command, and detects an interrupted unidentified second prompt', async t => {
   const { records, hook } = fixture(t);
-  await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'brain', command_args: 'backend-engineer TEST-17' });
+  await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'brainfab', command_args: 'backend-engineer TEST-17' });
   await hook('UserPromptExpansion', { expansion_type: 'slash_command', command_name: 'coding-standards' });
   await hook('PreToolUse', { tool_name: 'Skill', tool_use_id: 'skill-failed', tool_input: { skill: 'never-used' } });
   await hook('PostToolUseFailure', { tool_name: 'Skill', tool_use_id: 'skill-failed', tool_input: { skill: 'never-used' } });
@@ -69,7 +69,7 @@ test('real flow distinguishes skill expansion from brain command, and detects an
   const latest = records.at(-1);
   assert.equal(latest.outcome, 'interrupted');
   assert.ok(latest.context.skillsInvoked.includes('coding-standards'));
-  assert.ok(!latest.context.skillsInvoked.includes('brain'));
+  assert.ok(!latest.context.skillsInvoked.includes('brainfab'));
   assert.ok(!latest.context.skillsInvoked.includes('never-used'));
   assert.ok(!JSON.stringify(records).includes('CANARY_PRIVATE_BODY'));
 });
@@ -96,7 +96,7 @@ test('an unresolved native child can set its own context without bypassing linea
   const binding = flow.createToolLaunch(child);
   assert.equal(flow.store.resolveLaunch({ nonce: binding.nonce }), null, 'export still cannot resolve this child');
   const result = runContext(['set', '--persona', 'backend-engineer', '--ticket', 'TEST-18'], {
-    cwd, flow, env: { BRAIN_TRACE_LAUNCH_ID: binding.nonce }
+    cwd, flow, env: { BRAINFAB_TRACE_LAUNCH_ID: binding.nonce }
   });
   assert.equal(result.persona, 'backend-engineer');
   assert.equal(result.ticketId, 'TEST-18');
@@ -120,14 +120,14 @@ test('supported actor contexts identify root and pending child exactly, while al
   const childActor = actorFrom(await hook('SubagentStart', { agent_id: 'explicit-child' }));
   assert.notEqual(flow.actorForTool(childActor).rootSpanId, flow.actorForTool(rootActor).rootSpanId);
   assert.equal(flow.resolve(flow.actorForTool(childActor)), null);
-  const env = { BRAIN_TRACE_LAUNCH_ID: rootActor };
+  const env = { BRAINFAB_TRACE_LAUNCH_ID: rootActor };
   const context = runContext(['--actor', childActor, 'set', '--persona', 'backend-engineer', '--ticket', 'TEST-21'], { cwd, flow, env });
   assert.equal(context.ancestryPending, true); assert.equal(context.sessionId, 'UNKNOWN');
   assert.equal(context.ticketId, 'TEST-21'); assert.equal(flow.session(sessionId).ticketId, null);
   for (const agent_id of [undefined, 'explicit-child']) for (const command of [
     'echo PRIVATE_COMMAND', 'cd subdir && pi --print "PRIVATE_PROMPT"',
     'X=1 node child.cjs | tee /dev/null', 'echo first\nclaude --print "second"',
-    "export BRAIN_TRACE_LAUNCH_ID='foreign'\ntrue", '$(echo PRIVATE_COMMAND)'
+    "export BRAINFAB_TRACE_LAUNCH_ID='foreign'\ntrue", '$(echo PRIVATE_COMMAND)'
   ]) {
     const payload = { cwd, session_id: sessionId, hook_event_name: 'PreToolUse', agent_id,
       tool_use_id: `bash-${flow.id()}`, tool_name: 'Bash', tool_input: { command, timeout: 42 } };
@@ -149,7 +149,7 @@ test('supported actor contexts identify root and pending child exactly, while al
 });
 
 test('real disk outbox and pinned SDK drain deferred batches beyond count/byte capacities across restart', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-backlog-sdk-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-backlog-sdk-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'); fs.mkdirSync(cwd);
   const make = () => createFlow({ cwd, stateDir, env: {} });
@@ -215,7 +215,7 @@ test('real disk outbox and pinned SDK drain deferred batches beyond count/byte c
 });
 
 test('late historical rebase exports captured semantics through the real outbox and SDK without selecting the old turn', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-historical-sdk-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-historical-sdk-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'); fs.mkdirSync(cwd);
   const flow = createFlow({ cwd, stateDir, env: {} });
@@ -299,7 +299,7 @@ function flowWorker(config) {
     const run=c.restart?flow.session(c.nativeSessionId):flow.begin({cwd:c.cwd,nativeSessionId:c.nativeSessionId});
     const now=Date.now(); const record=(f,r)=>({id:f.id(),parentId:r.rootSpanId,type:'GENERATION',startTime:now,endTime:now,outcome:'completed'});
     if(!c.restart){flow.submit(run,[record(flow,run)]);
-      if(c.descendant){const launch=flow.createToolLaunch(run);const nested=createFlow({cwd:c.cwd,stateDir:c.stateDir,env:{BRAIN_TRACE_LAUNCH_ID:launch.nonce}});
+      if(c.descendant){const launch=flow.createToolLaunch(run);const nested=createFlow({cwd:c.cwd,stateDir:c.stateDir,env:{BRAINFAB_TRACE_LAUNCH_ID:launch.nonce}});
         const child=nested.begin({cwd:c.cwd,nativeSessionId:require('node:crypto').randomUUID()});nested.submit(child,[record(nested,child)]);}}
     const seen=[];flow.flush({dependencyRoot:c.dependencyRoot,timeoutMs:10000,exporterFactory:()=>({export(spans,cb){seen.push(...spans.map(s=>({trace:s.spanContext().traceId,native:JSON.parse(s.attributes['langfuse.observation.metadata.nativeSessionId'])})));cb({code:0})},async shutdown(){}})})
       .then(result=>console.log(JSON.stringify({run,resolved:!!flow.resolve(run),result,seen})));`;
@@ -346,7 +346,7 @@ test('actual two-process consumers enforce single-use ownership initially and af
     assert.equal(next.resolve(turn).parentSpanId, parent.rootSpanId, 'another turn retains the same owner');
     const tool = parentFlow.createToolLaunch(parent);
     for (let i = 0; i < 2; i++) {
-      const bashChild = createFlow({ cwd, stateDir, env: { BRAIN_TRACE_LAUNCH_ID: tool.nonce } });
+      const bashChild = createFlow({ cwd, stateDir, env: { BRAINFAB_TRACE_LAUNCH_ID: tool.nonce } });
       const child = bashChild.begin({ cwd, nativeSessionId: crypto.randomUUID() });
       assert.equal(bashChild.resolve(child).parentSpanId, parent.rootSpanId, 'explicit multi-use Bash capability remains reusable');
     }
@@ -354,7 +354,7 @@ test('actual two-process consumers enforce single-use ownership initially and af
 });
 
 test('many completed Claude runs/tools/generations expire on disk while an active session retains replay state', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-checkpoint-lifecycle-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-checkpoint-lifecycle-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project'), stateDir = path.join(root, 'state'); fs.mkdirSync(cwd);
   let now = Date.now();

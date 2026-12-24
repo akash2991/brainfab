@@ -19,8 +19,8 @@ build/
 terraform.tfvars
 *.tfplan
 evals/lab/results/
-evals/lab/fixture-brain/
-evals/lab/fixture2-brain/
+evals/lab/fixture-brainfab/
+evals/lab/fixture2-brainfab/
 evals/lab/venv/
 evals/lab/prompts.json
 evals/lab/notes*.json

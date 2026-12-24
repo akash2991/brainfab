@@ -31,7 +31,7 @@ const { spawn } = require('node:child_process');
 const test = require('node:test');
 
 const runtime = path.join(__dirname, '../runtime/langfuse');
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brain-grid-')));
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-grid-')));
 const INLINE_MS = 1000;      // the event cap for unkilled cells
 const LIFETIME_MS = 2000;    // the uploader's lifetime
 const STALL_MS = 3500;       // longer than every cap
@@ -59,8 +59,8 @@ const dir = process.env.GRID_PIDS;
 // Worker threads load this too; only a process's main thread records it.
 if (dir && require('node:worker_threads').isMainThread) {
   const argv = process.argv.slice(1);
-  const role = argv.includes('--agent-brain-detached') ? (argv.includes('flush') ? 'uploader' : 'event')
-    : argv.some(arg => arg === '--agent-brain-hook-child' || arg === '--claude-hook-child') ? 'child' : 'entry';
+  const role = argv.includes('--brainfab-detached') ? (argv.includes('flush') ? 'uploader' : 'event')
+    : argv.some(arg => arg === '--brainfab-hook-child' || arg === '--claude-hook-child') ? 'child' : 'entry';
   try { fs.writeFileSync(path.join(dir, 'pid-' + process.pid), role); } catch {}
   if (role === 'uploader' && process.env.GRID_NO_UPLOADER === '1') process.exit(0);
   // A stall during startup, before the runtime's own code runs: a parent
@@ -91,7 +91,7 @@ function project(stall) {
   const dir = fs.mkdtempSync(path.join(root, 'cell-'));
   const proj = path.join(dir, 'project'), bin = path.join(dir, 'bin'), pids = path.join(dir, 'pids');
   const stateDir = path.join(dir, 'state');
-  for (const sub of [path.join(proj, '.git'), path.join(proj, '.agent-brain'), path.join(proj, 'runtime'), bin, pids]) {
+  for (const sub of [path.join(proj, '.git'), path.join(proj, '.brainfab'), path.join(proj, 'runtime'), bin, pids]) {
     fs.mkdirSync(sub, { recursive: true });
   }
   fs.mkdirSync(stateDir, { mode: 0o700 });
@@ -104,7 +104,7 @@ function project(stall) {
   fs.mkdirSync(path.dirname(cache), { recursive: true });
   fs.symlinkSync(runtime, cache);
   fs.symlinkSync(runtime, path.join(proj, 'runtime/langfuse'));
-  fs.writeFileSync(path.join(proj, '.agent-brain/tracing.json'),
+  fs.writeFileSync(path.join(proj, '.brainfab/tracing.json'),
     JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only', runtime: 'runtime/langfuse' }));
   const seconds = { event: STALL_MS / 1000, 'event-short': SHORT_STALL_MS / 1000 }[stall];
   // Only the first call stalls (the runtime calls git several times), so a
@@ -160,11 +160,11 @@ async function runCell({ entry, stall = 'none', kill = 'none', state = 'normal' 
   let server, connections = 0;
   const env = { ...process.env, NODE_OPTIONS: `--require ${tracker}`, GRID_PIDS: cell.pids, GRID_STALL: stall,
     GRID_NO_UPLOADER: state === 'normal' ? '1' : '0', PATH: `${cell.bin}${path.delimiter}${process.env.PATH}`,
-    HOME: cell.home, BRAIN_TRACE_STATE_DIR: cell.stateDir, BRAIN_TRACE_HOOK_INLINE_MS: String(inline),
-    BRAIN_TRACE_HOOK_LIFETIME_MS: String(LIFETIME_MS),
+    HOME: cell.home, BRAINFAB_TRACE_STATE_DIR: cell.stateDir, BRAINFAB_TRACE_HOOK_INLINE_MS: String(inline),
+    BRAINFAB_TRACE_HOOK_LIFETIME_MS: String(LIFETIME_MS),
     LANGFUSE_PUBLIC_KEY: 'pk-lf-synthetic', LANGFUSE_SECRET_KEY: 'sk-lf-synthetic', LANGFUSE_BASE_URL: 'https://127.0.0.1:9' };
-  delete env.BRAIN_TRACE_HOOK_DEADLINE;
-  delete env.BRAIN_TRACING_ENABLED;
+  delete env.BRAINFAB_TRACE_HOOK_DEADLINE;
+  delete env.BRAINFAB_TRACING_ENABLED;
   delete env.LANGFUSE_TRACING_ENABLED;
   if (state === 'full') {
     // Fresh ownerless checkpoints fill the adapter cap: nothing can be

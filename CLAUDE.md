@@ -1,3 +1,3 @@
-# agent-brain
+# brainfab
 
 @AGENTS.md

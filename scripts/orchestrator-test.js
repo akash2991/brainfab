@@ -218,7 +218,7 @@ function setup() {
   const state = path.join(dir, 'herdr.json');
   const orchestratorPane = { pane_id: 'w1:p0', tab_id: 'w1:t0', agent: 'claude', agent_status: 'working', agent_session: { kind: 'id', value: 'orch-session' } };
   fs.writeFileSync(state, JSON.stringify({ seq: 0, calls: [], prompts: [], panes: { 'w1:p0': orchestratorPane } }));
-  const db = path.join(dir, 'project', '.agent-brain', 'orchestrator.db');
+  const db = path.join(dir, 'project', '.brainfab', 'orchestrator.db');
   const env = {
     ...process.env, HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p0', HERDR_TAB_ID: 'w1:t0', HERDR_WORKSPACE_ID: 'w1',
     ORCHESTRATOR_HERDR: herdrBin, FAKE_HERDR_STATE: state, ORCHESTRATOR_DB: db,
@@ -301,9 +301,9 @@ test('a worker tab uses assignment metadata, never cwd, worktree, unverified tic
 
 test('workers get a resumable session id and the recording hooks; other kinds get nothing', () => {
   const row = { id: 1, title: 't', harness: 'claude', native_session_id: 'u-1', model: 'claude-opus-5-5', effort: 'medium' };
-  const fresh = harnessArgs(row, false, { settingsFile: '/p/.agent-brain/orchestrator.db.claude-settings.json' });
+  const fresh = harnessArgs(row, false, { settingsFile: '/p/.brainfab/orchestrator.db.claude-settings.json' });
   assert.deepStrictEqual(fresh.slice(0, 2), ['--session-id', 'u-1']);
-  assert.strictEqual(fresh[fresh.indexOf('--settings') + 1], '/p/.agent-brain/orchestrator.db.claude-settings.json');
+  assert.strictEqual(fresh[fresh.indexOf('--settings') + 1], '/p/.brainfab/orchestrator.db.claude-settings.json');
   assert.strictEqual(fresh[fresh.indexOf('--name') + 1], 'S1 t');
   assert.ok(fresh.join(' ').length < 400, 'Herdr types the launch line into a shell limited to 1024 bytes');
   assert.deepStrictEqual(Object.keys(claudeSettings().hooks).sort(), ['PreCompact', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
@@ -386,8 +386,8 @@ test('new launches a tracked worker in its own tab, adopts the persona with its 
     assert.strictEqual(out.label, pane.label);
     assert.strictEqual(pane.args[pane.args.indexOf('--name') + 1], 'S1 fix-login-button (web-engineer)');
     assert.ok(pane.args.includes('claude-opus-5-5') && pane.args.includes('medium'));
-    // A multi-line paste does not run a slash command, so /brain goes alone, on one line, and is waited for.
-    assert.match(h.prompts[0].text, /^\/brain web-engineer \[orchestrator S1\] Adopt this persona[^\n]*$/);
+    // A multi-line paste does not run a slash command, so /brainfab goes alone, on one line, and is waited for.
+    assert.match(h.prompts[0].text, /^\/brainfab web-engineer \[orchestrator S1\] Adopt this persona[^\n]*$/);
     assert.ok(h.prompts[0].wait && !h.prompts[1].wait);
     assert.match(h.prompts[1].text, /^\[orchestrator S1\] The login button overlaps/);
     const row = t.row(1);
@@ -1201,7 +1201,7 @@ for (const kind of ['bare basename', 'prefixed basename', 'hook exact path', 'ho
       assert.strictEqual(row.transcript_path, !wrongKind && kind.endsWith('basename') ? pane.agent_session.value : hookPath);
       const { pending } = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
       const [persona, brief] = JSON.parse(pending);
-      assert.match(persona.text, /^\/brain builder /);
+      assert.match(persona.text, /^\/brainfab builder /);
       assert.strictEqual(brief.request, request);
       if (foreign || wrongKind || kind === 'changed conversation') {
         assert.strictEqual(launched.action, 'waiting');
@@ -1248,7 +1248,7 @@ for (const [name, patch, diagnostic] of [
       const out = json(t.run(['new', '--json', '--harness', 'pi', '--persona', 'builder', '--title', 'Pi', '--request', request, '--reason', 'r']));
       const staged = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
       const [persona, brief] = store.pendingOf(staged);
-      assert.match(persona.text, /^\/brain builder /);
+      assert.match(persona.text, /^\/brainfab builder /);
       assert.strictEqual(brief.request, request);
       assert.strictEqual(out.action, 'waiting');
       assert.strictEqual(out.waiting, 'worker-unverified');
@@ -1424,7 +1424,7 @@ for (const source of ['hook', 'Herdr fallback']) {
       assert.strictEqual(t.row(1).pending, null);
       const prompts = t.herdrState().prompts.filter(p => p.pane === restarted.pane_id);
       assert.strictEqual(prompts.length, 2, 'persona and brief were delivered without manual deliver');
-      assert.match(prompts[0].text, /^\/brain scout/);
+      assert.match(prompts[0].text, /^\/brainfab scout/);
       assert.match(withoutReceipt(prompts[1].text), /^\[orchestrator S1\] add backoff[\s\S]*report --summary[\s\S]*This continues the work of session S1/);
 
       fs.writeFileSync(replacement, '{}\n');
@@ -1508,7 +1508,7 @@ for (const superseded of [false, true]) {
       assert.strictEqual(row.routing_rev, stage.routing_rev + (superseded ? 2 : 0));
       assert.deepStrictEqual(t.herdrState().panes[out.pane_id].args.slice(0, 2), ['--session-id', id]);
       const [persona, brief] = store.pendingOf(stage);
-      assert.match(persona.text, /^\/brain scout/);
+      assert.match(persona.text, /^\/brainfab scout/);
       assert.strictEqual(brief.request, 'Unique restart request');
       const calls = t.trace().slice(from);
       assert.deepStrictEqual(calls.filter(([, verb]) => verb === 'prompt').map(([, , pane, text]) => [pane, withoutReceipt(text)]),
@@ -1648,12 +1648,12 @@ test('an interrupted send is unknown: nothing resends or drops it until it is se
     t.patchHerdr(s => { delete s.panes[tab.pane_id]; });
     assert.match(t.run(['resume', 'S1', '--request', 'x', '--reason', 'r']).stderr, /delivery is unknown/, 'resume does not replay it');
     assert.match(t.run(['relaunch', 'S1', '--request', 'x', '--reason', 'r']).stderr, /delivery is unknown/, 'nor relaunch');
-    assert.strictEqual(t.herdrState().prompts.filter(p => p.text.startsWith('/brain')).length, 1);
+    assert.strictEqual(t.herdrState().prompts.filter(p => p.text.startsWith('/brainfab')).length, 1);
 
     ok(t.run(['settle', 'S1', '--drop']));
     json(t.run(['resume', 'S1', '--json', '--reason', 'deliver the held brief']));
     const texts = t.herdrState().prompts.map(p => p.text);
-    assert.strictEqual(texts.filter(x => x.startsWith('/brain')).length, 1);
+    assert.strictEqual(texts.filter(x => x.startsWith('/brainfab')).length, 1);
     assert.match(texts.at(-1), /^\[orchestrator S1\] audit the API/);
   } finally { t.cleanup(); }
 });
@@ -2930,7 +2930,7 @@ test('the Claude hook records prompts, compactions, the transcript, and a /clear
 test('a recorder never creates a record, never fails on an unusable one, and never prints', () => {
   const t = setup();
   try {
-    const missing = path.join(t.dir, 'gone', '.agent-brain', 'orchestrator.db');
+    const missing = path.join(t.dir, 'gone', '.brainfab', 'orchestrator.db');
     const unusable = path.join(t.dir, 'a-directory.db');
     fs.mkdirSync(unusable);
     for (const db of [missing, unusable]) {
@@ -3612,7 +3612,7 @@ test('an opener that read version 1 while another migrated it does not migrate i
   } finally { if (d) d.close(); t.cleanup(); }
 });
 
-test('an opener that read version 1 while a newer brain migrated past it refuses, and leaves the version alone', async () => {
+test('an opener that read version 1 while a newer brainfab migrated past it refuses, and leaves the version alone', async () => {
   const t = setup();
   try {
     writeVersion1(t);
@@ -3668,8 +3668,8 @@ test('a recorder migrates a version-1 record it opens, and stays silent on a new
     d.close();
     const newer = ok(t.run(['hook', 'claude'], { ORCHESTRATOR_SESSION: '1' }, prompt));
     assert.strictEqual(newer.stdout + newer.stderr, '', 'a recorder never prints');
-    assert.match(fs.readFileSync(`${t.db}.hook.log`, 'utf8'), /claude prompt: .*Update the brain/);
-    assert.match(t.run(['find']).stderr, /Update the brain/);
+    assert.match(fs.readFileSync(`${t.db}.hook.log`, 'utf8'), /claude prompt: .*Update brainfab/);
+    assert.match(t.run(['find']).stderr, /Update brainfab/);
   } finally { t.cleanup(); }
 });
 
@@ -3731,7 +3731,7 @@ const v3Guidance =
 const v3Brief = (id, title, request) =>
   `[orchestrator S${id}] ${request}\n\nThe orchestrator started you as the worker for session S${id}: "${title}".\n${v3Guidance}`;
 const v3Persona = (id, persona) =>
-  `/brain ${persona} [orchestrator S${id}] Adopt this persona and declare; the brief follows in the next message.`;
+  `/brainfab ${persona} [orchestrator S${id}] Adopt this persona and declare; the brief follows in the next message.`;
 
 function openV3(t) {
   const { DatabaseSync } = require('node:sqlite');
@@ -3767,7 +3767,7 @@ test('a never-delivered v3 brief resumes with pinned reporting and its user text
 
     const results = path.join(t.dir, 'reports.jsonl');
     t.patchHerdr(s => { s.onPromptAccepted = scriptedWorker(t, `
-if (!prompt.startsWith('/brain ')) {
+if (!prompt.startsWith('/brainfab ')) {
   save(shell('node "$ORCHESTRATOR_CLI" report --summary "wrong runtime" --resolved'));
   save(report('Verified legacy answer'));
   save(report('Legacy assignment fully answered', '--resolved'));
@@ -5183,13 +5183,13 @@ test('the record, its sidecars, and its companions are kept out of git, also und
     const start = db => ok(spawnSync(process.execPath, [CLI, 'start', ...(db ? ['--db', db] : [])], { cwd: project, encoding: 'utf8',
       env: { ...t.env, ORCHESTRATOR_DB: '' } }));
     start();
-    start('.agent-brain/workers.db');
+    start('.brainfab/workers.db');
     for (const f of ['orchestrator.db', 'orchestrator.db-wal', 'orchestrator.db.claude-settings.json', 'workers.db', 'workers.db-wal', 'workers.db-shm', 'workers.db.hook.log']) {
-      fs.writeFileSync(path.join(project, '.agent-brain', f), fs.existsSync(path.join(project, '.agent-brain', f)) ? fs.readFileSync(path.join(project, '.agent-brain', f)) : '');
+      fs.writeFileSync(path.join(project, '.brainfab', f), fs.existsSync(path.join(project, '.brainfab', f)) ? fs.readFileSync(path.join(project, '.brainfab', f)) : '');
     }
-    fs.writeFileSync(path.join(project, '.agent-brain', 'notes.txt'), 'x');
+    fs.writeFileSync(path.join(project, '.brainfab', 'notes.txt'), 'x');
     const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: project, encoding: 'utf8' });
-    assert.strictEqual(status.trim(), '?? .agent-brain/notes.txt');
+    assert.strictEqual(status.trim(), '?? .brainfab/notes.txt');
   } finally { t.cleanup(); }
 });
 

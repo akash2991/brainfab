@@ -138,7 +138,7 @@ function projectRoot(cwd = process.cwd()) {
 }
 
 function dbPath(opts = {}) {
-  return path.resolve(opts.db || process.env.ORCHESTRATOR_DB || path.join(projectRoot(), '.agent-brain', 'orchestrator.db'));
+  return path.resolve(opts.db || process.env.ORCHESTRATOR_DB || path.join(projectRoot(), '.brainfab', 'orchestrator.db'));
 }
 
 // Files that belong to a record are named after it, so one exclude covers them.
@@ -520,9 +520,9 @@ function brief(row, request, { context } = {}) {
   const assignment = { text: lines.join('\n'), request, state: 'pending' };
   // A multi-line prompt arrives as pasted text, and a slash command inside a
   // paste is not run. So the persona is adopted with its own one-line
-  // /brain prompt, and the brief follows once that turn settles.
+  // /brainfab prompt, and the brief follows once that turn settles.
   if (!row.persona || !['claude', 'pi'].includes(row.harness)) return [assignment];
-  return [{ text: `/brain ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
+  return [{ text: `/brainfab ${row.persona} [orchestrator S${row.id}] Adopt this persona and declare; the brief follows in the next message.`, state: 'pending' }, assignment];
 }
 
 // A v3 first brief has no separate request field. Pair the guidance with its
@@ -551,7 +551,7 @@ function upgradeFirstBrief(entry, { id, parent_id }) {
 // about a launch environment it may not have. Held user text is unchanged.
 function claimedPromptText(claim) {
   const { text, request, queue } = claim;
-  if (queue.pane_id !== queue.launch_pane_id || text.startsWith('/brain ')) return text;
+  if (queue.pane_id !== queue.launch_pane_id || text.startsWith('/brainfab ')) return text;
   const command = `${WORKER_REPORT} --prompt-claim ${claim.id}`;
   if (request !== undefined) {
     const prefix = `[orchestrator S${queue.id}] ${request}${briefHeader(queue.id)}`;
@@ -565,7 +565,7 @@ function claimedPromptText(claim) {
 // worktree is shown as its own rather than stated again.
 function priorContext(db, row, heading, { related = false } = {}) {
   const prompts = store.recentPrompts(db, row.id, 5);
-  const held = store.pendingOf(row).filter(e => e.state === 'pending').map(e => e.text).filter(t => !t.startsWith('/brain '));
+  const held = store.pendingOf(row).filter(e => e.state === 'pending').map(e => e.text).filter(t => !t.startsWith('/brainfab '));
   return [
     `${heading} S${row.id} ("${row.title}")${row.ticket ? `, ticket ${row.ticket}` : ''}:`,
     `- intent: ${oneLine(row.intent, 400)}`,

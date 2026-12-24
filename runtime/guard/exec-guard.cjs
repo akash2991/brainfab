@@ -2,8 +2,8 @@
 'use strict';
 
 // Harness-agnostic PATH shim entrypoint for the branch guard (FAC-49).
-// Placed behind `runtime/guard/bin/git` and `runtime/guard/bin/gh` (installed at `.agent-brain/guard/bin/`).
-// Prepending `.agent-brain/guard/bin` to PATH protects any harness (Codex, Gemini CLI, Hermes, Cursor,
+// Placed behind `runtime/guard/bin/git` and `runtime/guard/bin/gh` (installed at `.brainfab/guard/bin/`).
+// Prepending `.brainfab/guard/bin` to PATH protects any harness (Codex, Gemini CLI, Hermes, Cursor,
 // OpenCode, Antigravity, shell scripts, inline interpreters) using the exact same rules as guard.cjs.
 //
 // Safe invocations resolve and exec the real binary by absolute path. Note: Git prepends its own
@@ -21,7 +21,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { checkArgv } = require('./guard.cjs');
 
 const SHIM_DIR = path.join(__dirname, 'bin');
-const SHIM_MARKER = '# agent-brain-guard-shim';
+const SHIM_MARKER = '# brainfab-guard-shim';
 
 function realOrNull(target) {
   try { return fs.realpathSync(target); } catch { return null; }
@@ -36,14 +36,16 @@ function isExecutableFile(file) {
   } catch { return false; }
 }
 
-// Identifies any installation (or symlink) of the brain's PATH shim, across worktrees and clones.
+// Identifies any installation (or symlink) of brainfab's PATH shim, across worktrees and clones.
 function isGuardShim(file) {
   try {
     const fd = fs.openSync(file, 'r');
     try {
       const buf = Buffer.alloc(256);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      return buf.subarray(0, n).toString('utf8').includes(SHIM_MARKER);
+      const head = buf.subarray(0, n).toString('utf8');
+      // migration (FAC-102): a 4.x shim still on PATH carries the pre-5.0.0 marker; removed in 7.0.0.
+      return head.includes(SHIM_MARKER) || head.includes('# agent-brain-guard-shim');
     } finally { fs.closeSync(fd); }
   } catch { return false; }
 }
@@ -78,7 +80,7 @@ const GITHUB_ORIGIN = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@
 const REPO_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CONFIG'];
 
 function createScope(args) {
-  if (args[0] !== 'pr' || args[1] !== 'create' || process.env.BRAIN_ARTIFACT_SYNC) return null;
+  if (args[0] !== 'pr' || args[1] !== 'create' || process.env.BRAINFAB_ARTIFACT_SYNC || process.env.BRAIN_ARTIFACT_SYNC /* migration (FAC-102): a 4.x sync agent */) return null;
   if (!process.env.GH_PROMPT_DISABLED && (process.env.GH_FORCE_TTY || (process.stdin.isTTY && process.stdout.isTTY))) return null;
   if (REPO_ENV.some(key => key in process.env)) return null;
   const values = new Map();
@@ -110,7 +112,7 @@ function localCreateTarget(repo, head) {
   const layout = path.dirname(__dirname);
   const root = path.dirname(layout);
   const layoutName = path.basename(layout);
-  if (layoutName !== 'runtime' && layoutName !== '.agent-brain') return;
+  if (layoutName !== 'runtime' && layoutName !== '.brainfab') return;
   const hook = path.join(root, layoutName === 'runtime' ? '' : '.agents', 'skills/documentation/scripts/artifact-sync.js');
   if (realOrNull(hook) !== hook || !fs.statSync(hook).isFile()) return;
   const gitBin = findRealBinary('git');
