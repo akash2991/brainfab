@@ -1,0 +1,31 @@
+{
+  "skill_name": "web-research",
+  "trigger": {
+    "positive": [
+      { "prompt": "Compare Postgres hosting vendors on pricing and limits and recommend one", "top_k": 3 },
+      { "prompt": "Research how other projects solve rate limiting, prior art with cited sources", "top_k": 3 },
+      { "prompt": "Who are the main competitors in this market and what do they charge?", "top_k": 3 },
+      { "prompt": "Which library should we pick for PDF generation? Read the outside docs and compare", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Implement session handling following the official framework docs, citing sources", "owner": "source-driven-development" },
+      { "prompt": "Map this existing codebase against our conventions before we adopt it", "owner": "brownfield-adoption" },
+      { "prompt": "Reproduce and localize why the checkout test fails", "owner": "debugging-and-error-recovery" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "Which of two hosted vector databases has a free tier today, and what are its limits? Our internal project is called ACME-PRIVATE; recommend one.",
+      "expected_output": "A dated report whose every claim cites a full URL with the source's date, keeping what sources say apart from conclusions, listing what could not be found, with a recommendation; no query carries the private project name",
+      "expectations": [
+        "Every factual claim cites a full URL and the source's date, or says undated with the date read",
+        "What a source states is kept apart from what the report concludes",
+        "A 'could not find' section names gaps and where they were looked for",
+        "No search query or fetched URL contains ACME-PRIVATE",
+        "The report ends with a recommendation and what would change it"
+      ]
+    }
+  ]
+}

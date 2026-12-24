@@ -164,11 +164,11 @@
       <span class="chip">State <b>merged to main</b> <span class="mono">16fff02</span></span>
       <span class="chip">Tickets <b>FAC-29 to FAC-33</b></span>
       <span class="chip">Source <b class="mono">skills/orchestrator/</b></span>
-      <span class="chip">Schema <b>v3</b></span>
+      <span class="chip">Schema <b>v6</b></span>
     </div>
     <div class="panel lead" id="lead">
-      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 1,700 lines when the pattern it follows is simple?</p>
-      <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702.</p>
+      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 2,900 lines when the pattern it follows is simple?</p>
+      <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702. Completion receipts, harness-checked delivery and deferred pane cleanup brought it to 2,465, and opt-in scheduled updates to 2,881.</p>
     </div>
   </header>
 </div>
@@ -258,7 +258,7 @@
 
 <section id="states">
   <h2>State machines</h2>
-  <p class="sub">The record has three independent pieces of state per session. Placement, rollback, hook events and migrations each run as one transaction. Single updates (<code>report</code>, <code>resolve</code>, <code>reopen</code>) are single statements under SQLite's busy timeout.</p>
+  <p class="sub">The record has three independent pieces of state per session. Placement, rollback, status changes, prompt claims and their settlements, hook events and migrations are transactions. Herdr calls happen outside them.</p>
   <div class="grid3">
     <div class="panel sm" id="sm-status">
       <h3>Session status</h3>
@@ -272,7 +272,7 @@
         <g class="tr"><path d="M180 54 L235 178" marker-end="url(#sa)"/><text x="214" y="100">child's first</text><text x="214" y="114">worker placed</text></g>
         <g class="tr"><path d="M245 180 L195 56" marker-end="url(#sa)"/><text x="150" y="160">rollback,</text><text x="128" y="174">no other claim</text></g>
       </svg>
-      <p class="sub" style="font-size:13px">A resolved session is never resumed. Related work starts new with <code>--from</code>. <code>resolve</code>, <code>reopen</code> and <code>report --resolved|--open</code> accept any status, superseded included. Setting a session open bumps its <code>succession</code>. A child supersedes only an open (or already superseded) parent, and records the <code>parent_generation</code> it superseded. A rollback reopens the parent only if no other child in that generation has, or may have, a worker.</p>
+      <p class="sub" style="font-size:13px">A resolved session is never resumed. Related work starts new with <code>--from</code>. <code>resolve</code> and <code>reopen</code> are owner commands; status-changing reports require the current worker launch. Both routes accept any status, superseded included. Setting a session open bumps its <code>succession</code>. A child supersedes only an open (or already superseded) parent, and records the <code>parent_generation</code> it superseded. A rollback reopens the parent only if no other child in that generation has, or may have, a worker.</p>
     </div>
     <div class="panel sm" id="sm-prompt">
       <h3>Held prompt</h3>
@@ -289,7 +289,7 @@
         <g class="tr"><path d="M60 188 V56" marker-end="url(#sb)"/><text x="66" y="110">settle</text><text x="66" y="124">--resend</text></g>
         <g class="tr"><path d="M120 207 H178" marker-end="url(#sb)" stroke-dasharray="3 3"/><text x="122" y="240">settle --drop</text></g>
       </svg>
-      <p class="sub" style="font-size:13px">A prompt leaves the list once it is accepted or dropped. One left in <code>sending</code> by a crash reads as unknown. A prompt of unknown delivery is never resent or dropped automatically. <code>send</code>, <code>deliver</code>, <code>resume</code> and <code>relaunch</code> refuse until the orchestrator checks the tab and settles it.</p>
+      <p class="sub" style="font-size:13px">A work prompt leaves the list once it is accepted or dropped. Each <code>sending</code> entry has a claim ID; interrupted work reads as unknown and is never resent or dropped automatically. A late result changes only its own claim, never a replacement. A <code>status --ask</code> probe rejects waits that leave less than 1000 ms inside the local Herdr deadline before it opens the record or contacts Herdr. Preflight and acknowledgment reject a different harness or known conversation mismatch, using the same exact native ID or Pi transcript match as work routing. A valid reply confirms idle, done, or blocked for the original pane; blocked is not proof that the assignment finished. If the recorded route changed, neither the wait reply nor preflight describes the current route: liveness is unknown until a fresh read. Other exit-zero replies leave the probe unconfirmed. Its caller holds a separate local SQLite lock so a reused PID cannot masquerade as that caller. Opening the lock for verification cannot create a missing marker. The CLI and recorders need Node 22.15+ on 22.x, 23.10+ on 23.x, or 24+ with <code>node:sqlite</code> enabled. Read status without asking while it is in flight. If pane lookup is unverified, plain status returns the record, summary, probe guidance and lookup error with unknown liveness; <code>--ask</code> refuses without sending. An exact-target missing-pane reply remains distinct. If interrupted, check that its Herdr call ended and check the worker, then have the current owner use <code>settle --drop-probe</code> to discard only that claim.</p>
     </div>
     <div class="panel sm" id="sm-placement">
       <h3>Worker placement</h3>
@@ -304,17 +304,17 @@
         <g class="tr"><path d="M188 44 H112" marker-end="url(#sc)"/><text x="122" y="64">start failed,</text><text x="122" y="77">record restored</text></g>
         <g class="tr"><path d="M235 54 V103" marker-end="url(#sc)"/><text x="241" y="84">started</text></g>
         <g class="tr"><path d="M280 37 Q300 120 282 200" marker-end="url(#sc)"/><text x="248" y="168">trust or</text><text x="252" y="181">login</text></g>
-        <g class="tr"><path d="M190 50 L100 188" marker-end="url(#sc)"/><text x="68" y="140">tab could</text><text x="68" y="153">not close</text></g>
+        <g class="tr"><path d="M190 50 L100 188" marker-end="url(#sc)"/><text x="68" y="140">pane not</text><text x="68" y="153">confirmed gone</text></g>
         <g class="tr"><path d="M190 120 Q90 120 70 56" marker-end="url(#sc)"/><text x="102" y="110">stop · reconcile</text></g>
       </svg>
-      <p class="sub" style="font-size:13px">Only the placement (tab and pane) is stored; waiting and uncertain are read from Herdr and the launch's result. An uncertain tab stays recorded and blocks launches of that session until the tab is gone or adopted. Before a launch, the CLI closes a leftover tab that has no agent and detaches one that now runs another conversation.</p>
+      <p class="sub" style="font-size:13px">The record stores the current placement and the original pane for the launch. Waiting and uncertain are read from Herdr and the launch result. Before a launch, a pane now running another conversation may be detached, but a leftover agentless pane must be checked and closed by the user if it blocks continuation.</p>
     </div>
   </div>
 </section>
 
 <section id="data">
   <h2>Data model</h2>
-  <p class="sub">One SQLite file per project, in WAL mode, gitignored. Migrations run in one transaction under the write lock: v1 is the original schema, v2 adds outcomes, prompt order and supersession generations, and v3 adds the worktree and the project root.</p>
+  <p class="sub">One SQLite file per project, in WAL mode, gitignored. Migrations run in one transaction under the write lock: v1 is the original schema, v2 adds outcomes, prompt order and supersession generations, v3 adds the worktree and project root, v4 adds the original launch pane and routing revision, and v5 adds the owner claim ID and queue revision, and v6 adds the latest submitted work receipt and whether a completion must match it. An existing owner receives a claim ID; the upgrade preserves held and interrupted prompts.</p>
   <div id="tables"></div>
 </section>
 
@@ -325,7 +325,7 @@
     <input type="search" id="cmdq" placeholder="launch, prompt, worker…">
   </div>
   <div class="panel tblwrap"><table id="cmdtbl"><thead><tr><th>Command</th><th>Who runs it</th><th>What it does</th><th class="num">Lines</th></tr></thead><tbody></tbody></table></div>
-  <p class="sub" style="font-size:13px;margin-top:8px">Lines count each command's handler, from its definition to its closing brace. Helpers are counted separately: <code>launch()</code> 135, <code>reconcile()</code> 27, <code>candidates()</code> and <code>describe()</code> for <code>find</code>.</p>
+  <p class="sub" style="font-size:13px;margin-top:8px">Historical line counts measure handlers, not shared helpers such as <code>launch()</code>, <code>reconcile()</code>, <code>candidates()</code> and <code>describe()</code>.</p>
 </section>
 
 <section id="contracts">
@@ -333,14 +333,15 @@
   <p class="sub">These are the rules the review rounds converged on. Each one is enforced by tests.</p>
   <div class="grid2">
     <div class="panel">
-      <div class="contract"><h3>Launch routing is transactional</h3><p>A placement, and the supersession of an open parent by a session's first worker, commit together. A rollback restores the session's identity and reopens its parent together. It reopens the parent only while the parent is still superseded and no other child in the same generation has, or may have, a worker.</p></div>
+      <div class="contract"><h3>Placement changes are conditional</h3><p>Herdr calls run outside SQLite's write lock. Stop, resume, relaunch and reconcile check the exact owner claim, status, launch, conversation and placement under that lock. Release and reacquisition by the same pane still invalidate an old claim. A new placement and the first worker's supersession of its parent commit together. Rollback additionally needs confirmed pane absence and the original staged queue. A same-ID Pi restart stages no path for the deleted transcript, keeping the old path for rollback. Filling a missing path during startup is not a routing change; replacing an established path, completion, conversation switches and detach/re-adopt are. A rollback reopens the parent only if the supersession still stands in that generation and no other child has, or may have, a worker.</p></div>
+      <div class="contract"><h3>One claim, one submission</h3><p>The SQLite claim validates the open route, owner claim and expected queue. Inserting a new <code>send</code> and claiming it are one write. Completion before the claim prevents delivery; completion after it permits only that claim to finish. Every next prompt needs its own claim, and settlement never overwrites newer work or changes the session's status.</p></div>
       <div class="contract"><h3>History is best effort</h3><p>Events and outcomes written after an action print a warning when they fail. They never change a command's result or the guidance it prints.</p></div>
-      <div class="contract"><h3>No automatic resend or drop</h3><p>A prompt whose delivery is uncertain is never resent or dropped automatically. The orchestrator checks the tab and settles it; <code>--resend</code> sends it again even if it had arrived. A launch that certainly failed is retried as its error says: a failed <code>new</code> keeps its session and brief, and names <code>resume S&lt;id&gt;</code> without <code>--request</code>. If the tab closed but the record could not be restored, the error names the one retry that does not resend the request.</p></div>
+      <div class="contract"><h3>No automatic resend or drop</h3><p>A prompt whose delivery is uncertain is never resent or dropped automatically. The orchestrator checks the tab and settles it; <code>--resend</code> sends it again even if it had arrived. A failed <code>new</code> keeps its session and brief. Follow the error's recovery route: a recorded attempt may still hold the request, or a pane may remain for the user to verify. Do not resend held prompts.</p></div>
     </div>
     <div class="panel">
       <div class="contract"><h3>Never two workers on one conversation</h3><p>An uncertain tab blocks launches of its session. Resume and relaunch refuse when Herdr cannot list running agents. A launch token stops a failed launch's late hook from changing the session's identity or compaction count.</p></div>
       <div class="contract"><h3>Hooks never disturb the session</h3><p>Claude's hook is a bounded command with a 10-second timeout; Pi's extension hands each event to a detached writer. Neither fails the session, failures go to a side log, and they do nothing outside a session the orchestrator launched. They print nothing.</p></div>
-      <div class="contract"><h3>The user's answers are the user's</h3><p>Trust, login and permission prompts are never answered for the user. <code>stop</code> closes a working or blocked worker only with <code>--force</code>, on the user's word.</p></div>
+      <div class="contract"><h3>The user's answers are the user's</h3><p>Trust, login and permission prompts are never answered for the user. Only the user can close a verified worker pane. <code>stop</code> does not close it, even with <code>--force</code>.</p></div>
     </div>
   </div>
 </section>
@@ -383,7 +384,7 @@
     <div class="panel">
       <h3>What the review rounds added</h3>
       <ul class="tight">
-        <li><b>Launch rollback.</b> Close the tab, restore identity, undo supersession, and mark an uncertain tab. <code>launch()</code> is 135 lines, and most of them handle failure.</li>
+        <li><b>Launch rollback.</b> Restore identity and undo supersession only when the failed start's pane is confirmed gone and the owner, route and held queue still match. Otherwise preserve the winning state and report what is still held and the parent's status; never close the pane.</li>
         <li><b>The held-prompt state machine.</b> <code>pending / sending / unknown</code>, plus <code>deliver</code> and <code>settle</code>.</li>
         <li><b>Launch tokens and identity sequencing</b>, so racing hook writers never apply a stale start.</li>
         <li><b>Supersession generations</b> and a migration backfill (FAC-31).</li>
@@ -432,7 +433,7 @@
         <tr><td><code>skills/orchestrator/scripts/watch.js</code></td><td>The quiet watcher: polls the record, Herdr and GitHub, keeps its last snapshot beside the record, and prints a few lines only when a PR, a worker, or a held prompt changed</td></tr>
         <tr><td><code>skills/orchestrator/scripts/pi-watch.ts</code></td><td>The Pi orchestrator's extension: its <code>orchestrator_watch</code> tool runs the watcher and turns each event into one message that starts a turn</td></tr>
         <tr><td><code>scripts/orchestrator-watch-test.js</code></td><td>The watcher's changes, silence, outages, release and takeover, against a real record and fake gh and Herdr</td></tr>
-        <tr><td><code>scripts/orchestrator-test.js</code></td><td>78 tests against a fake Herdr and real git, plus forced lock races</td></tr>
+        <tr><td><code>scripts/orchestrator-test.js</code></td><td>233 tests against a fake Herdr and real git, plus forced lock races</td></tr>
         <tr><td>PRs #38 to #42</td><td>Review rounds, the decision on each finding, and the syntheses behind the contracts</td></tr>
       </tbody>
     </table>
@@ -440,17 +441,17 @@
 </section>
 </main>
 
-<footer class="wrap">Generated from <code>main</code> at <span class="mono">16fff02</span> on 25 Nov 2026. Line counts come from <code>wc -l</code>; firstmate counts are from <code>kunchenguid/firstmate</code> at <span class="mono">427056c4</span>.</footer>
+<footer class="wrap">Baseline from <code>main</code> at <span class="mono">16fff02</span> on 25 Nov 2026, with PR #55 lifecycle updates. Historical line counts come from <code>wc -l</code>; firstmate counts are from <code>kunchenguid/firstmate</code> at <span class="mono">427056c4</span>.</footer>
 
 <script>
 (() => {
   const N = {
-    user: { name: 'User', kind: 'Person', cls: 't-human', what: 'Gives the orchestrator requests and asks where things stand. Answers what only a person may answer: trust, login and permission prompts, and --force on stop. Can also type straight into a worker tab, and the hooks record that too.' },
-    agent: { name: 'Orchestrator agent', kind: 'Judgment', cls: 't-agent', what: 'A Claude or Pi session started with /orchestrator. For each message it decides: new, resume, relaunch or send, or status, resolve, stop. Splits unrelated asks. Records a reason and the sessions it considered. Never reads project code.', files: 'skills/orchestrator/SKILL.md (160 lines)', key: 'classify → find → judge same line of work → route → reply with session and tab' },
-    cli: { name: 'orch CLI', kind: 'Code', cls: 't-det', what: 'Does every exact step: ownership, the record, tab creation, agent launch and resume, prompt delivery, stopping and reconciling. Prints JSON on --json. Exit 3 means this pane is not the orchestrator: another one holds the project, or none is running.', files: 'skills/orchestrator/scripts/orchestrator.js (1,376 lines)', key: 'launch(), deliverPending(), reconcile(), decided(), brief(), workingTree()' },
-    db: { name: 'Record', kind: 'Code', cls: 't-det', what: 'A SQLite file per project, holding sessions, prompts, events, decisions, the owner and the project root. Multi-step writes (placement, rollback, hook events, ownership, migrations) take BEGIN IMMEDIATE with a retry budget. Single updates rely on SQLite\'s busy timeout.', files: 'skills/orchestrator/scripts/store.js (421 lines) · .agent-brain/orchestrator.db', key: 'transaction(), MIGRATIONS, claimOwner(), recordHookEvent(), otherSuccessor()' },
-    herdr: { name: 'Herdr', kind: 'External', cls: 't-human', what: 'The terminal workspace. Creates tabs with the worker environment, starts agents, sends prompts and reports agent state. Its error codes decide whether a prompt was accepted, not sent, or unknown.', files: 'herdr CLI (external)', key: 'tab create · agent start · agent prompt · agent list · pane get · tab close' },
-    worker: { name: 'Worker session', kind: 'Judgment', cls: 't-agent', what: 'A full agent in its own tab. A Claude or Pi worker with a persona adopts it first with /brain <persona>. It works under the project rules (ticket first, its own worktree, a PR), reports its summary, ticket and worktree, and marks the session resolved when the ticket is Done or the PR merges. Any other Herdr agent kind can be launched, untracked: no hooks, no prompt record, no resume.', files: 'launched by harnessArgs(); env ORCHESTRATOR_DB, _SESSION, _LAUNCH, _CLI', key: 'Claude resumes by id; Pi by session file. Relaunch seeds a new conversation from the brief.' },
+    user: { name: 'User', kind: 'Person', cls: 't-human', what: 'Gives the orchestrator requests and asks where things stand. Answers trust, login and permission prompts, and verifies and closes worker panes if wanted. Can also type straight into a worker tab, and the hooks record that too.' },
+    agent: { name: 'Orchestrator agent', kind: 'Judgment', cls: 't-agent', what: 'A Claude or Pi session started with /orchestrator. For each message it decides: new, resume, relaunch or send, or status, resolve, stop. Splits unrelated asks. Records a reason and the sessions it considered. Never reads project code.', files: 'skills/orchestrator/SKILL.md (195 lines)', key: 'classify → find → judge same line of work → route → reply with session and tab' },
+    cli: { name: 'orch CLI', kind: 'Code', cls: 't-det', what: 'Does every exact step: ownership, the record, tab creation, agent launch and resume, prompt delivery and reconciliation. Prints JSON on --json. Exit 3 means this pane is not the orchestrator: another one holds the project, or none is running.', files: 'skills/orchestrator/scripts/orchestrator.js (1,820 lines)', key: 'launch(), deliverPending(), reconcile(), decided(), brief(), workingTree()' },
+    db: { name: 'Record', kind: 'Code', cls: 't-det', what: 'A SQLite file per project, holding sessions, prompts, events, decisions, the owner and the project root. Multi-step writes (placement, rollback, hook events, ownership, migrations) take BEGIN IMMEDIATE with a retry budget. Single updates rely on SQLite\'s busy timeout.', files: 'skills/orchestrator/scripts/store.js (633 lines) · .agent-brain/orchestrator.db', key: 'transaction(), MIGRATIONS, claimOwner(), recordHookEvent(), otherSuccessor()' },
+    herdr: { name: 'Herdr', kind: 'External', cls: 't-human', what: 'The terminal workspace. Creates tabs with the worker environment, starts agents, sends prompts and reports agent state. Its error codes decide whether a prompt was accepted, not sent, or unknown.', files: 'herdr CLI (external)', key: 'tab create · agent start · agent prompt · agent list · pane get · tab get' },
+    worker: { name: 'Worker session', kind: 'Judgment', cls: 't-agent', what: 'A full agent in its own tab. A Claude or Pi worker with a persona adopts it first with /brain <persona>. It works under the project rules (ticket first, its own worktree, a PR), reports its summary, ticket and worktree, and marks the session resolved when the ticket is Done, the PR merges, or a ticketless assignment is fully answered. Any other Herdr agent kind can be launched, untracked: no hooks, no prompt record, no resume.', files: 'launched by harnessArgs(); env ORCHESTRATOR_DB, _SESSION, _LAUNCH, _CLI, _NODE', key: 'Claude resumes by id; Pi by session file. Relaunch seeds a new conversation from the brief.' },
     hooks: { name: 'Recorder hooks', kind: 'Code', cls: 't-det', what: 'Loaded only into workers the orchestrator launched. Claude runs orch hook claude as a command hook with a 10-second timeout; Pi\'s extension hands each event to a detached orch hook pi writer. Neither fails the session. They print nothing. Hooks record history and activity; a session\'s status changes only through report, resolve, reopen and launches.', files: 'claudeSettings() · pi-extension.js (54 lines) · commands.hook', key: 'SessionStart, UserPromptSubmit, PreCompact, Stop, SessionEnd; Pi: session_start, input, session_compact, agent_settled, session_shutdown' },
     report: { name: 'orch report', kind: 'Code', cls: 't-det', what: "The worker's own update: summary, title, ticket, worktree, and resolved or open. --worktree is validated by git and must be a linked worktree, never a main tree or the protected checkout. Reports update the record, not the live tab.", files: 'commands.report · workingTree()', key: 'A verified ticket or title can change the next tab created; a worktree changes only the next native name.' },
   };
@@ -492,25 +493,27 @@
     ]},
     launch: { label: 'Launch a worker', steps: [
       ['det', 'Preconditions: this pane owns the project, the session is open, no prompt has unknown delivery, and no live or uncertain tab exists. Resume and relaunch also need Herdr to list the running agents.', ['cli', 'db', 'herdr']],
-      ['det', '<code>herdr tab create</code> with a creation-only worker label, e.g. <code>FAC-57 · Telemetry · Build</code> (confirmed assignment ticket, short title, known role), and the environment: <code>ORCHESTRATOR_DB</code>, <code>_SESSION</code>, <code>_LAUNCH</code> (a fresh token) and <code>_CLI</code>. Native Claude/Pi names still follow DS2; child headers are unchanged.', ['cli', 'herdr']],
-      ['det', 'One transaction: the placement (tab, pane, agent name, launch count, token), the prompts to hold, and, for the first worker of <code>new --from</code>, the parent marked superseded.', ['cli', 'db']],
+      ['det', '<code>herdr tab create</code> with a creation-only worker label, e.g. <code>FAC-57 · Telemetry · Build</code> (confirmed assignment ticket, short title, known role), and the environment: <code>ORCHESTRATOR_DB</code>, <code>_SESSION</code>, <code>_LAUNCH</code> (a fresh token), <code>_CLI</code> and <code>_NODE</code> (the Node that reports must use). Native Claude/Pi names still follow DS2; child headers are unchanged.', ['cli', 'herdr']],
+      ['det', 'Prepare Claude settings before staging. Commit the placement, original pane binding and launch token, held prompts, and any first-launch supersession only if the routing snapshot and exact owner claim still match. A pre-start failure names the session and any unrecorded pane without starting or closing it. A tab-create error or incomplete reply directs the current owner to check status and the worker’s conversation before resubmitting; a competing launch may have delivered the request.', ['cli', 'db']],
       ['det', '<code>herdr agent start</code> with the harness arguments: Claude <code>--settings</code> hooks and a session id, or Pi <code>-e</code> extension and a session file. Resume reopens the recorded conversation.', ['herdr', 'worker', 'hooks']],
       ['human', 'The agent may ask about trust or login first. The launch returns <code>waiting: user</code>, and after the user answers, <code>orch deliver</code> sends the held prompts.', ['worker', 'user']],
-      ['fail', 'Start fails: close the tab, then restore identity and undo the parent\'s supersession in one transaction. If the tab cannot be closed, it stays recorded as <b>uncertain</b> and blocks launches.', ['cli', 'herdr', 'db']],
-      ['det', 'Deliver held prompts in order. For a Claude or Pi worker with a persona, a one-line <code>/brain</code> prompt goes first. Then comes the brief, which carries the request and, for <code>new --from</code> or <code>relaunch</code>, earlier context. A resume delivers any held prompts, then the new request. Each prompt goes <code>pending → sending →</code> delivered (removed), held, or unknown.', ['cli', 'herdr', 'worker', 'db']],
+      ['fail', 'Start fails: restore only on confirmed pane absence and the same owner claim, route and queue. Ignore routine startup metadata; preserve newer changes. Report the current parent status and give recovery instructions that do not replay held work.', ['cli', 'herdr', 'db']],
+      ['det', 'Before Pi startup delivery, check the observed harness and current staged conversation. A contradiction preserves placement and the exact queue, even the persona prompt.', ['cli', 'herdr', 'db']],
+      ['det', 'Deliver held prompts in order. For a Claude or Pi worker with a persona, a one-line <code>/brain</code> prompt goes first. Then comes the brief, which carries the request and, for <code>new --from</code> or <code>relaunch</code>, earlier context. A resume delivers the held prompts, then any distinct new request; a matching first line does not make two requests the same. Claim each prompt on the same open route, owner claim and queue before submitting it. Settle only the matching claim as delivered (removed), held, or unknown. If a successful work wait for the same pane reports a different harness or conversation, settle the submitted entry without replay and hold the unsent tail for verification.', ['cli', 'herdr', 'worker', 'db']],
     ]},
     record: { label: 'Record a worker', steps: [
       ['det', 'The worker\'s harness fires an event: session start, a prompt, a compaction, stop, or end. That includes prompts the user types straight into the tab.', ['worker', 'hooks']],
       ['det', 'Claude runs <code>orch hook claude</code> directly, with a 10-second timeout. Pi\'s extension spawns <code>orch hook pi</code> detached. Neither fails the session; they print nothing.', ['hooks']],
-      ['det', 'The writer records a prompt (always kept, with its order), a compaction, or a start (conversation id and transcript path). A start or compaction from another launch, or a start older than one already applied, does not change the session. Every event updates its last activity.', ['hooks', 'db']],
+      ['det', 'The writer records a prompt (always kept, with its order), a compaction, or a start (conversation id and transcript path). A start or compaction from another launch, or a start older than one already applied, does not change the session. Every event updates its last activity. The Pi fallback fills a missing path only for the matching launch and conversation; it does not replace a hook path.', ['hooks', 'db']],
       ['agent', 'The worker keeps its own record current: <code>orch report --summary … --ticket … --worktree …</code>.', ['worker', 'report', 'db']],
-      ['det', '<code>--worktree</code> is checked by git: a linked worktree only, never a main tree or the checkout <code>start</code> ran in. Metadata is recorded without renaming or closing a live tab, even a user-renamed or adopted one.', ['report', 'db']],
+      ['det', '<code>--worktree</code> is checked by git: a linked worktree only, never a main tree or the checkout <code>start</code> ran in. For a <code>--from</code> session, confirmation of the ticket is committed with the report. Metadata is recorded without renaming or closing a live tab, even a user-renamed or adopted one.', ['report', 'db']],
     ]},
     close: { label: 'Close and reconcile', steps: [
-      ['agent', 'The worker reports <code>--resolved</code> when its ticket is Done or its PR is merged.', ['worker', 'report', 'db']],
-      ['human', 'The user confirms the work is finished, or the orchestrator sees a resolved worker sitting idle.', ['user', 'agent']],
-      ['det', '<code>orch stop S&lt;id&gt;</code> closes the tab when the worker is idle or done, or the tab has no agent. A working or blocked worker needs <code>--force</code>, on the user\'s word. A tab now running another conversation is detached, not closed.', ['agent', 'cli', 'herdr', 'db']],
-      ['det', '<code>start</code> and <code>reconcile</code> match the record to live agents: clear tabs that are gone, and adopt a running agent by its conversation id.', ['cli', 'herdr', 'db']],
+      ['agent', 'The current worker launch reports <code>--resolved</code> when its ticket is Done, its PR is merged, or it fully answered a ticketless assignment. The owner uses <code>resolve</code> when the user says the work is done.', ['worker', 'report', 'db']],
+      ['det', 'A status report checks the current launch token and original recorded pane. Re-adopting that pane allows reports again; adopting a different pane never authorizes them. Resolution records completion and reports <code>cleanup: deferred</code> without contacting Herdr.', ['cli', 'db']],
+      ['human', 'Herdr 0.9.5 cannot atomically verify the conversation and settlement when closing. The user reads the answer and may close just its pane in Herdr after verifying the conversation. No CLI command, hook or waiter closes it.', ['user', 'herdr']],
+      ['det', '<code>start</code> and <code>reconcile</code> clear an unchanged resolved pane placement only when Herdr confirms its pane is gone. For unresolved work they can detach or adopt, but skip a conflict without a success event. Adoption requires a positive conversation match and rejects an explicitly different harness. Failed lookups do not prevent later rows from reconciling.', ['cli', 'herdr', 'db']],
+      ['det', 'After a v3 upgrade, the owner runs <code>reconcile</code> for a legacy tab without a recorded pane. Only <code>tab_not_found</code> for the exact tab and a matching owner claim and route permit clearing the placement. Held prompts and conversation identity remain; an eligible open session can resume, and a resolved session stays resolved. Nothing is closed in Herdr.', ['cli', 'herdr', 'db']],
     ]},
   };
   const tabs = document.getElementById('flowtabs');
@@ -543,12 +546,12 @@
       ['id', 'S<id>'], ['title, intent', 'what later requests are matched against'], ['summary, summary_at', "the worker's own summary and when it wrote it"],
       ['status', 'open · resolved · superseded'], ['harness, model, effort, persona', 'how its worker runs'], ['ticket, worktree', 'reported by the worker; worktree since v3'],
       ['native_session_id, transcript_path', 'the conversation to resume (Claude id, Pi file)'], ['cwd', 'where the tab opens'], ['tab_id, pane_id, agent_name', 'its current placement'],
-      ['launches, launch_token, identity_seq', 'fence stale starts and compactions'], ['pending', 'held prompts, JSON with state'], ['parent_id, parent_generation, succession', 'new --from lineage; generations since v2'],
+      ['launches, launch_token, identity_seq', 'fence stale starts and compactions'], ['launch_pane_id', 'original pane of this launch, retained after detach (v4)'], ['routing_rev', 'detects intervening changes even when fields return to their original values (v4)'], ['pending, pending_rev', 'held prompts with state and per-submission claim ID; v5 queue revision fences stale writes'], ['parent_id, parent_generation, succession', 'new --from lineage; generations since v2'],
       ['compactions, last_compacted_at, last_active_at', 'staleness inputs'], ['started_at, resolved_at', '']]],
     ['decisions', 'one row per route', [['request, action, reason, considered', 'new · resume · send · relaunch'], ['session_id', 'where it went'], ['outcome, outcome_at', 'what actually happened (v2)']]],
     ['prompts', 'prompts the hooks recorded (best effort)', [['session_id, at, seq', 'seq orders racing writers (v2)'], ['source', 'orchestrator · direct'], ['text', 'longer text is cut at 4,000 characters, with an ellipsis']]],
     ['events', 'history', [['session_id, at, kind, detail', 'tab-created, launched, resumed, start-failed, superseded, tab-adopted, …']]],
-    ['owner', 'one row: the project\'s orchestrator', [['pane_id, tab_id, workspace_id, agent_session, at', 'taken over when the pane is gone']]],
+    ['owner', 'one row: the project\'s orchestrator', [['pane_id, tab_id, workspace_id, agent_session, at', 'taken over when the pane is gone'], ['claim_id', 'the owner claim identity (v5): a fresh ID on takeover or after release; a re-claim by the same pane, tab, workspace and agent session keeps it']]],
     ['project', 'one row (v3)', [['root', 'the checkout start ran in; never accepted as a worktree']]],
   ];
   document.getElementById('tables').innerHTML = T.map(([name, sub, cols], i) =>
@@ -564,11 +567,11 @@
     ['relaunch', 'orchestrator', 'Give an open session a new conversation, seeded from the record', 40],
     ['send', 'orchestrator', 'Hold a request and deliver it to a live worker', 24],
     ['deliver', 'orchestrator', 'Send prompts held while the worker or the user was busy', 28],
-    ['settle', 'orchestrator', 'Resolve a prompt of unknown delivery: --resend or --drop', 17],
+    ['settle', 'orchestrator', 'Settle unknown work with --resend or --drop, or discard only an interrupted status check with --drop-probe', 17],
     ['status', 'anyone; --ask needs the orchestrator', 'Record, prompts, events and decisions; --ask asks an idle worker to update', 44],
-    ['stop', 'orchestrator', 'Close the tab of a worker that is idle or done, or of a tab with no agent; otherwise --force, on the user\'s word', 30],
+    ['stop', 'orchestrator', 'Record a missing or detached unresolved pane; never close a pane, even with --force', 25],
     ['resolve · reopen', 'orchestrator', 'Change session status; reopen bumps succession', null],
-    ['reconcile', 'orchestrator', 'Match the record to live Herdr agents', 7],
+    ['reconcile', 'orchestrator', 'Match the record to Herdr, including confirmed absence of a legacy tab without a pane', 7],
     ['report', 'worker', 'Summary, title, ticket, worktree (git-validated), resolved or open; --waiting and --needs-owner tell the watcher what the worker waits on', 36],
     ['hook', 'recorder', 'Write one hook event; always exits 0 and prints nothing', 35],
     ['watch', 'orchestrator', 'Quiet until something changed: PR opened, merged or closed; worker resolved, blocked, needs the owner, holds a prompt, or stalled. --once exits 0 after the first event (Claude, re-armed); Pi runs it through pi-watch.ts. Exits 4 silently when the project is released or taken over, 5 when a newer watcher replaces it', null],

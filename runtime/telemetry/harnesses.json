@@ -1,0 +1,116 @@
+{
+  "formats": {
+    "claude-hooks": "A JSON settings file with `hooks.<Event>` arrays of `{ matcher?, hooks: [{ type, command, timeout }] }` (Claude Code's shape).",
+    "antigravity-hooks": "A JSON file of named hooks: `<name>.<Event>` arrays, flat for session events and grouped under a matcher for tool events.",
+    "pi-extension": "A Pi settings file whose `extensions` array names a JavaScript module."
+  },
+  "harnesses": {
+    "claude": {
+      "label": "Claude Code",
+      "format": "claude-hooks",
+      "config": ".claude/settings.json",
+      "layout": "claude-project",
+      "stdout": "",
+      "shell": { "tools": ["Bash", "Monitor"], "name": "tool_name", "input": "tool_input", "argument": "command" },
+      "toolMetadata": {
+        "name": "tool_name",
+        "input": "tool_input",
+        "tools": { "Skill": { "skill": "skill" }, "Agent": { "subagent": "subagent_type" }, "Task": { "subagent": "subagent_type" } }
+      },
+      "toolOutcome": "event",
+      "stopHookContinuations": true,
+      "sessionStart": { "field": "source", "fresh": ["startup"], "reopen": ["resume", "compact"] },
+      "events": {
+        "SessionStart": "session.start",
+        "UserPromptSubmit": "prompt",
+        "PostToolUse": "tool",
+        "PostToolUseFailure": "tool.fail",
+        "PermissionRequest": "permission",
+        "Notification": "notify",
+        "SubagentStart": "subagent.start",
+        "SubagentStop": "subagent.stop",
+        "Stop": "turn.end",
+        "StopFailure": "turn.fail",
+        "PostCompact": "compact.completed",
+        "SessionEnd": "session.end"
+      },
+      "notes": []
+    },
+    "codex": {
+      "label": "Codex CLI",
+      "format": "claude-hooks",
+      "config": ".codex/hooks.json",
+      "hookSchema": "codex-0.172.0",
+      "layout": "installation",
+      "stdout": "{}",
+      "sessionCwd": "process",
+      "sessionEndTimeout": 3,
+      "shell": { "tools": ["Bash"], "name": "tool_name", "input": "tool_input", "argument": "command" },
+      "toolOutcome": "unknown",
+      "separateSubagentSessions": true,
+      "sessionStart": { "field": "source", "fresh": ["startup"], "reopen": ["resume", "compact"] },
+      "events": {
+        "SessionStart": "session.start",
+        "UserPromptSubmit": "prompt",
+        "PostToolUse": "tool",
+        "PermissionRequest": "permission",
+        "SubagentStart": "subagent.start",
+        "SubagentStop": "subagent.stop",
+        "PostCompact": "compact",
+        "Stop": "turn.end",
+        "SessionEnd": "session.end"
+      },
+      "notes": [
+        "Codex runs a project's hooks only after a person trusts them in Codex; until then no event arrives.",
+        "Codex 0.172.0 child turns use their own session ID. The hooks do not identify a parent for child totals or report child shutdown.",
+        "Codex must run hooks in a POSIX-compatible session shell; PowerShell session shells are unsupported by this launcher.",
+        "The sh-only probe does not exercise the session shell, native hook discovery, or trust."
+      ]
+    },
+    "antigravity": {
+      "label": "Antigravity CLI (agy)",
+      "format": "antigravity-hooks",
+      "config": ".agents/hooks.json",
+      "layout": "config-dir",
+      "stdout": "{}",
+      "shell": { "tools": ["run_command"], "name": "toolCall.name", "input": "toolCall.args", "argument": "CommandLine" },
+      "toolOutcome": "error-string",
+      "stopContinuations": true,
+      "events": {
+        "SessionStart": "session.start",
+        "PreInvocation": "invoke",
+        "PostToolUse": "tool",
+        "Stop": "turn.end"
+      },
+      "notes": [
+        "No prompt event: the first observed model invocation of a distinguishable turn is a prompt proxy. Stops from the same continuation are reconciled.",
+        "No permission, session-end, subagent or compaction event."
+      ]
+    },
+    "pi": {
+      "label": "Pi",
+      "format": "pi-extension",
+      "config": ".pi/settings.json",
+      "shell": { "tools": ["bash"], "name": "toolName", "input": "input", "argument": "command" },
+      "toolOutcome": "isError",
+      "promptSource": "pi-input",
+      "sessionStart": { "field": "reason", "fresh": ["new"], "reopen": ["resume", "reload", "fork"] },
+      "events": {
+        "session_start": "session.start",
+        "input": "prompt",
+        "tool_execution_end": "tool",
+        "agent_start": "run.start",
+        "agent_settled": "run.settled",
+        "session_compact": "compact",
+        "session_compact_failed": "compact.failed",
+        "session_shutdown": "session.end"
+      },
+      "notes": [
+        "Telemetry needs Pi hosted by plain Node.js 22+. Standalone/Bun Pi does not record; the Node writer probe is not a native Pi delivery check.",
+        "Pi input source labels distinguish transports, not whether a person entered a prompt.",
+        "Completed turns and prompt gaps require agent_settled (Pi 1.10.0); older hosts lack this signal.",
+        "No permission, subagent or failed-turn event."
+      ]
+    }
+  }
+}

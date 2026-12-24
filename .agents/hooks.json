@@ -21,5 +21,40 @@
         "timeout": 10
       }
     ]
+  },
+  "agent-brain-telemetry": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
+        "timeout": 5
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "f=../runtime/telemetry/collect.cjs; if [ -f \"$f\" ]; then node \"$f\" antigravity >/dev/null 2>&1 || :; fi; printf '%s' '{}'",
+        "timeout": 5
+      }
+    ]
   }
 }

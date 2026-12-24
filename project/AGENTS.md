@@ -49,7 +49,8 @@ One file per persona at `agents/<name>.md` (a harness may keep them in its own d
 |---|---|---|
 | `product-manager` | idea → ticket → spec → phased PRD with success targets, MVP first | designs or codes |
 | `backend-engineer` · `web-engineer` · `mobile-engineer` | plan, sprints and stories, HLD and LLD, code, tests, docs, build, deploy; one discipline, the scope the task sets | reviews; works outside its discipline |
-| `scout` | read-only investigation, reported with evidence | edits anything |
+| `scout` | read-only investigation inside the project (code, docs, tracker, running system), reported with evidence | edits anything; researches outside the project |
+| `researcher` | read-only research outside the project (tools, outside docs, prior art, markets), every claim cited and dated, ending in a recommendation | edits anything; investigates the project itself |
 | `code-reviewer` | adversarial review of one change (high blast radius, or asked for): PR comments, Linear issues, a verdict; the merge on approval only when an engineer handed it the PR to review and merge (P17) | edits the change; merges a review-only request |
 | `test-engineer` | independent verification, end to end and under concurrency; files bugs | fixes product code |
 | `security-auditor` | audit of security-sensitive surfaces | holds a PR |

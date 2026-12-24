@@ -4,6 +4,7 @@
 // a few lines when something did, and it stops when the project is released.
 
 const test = require('node:test');
+const { afterEach } = test;
 const assert = require('node:assert');
 const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -155,7 +156,7 @@ else process.exit(1);`), { mode: 0o755 });
   store.claimOwner(db, { pane_id: 'w1:p0', tab_id: 'w1:t0', workspace_id: 'w1', agent_session: null }, () => false);
   store.setProjectRoot(db, dir);
   const id = store.createSession(db, { title: 'watched', intent: 'i', harness: 'claude', cwd: dir, ticket: 'FAC-9' });
-  store.updateSession(db, id, { pane_id: 'w1:p1' });
+  store.updateSession(db, id, { pane_id: 'w1:p1', launch_pane_id: 'w1:p1', launch_token: 'L1' });
   db.close();
   const env = {
     PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p0', HERDR_WORKSPACE_ID: 'w1',
@@ -167,8 +168,12 @@ else process.exit(1);`), { mode: 0o755 });
   return { dir, file, id, env, set, read, orch };
 }
 
+// A failed assertion must not leave a watcher running and hang the suite.
+const children = new Set();
+afterEach(() => { for (const c of children) c.kill(); children.clear(); });
 function start(fx, args) {
   const child = spawn(process.execPath, [CLI, 'watch', '--db', fx.file, '--interval', '0.1', ...args], { env: fx.env });
+  children.add(child);
   let out = '';
   child.stdout.on('data', d => { out += d; });
   child.stderr.on('data', d => { out += `[stderr] ${d}`; });
@@ -200,7 +205,9 @@ test('watch --once: silent until a change, then a few lines and exit; names the 
   const again = start(fx, ['--once', '--repo', 'owner/name']);
   await pause(500);
   assert.strictEqual(again.out(), '');
-  fx.orch(['report', `S${fx.id}`, '--resolved']);
+  // Only the session's own launch, in its own pane, may report a status change.
+  execFileSync(process.execPath, [CLI, 'report', '--resolved', '--db', fx.file], { encoding: 'utf8',
+    env: { ...fx.env, HERDR_PANE_ID: 'w1:p1', ORCHESTRATOR_SESSION: String(fx.id), ORCHESTRATOR_LAUNCH: 'L1' } });
   assert.strictEqual(await again.exited, 0);
   assert.strictEqual(again.out().trim(), 'S1 FAC-9 resolved: watched');
 });
@@ -240,6 +247,8 @@ test("the record tells the orchestrator's resolve from a worker's", () => {
   fx.orch(['resolve', `S${fx.id}`]);
   assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, true);
   fx.orch(['reopen', `S${fx.id}`]);
-  fx.orch(['report', `S${fx.id}`, '--resolved']);
+  // Only the session's own launch, in its own pane, may report a status change.
+  execFileSync(process.execPath, [CLI, 'report', '--resolved', '--db', fx.file], { encoding: 'utf8',
+    env: { ...fx.env, HERDR_PANE_ID: 'w1:p1', ORCHESTRATOR_SESSION: String(fx.id), ORCHESTRATOR_LAUNCH: 'L1' } });
   assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, false);
 });

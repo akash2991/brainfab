@@ -86,7 +86,7 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
     assert.equal(fs.readFileSync(path.join(target, host, 'agents/backend-engineer.md'), 'utf8'), nativePersona(sourceBackend, harness));
   }
   const personaFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'));
-  assert.equal(personaFiles.length, 9, 'the pull fixture covers every shipped persona');
+  assert.equal(personaFiles.length, 10, 'the pull fixture covers every shipped persona');
   for (const file of personaFiles) {
     const installed = fs.readFileSync(path.join(target, '.pi', 'agents', file), 'utf8');
     const toolsLine = installed.match(/^tools: (.*)$/m);
@@ -118,6 +118,59 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /already up to date/);
   assert.deepEqual(state(target), firstState);
+});
+
+test('fixed executable-bit semantics are refused before managed files or settings change', { skip: process.platform === 'win32' }, async t => {
+  for (const fixed of [0, 0o111]) await t.test(fixed ? 'always executable' : 'never executable', sub => {
+    const target = tmpDir('fixed-modes');
+    const retired = path.join(target, 'review-models.json');
+    const legacy = '{"fixture":true}\n';
+    fs.writeFileSync(retired, legacy);
+    const stateFile = path.join(target, STATE_PATH);
+    fs.mkdirSync(path.dirname(stateFile));
+    const oldState = JSON.stringify({ schema: 1, files: [{ path: 'review-models.json', sha256: crypto.createHash('sha256').update(legacy).digest('hex'), mode: '0644' }] });
+    fs.writeFileSync(stateFile, oldState);
+    const names = fs.readdirSync(target, { recursive: true }).sort();
+    const open = fs.openSync, close = fs.closeSync, fstat = fs.fstatSync, fchmod = fs.fchmodSync;
+    const probes = new Set();
+    let probeCount = 0;
+    sub.mock.method(fs, 'openSync', (file, ...args) => {
+      const fd = open(file, ...args);
+      if (typeof file === 'string' && path.basename(file).startsWith('.agent-brain-mode-probe-')) { probes.add(fd); probeCount += 1; }
+      return fd;
+    });
+    sub.mock.method(fs, 'closeSync', fd => { probes.delete(fd); return close(fd); });
+    sub.mock.method(fs, 'fchmodSync', (fd, mode) => { if (!probes.has(fd)) fchmod(fd, mode); });
+    sub.mock.method(fs, 'fstatSync', (fd, ...args) => {
+      const stat = fstat(fd, ...args);
+      if (probes.has(fd)) stat.mode = (stat.mode & ~0o111) | fixed;
+      return stat;
+    });
+    pullInstall({ sourceRoot: ROOT, target, dryRun: true });
+    assert.equal(probeCount, 0, 'dry-run stays read-only');
+    assert.throws(() => pullInstall({ sourceRoot: ROOT, target }), error => error.code === 'PULL_CONFLICT' && /filesystem that preserves executable bits/.test(error.message));
+    assert.equal(probeCount, 1);
+    assert.deepEqual(fs.readdirSync(target, { recursive: true }).sort(), names, 'probe is cleaned up and no project files or directories are added');
+    assert.equal(fs.readFileSync(retired, 'utf8'), legacy, 'prune did not start');
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), oldState);
+  });
+});
+
+test('pull repairs real executable-bit drift on a capable filesystem', { skip: process.platform === 'win32' }, () => {
+  const target = tmpDir('mode-drift');
+  pullInstall({ sourceRoot: ROOT, target });
+  const executable = '.agent-brain/guard/bin/git';
+  const file = path.join(target, executable);
+  const bytes = fs.readFileSync(file);
+  fs.chmodSync(file, 0o644);
+  const stale = runCli(['status', '--check', '--target', target]);
+  assert.equal(stale.status, 1);
+  assert.ok(stale.stdout.includes(executable));
+  const repaired = pullInstall({ sourceRoot: ROOT, target });
+  assert.ok(repaired.plan.writes.includes(executable));
+  assert.notEqual(fs.statSync(file).mode & 0o111, 0);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal(runCli(['status', '--check', '--target', target]).status, 0);
 });
 
 test('migration replaces wrappers and removes only previously managed root copies', () => {
@@ -321,7 +374,7 @@ test('brain files are replaced on first install and subsequent pulls without bac
   assert.equal(fs.readFileSync(path.join(target, rel), 'utf8'), expected);
   assert.deepEqual(fs.readFileSync(path.join(target, '.env.example')), fs.readFileSync(path.join(ROOT, 'project/.env.example')));
   assert.equal(fs.readFileSync(path.join(target, '.env'), 'utf8'), 'PROJECT_PRIVATE=untouched\n');
-  assert.deepEqual(fs.readdirSync(path.join(target, '.agent-brain')).sort(), ['CHANGELOG.md', 'guard', 'install-state.json', 'observability']);
+  assert.deepEqual(fs.readdirSync(path.join(target, '.agent-brain')).sort(), ['CHANGELOG.md', 'guard', 'install-state.json', 'observability', 'telemetry']);
 });
 
 test('updates and retired file pruning ignore local edits to brain-owned files', () => {
@@ -695,6 +748,14 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   assert.doesNotMatch(nativePersona(scout, 'pi'), /mcp__linear__\*|tool_search|save_issue/);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^tools:.*\b(edit|write)\b/m, 'Pi read-only persona gains no application write permission');
   assert.deepEqual(nativeTools('linear', 'claude'), ['Read', 'Glob', 'Grep', 'Skill', 'Edit', 'Write', 'mcp__linear']);
+
+  const researcher = fs.readFileSync(path.join(ROOT, 'agents/researcher.md'), 'utf8');
+  assert.match(nativePersona(researcher, 'claude'), /^tools: Read, Glob, Grep, Skill, WebSearch, WebFetch, mcp__linear__/m);
+  assert.doesNotMatch(nativePersona(researcher, 'claude'), /^tools:.*\b(Edit|Write|Bash)\b/m, 'the researcher edits nothing');
+  assert.match(nativePersona(researcher, 'gemini'), /^tools: \[.*google_web_search, web_fetch/m);
+  assert.doesNotMatch(nativePersona(researcher, 'gemini'), /^tools:.*\b(write_file|replace|run_shell_command)\b/m);
+  assert.doesNotMatch(nativePersona(researcher, 'pi'), /^tools:.*\b(edit|write|bash)\b/m);
+  assert.match(labelErrors('shell, web (read-only)').join(), /cannot be combined with "shell"/);
 
   const reviewer = fs.readFileSync(path.join(ROOT, 'agents/code-reviewer.md'), 'utf8');
   for (const harness of ['claude', 'gemini', 'pi']) assert.equal(nativePersona(reviewer, harness), reviewer, 'absence of an allowlist preserves native defaults, including available extension tools');
