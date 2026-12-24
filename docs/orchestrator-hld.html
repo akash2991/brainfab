@@ -167,8 +167,8 @@
       <span class="chip">Schema <b>v6</b></span>
     </div>
     <div class="panel lead" id="lead">
-      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 2,500 lines when the pattern it follows is simple?</p>
-      <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702. Completion receipts, harness-checked delivery and deferred pane cleanup then brought it to 2,465.</p>
+      <p><b>The question this page answers:</b> how does the orchestrator route work, what guarantees does it keep, and why is it about 2,900 lines when the pattern it follows is simple?</p>
+      <p style="margin:0"><b>Short answer:</b> the agent makes one judgment per request: new, resume, relaunch or send. One CLI does every exact step against a SQLite record and Herdr. The first version had 1,041 lines. Findings from 29 review rounds added launch rollback, prompt-delivery tracking and race fencing, which brought it to 1,702. Completion receipts, harness-checked delivery and deferred pane cleanup brought it to 2,465, and opt-in scheduled updates to 2,881.</p>
     </div>
   </header>
 </div>
@@ -340,7 +340,7 @@
     </div>
     <div class="panel">
       <div class="contract"><h3>Never two workers on one conversation</h3><p>An uncertain tab blocks launches of its session. Resume and relaunch refuse when Herdr cannot list running agents. A launch token stops a failed launch's late hook from changing the session's identity or compaction count.</p></div>
-      <div class="contract"><h3>Hooks never disturb the session</h3><p>Claude's hook is a bounded command with a 10-second timeout; Pi's extension hands each event to a detached writer. Both print nothing, note a failure in a side log, and do nothing outside a session the orchestrator launched.</p></div>
+      <div class="contract"><h3>Hooks never disturb the session</h3><p>Claude's hook is a bounded command with a 10-second timeout; Pi's extension hands each event to a detached writer. Neither fails the session, failures go to a side log, and they do nothing outside a session the orchestrator launched. The one output is an optional, passive scheduled-update check-in, offered on a worker's natural prompt turn and never required.</p></div>
       <div class="contract"><h3>The user's answers are the user's</h3><p>Trust, login and permission prompts are never answered for the user. Only the user can close a verified worker pane. <code>stop</code> does not close it, even with <code>--force</code>.</p></div>
     </div>
   </div>
@@ -430,6 +430,8 @@
         <tr><td><code>skills/orchestrator/scripts/orchestrator.js</code></td><td>Every command. <code>launch()</code> holds the rollback, and <code>deliverPending()</code> the prompt states</td></tr>
         <tr><td><code>skills/orchestrator/scripts/store.js</code></td><td>Schema, migrations, transactions and ownership</td></tr>
         <tr><td><code>skills/orchestrator/scripts/pi-extension.js</code></td><td>The Pi recorder</td></tr>
+        <tr><td><code>skills/orchestrator/scripts/updates.js</code></td><td>Opt-in scheduled chat updates: a sidecar schedule record, pause and interval, one pending digest per pulse, and check-in requests offered once on a worker's next turn</td></tr>
+        <tr><td><code>skills/orchestrator/scripts/pi-updates.ts</code></td><td>The Pi parent extension that binds the owner session and posts each digest as one read-only chat entry</td></tr>
         <tr><td><code>scripts/orchestrator-test.js</code></td><td>233 tests against a fake Herdr and real git, plus forced lock races</td></tr>
         <tr><td>PRs #38 to #42</td><td>Review rounds, the decision on each finding, and the syntheses behind the contracts</td></tr>
       </tbody>
@@ -444,12 +446,12 @@
 (() => {
   const N = {
     user: { name: 'User', kind: 'Person', cls: 't-human', what: 'Gives the orchestrator requests and asks where things stand. Answers trust, login and permission prompts, and verifies and closes worker panes if wanted. Can also type straight into a worker tab, and the hooks record that too.' },
-    agent: { name: 'Orchestrator agent', kind: 'Judgment', cls: 't-agent', what: 'A Claude or Pi session started with /orchestrator. For each message it decides: new, resume, relaunch or send, or status, resolve, stop. Splits unrelated asks. Records a reason and the sessions it considered. Never reads project code.', files: 'skills/orchestrator/SKILL.md (143 lines)', key: 'classify → find → judge same line of work → route → reply with session and tab' },
-    cli: { name: 'orch CLI', kind: 'Code', cls: 't-det', what: 'Does every exact step: ownership, the record, tab creation, agent launch and resume, prompt delivery and reconciliation. Prints JSON on --json. Exit 3 means this pane is not the orchestrator: another one holds the project, or none is running.', files: 'skills/orchestrator/scripts/orchestrator.js (1,299 lines)', key: 'launch(), deliverPending(), reconcile(), decided(), brief(), workingTree()' },
-    db: { name: 'Record', kind: 'Code', cls: 't-det', what: 'A SQLite file per project, holding sessions, prompts, events, decisions, the owner and the project root. Multi-step writes (placement, rollback, hook events, ownership, migrations) take BEGIN IMMEDIATE with a retry budget. Single updates rely on SQLite\'s busy timeout.', files: 'skills/orchestrator/scripts/store.js (403 lines) · .agent-brain/orchestrator.db', key: 'transaction(), MIGRATIONS, claimOwner(), recordHookEvent(), otherSuccessor()' },
+    agent: { name: 'Orchestrator agent', kind: 'Judgment', cls: 't-agent', what: 'A Claude or Pi session started with /orchestrator. For each message it decides: new, resume, relaunch or send, or status, resolve, stop. Splits unrelated asks. Records a reason and the sessions it considered. Never reads project code.', files: 'skills/orchestrator/SKILL.md (194 lines)', key: 'classify → find → judge same line of work → route → reply with session and tab' },
+    cli: { name: 'orch CLI', kind: 'Code', cls: 't-det', what: 'Does every exact step: ownership, the record, tab creation, agent launch and resume, prompt delivery and reconciliation. Prints JSON on --json. Exit 3 means this pane is not the orchestrator: another one holds the project, or none is running.', files: 'skills/orchestrator/scripts/orchestrator.js (1,832 lines)', key: 'launch(), deliverPending(), reconcile(), decided(), brief(), workingTree()' },
+    db: { name: 'Record', kind: 'Code', cls: 't-det', what: 'A SQLite file per project, holding sessions, prompts, events, decisions, the owner and the project root. Multi-step writes (placement, rollback, hook events, ownership, migrations) take BEGIN IMMEDIATE with a retry budget. Single updates rely on SQLite\'s busy timeout.', files: 'skills/orchestrator/scripts/store.js (633 lines) · .agent-brain/orchestrator.db', key: 'transaction(), MIGRATIONS, claimOwner(), recordHookEvent(), otherSuccessor()' },
     herdr: { name: 'Herdr', kind: 'External', cls: 't-human', what: 'The terminal workspace. Creates tabs with the worker environment, starts agents, sends prompts and reports agent state. Its error codes decide whether a prompt was accepted, not sent, or unknown.', files: 'herdr CLI (external)', key: 'tab create · agent start · agent prompt · agent list · pane get · tab get' },
     worker: { name: 'Worker session', kind: 'Judgment', cls: 't-agent', what: 'A full agent in its own tab. A Claude or Pi worker with a persona adopts it first with /brain <persona>. It works under the project rules (ticket first, its own worktree, a PR), reports its summary, ticket and worktree, and marks the session resolved when the ticket is Done, the PR merges, or a ticketless assignment is fully answered. Any other Herdr agent kind can be launched, untracked: no hooks, no prompt record, no resume.', files: 'launched by harnessArgs(); env ORCHESTRATOR_DB, _SESSION, _LAUNCH, _CLI', key: 'Claude resumes by id; Pi by session file. Relaunch seeds a new conversation from the brief.' },
-    hooks: { name: 'Recorder hooks', kind: 'Code', cls: 't-det', what: 'Loaded only into workers the orchestrator launched. Claude runs orch hook claude as a command hook with a 10-second timeout; Pi\'s extension hands each event to a detached orch hook pi writer. Neither prints anything or fails the session. Hooks record history and activity; a session\'s status changes only through report, resolve, reopen and launches.', files: 'claudeSettings() · pi-extension.js (56 lines) · commands.hook', key: 'SessionStart, UserPromptSubmit, PreCompact, Stop, SessionEnd; Pi: session_start, input, session_compact, agent_settled, session_shutdown' },
+    hooks: { name: 'Recorder hooks', kind: 'Code', cls: 't-det', what: 'Loaded only into workers the orchestrator launched. Claude runs orch hook claude as a command hook with a 10-second timeout; Pi\'s extension hands each event to a detached orch hook pi writer. Neither fails the session. The only output is the optional scheduled-update check-in: Claude\'s UserPromptSubmit hook adds it as context, and Pi\'s extension adds it to that turn\'s system prompt, failing open. Hooks record history and activity; a session\'s status changes only through report, resolve, reopen and launches.', files: 'claudeSettings() · pi-extension.js (66 lines) · commands.hook', key: 'SessionStart, UserPromptSubmit, PreCompact, Stop, SessionEnd; Pi: session_start, input, session_compact, agent_settled, session_shutdown' },
     report: { name: 'orch report', kind: 'Code', cls: 't-det', what: "The worker's own update: summary, title, ticket, worktree, and resolved or open. --worktree is validated by git and must be a linked worktree, never a main tree or the protected checkout. Reports update the record, not the live tab.", files: 'commands.report · workingTree()', key: 'A verified ticket or title can change the next tab created; a worktree changes only the next native name.' },
   };
   const svg = document.getElementById('arch');
@@ -500,7 +502,7 @@
     ]},
     record: { label: 'Record a worker', steps: [
       ['det', 'The worker\'s harness fires an event: session start, a prompt, a compaction, stop, or end. That includes prompts the user types straight into the tab.', ['worker', 'hooks']],
-      ['det', 'Claude runs <code>orch hook claude</code> directly, with a 10-second timeout. Pi\'s extension spawns <code>orch hook pi</code> detached. Neither prints anything or fails the session.', ['hooks']],
+      ['det', 'Claude runs <code>orch hook claude</code> directly, with a 10-second timeout. Pi\'s extension spawns <code>orch hook pi</code> detached. Neither fails the session; the only output is the optional scheduled-update check-in on a natural prompt turn.', ['hooks']],
       ['det', 'The writer records a prompt (always kept, with its order), a compaction, or a start (conversation id and transcript path). A start or compaction from another launch, or a start older than one already applied, does not change the session. Every event updates its last activity. The Pi fallback fills a missing path only for the matching launch and conversation; it does not replace a hook path.', ['hooks', 'db']],
       ['agent', 'The worker keeps its own record current: <code>orch report --summary … --ticket … --worktree …</code>.', ['worker', 'report', 'db']],
       ['det', '<code>--worktree</code> is checked by git: a linked worktree only, never a main tree or the checkout <code>start</code> ran in. For a <code>--from</code> session, confirmation of the ticket is committed with the report. Metadata is recorded without renaming or closing a live tab, even a user-renamed or adopted one.', ['report', 'db']],
@@ -569,8 +571,9 @@
     ['stop', 'orchestrator', 'Record a missing or detached unresolved pane; never close a pane, even with --force', 25],
     ['resolve · reopen', 'orchestrator', 'Change session status; reopen bumps succession', null],
     ['reconcile', 'orchestrator', 'Match the record to Herdr, including confirmed absence of a legacy tab without a pane', 7],
-    ['report', 'worker', 'Summary, title, ticket, worktree (git-validated), resolved or open', 36],
-    ['hook', 'recorder', 'Write one hook event; always exits 0, prints nothing', 35],
+    ['report', 'worker', 'Summary, title, ticket, worktree (git-validated), resolved or open; --check-in answers a scheduled check-in with a summary alone', 36],
+    ['hook', 'recorder', 'Write one hook event; always exits 0, prints only an optional passive check-in', 35],
+    ['updates', 'owner (status and pause: anyone)', 'Opt-in scheduled chat digest for a bound Pi owner: plan the Sheprd heartbeat, status, pause, resume, interval; state lives in a separate sidecar file next to the record', null],
   ];
   const tb = document.querySelector('#cmdtbl tbody');
   tb.innerHTML = C.map(([c, w, d, l]) => `<tr><td><code>${c}</code></td><td>${w}</td><td>${d}</td><td class="num">${l ?? '—'}</td></tr>`).join('');

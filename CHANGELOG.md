@@ -25,6 +25,16 @@ Every version of the brain a project can install, newest first. The version is `
 - FAC-72 — `/orchestrator` clears a resolved pane placement or rolls back a failed start only when `pane get` confirms the exact recorded or attempted pane is missing and the routing record still matches. An unverified lookup leaves the placement recorded.
 - FAC-72 — `/orchestrator reconcile` can clear a migrated v3 placement that records a tab but no pane. It requires Herdr to confirm the exact tab is gone and the owner claim and route to still match. It closes nothing and preserves held work, conversation identity, and resolution status.
 
+## 2.4.0 - 2026-12-24
+
+### Added
+- FAC-73 — `/orchestrator` can prepare an owner-approved Sheprd schedule, with a configurable 10-minute default and pause/resume/status. It posts a read-only digest to the exact Pi chat and requests worker updates on natural turns without waking workers or their children.
+
+## 2.3.1 - 2026-12-24
+
+### Fixed
+- FAC-74 — P11 and `pr-rules` count verified sibling design renderings as one logical file. Both counts are reported; the changed-line budget, changelog costs, and `Size-exception` remain unchanged.
+
 ## 2.3.0 - 2026-12-21
 
 ### Added
