@@ -1372,6 +1372,9 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
     const result = spawnSync('/bin/chmod', ['+a', rule, file], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   };
+  // Grant to the current user, never `everyone`: the recorder must refuse any allow entry whoever it names, and a
+  // world-readable fixture is a real exposure on a shared machine.
+  const allowSelf = `user:${os.userInfo().username} allow `;
   const acl = file => {
     const result = spawnSync('/bin/ls', ['-led', file], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
@@ -1421,7 +1424,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
       assert.equal(acl(homeShard), shardDeny);
 
       // A subsequent grant on the same file must be detected despite the earlier safe checks and deny ACE.
-      grant(homeShard, 'everyone allow read');
+      grant(homeShard, allowSelf + 'read');
       const mixed = acl(homeShard);
       assert.match(mixed, /deny delete/);
       assert.match(mixed, /allow read/);
@@ -1433,22 +1436,22 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
   } finally { removeFixtureDeny(home); }
 
   const explicitStore = seeded(path.join(parent, 'explicit-store'));
-  grant(explicitStore, 'everyone allow list,search');
+  grant(explicitStore, allowSelf + 'list,search');
   refused(explicitStore, explicitStore, /allow .*search/);
   const explicitShard = seeded(path.join(parent, 'explicit-shard'));
-  grant(shard(explicitShard), 'everyone allow read');
+  grant(shard(explicitShard), allowSelf + 'read');
   refused(explicitShard, shard(explicitShard), /allow read/);
 
   const ancestor = directory(path.join(parent, 'ancestor'));
   const existing = seeded(path.join(ancestor, 'existing'));
-  grant(ancestor, 'everyone allow add_file,add_subdirectory,delete_child');
+  grant(ancestor, allowSelf + 'add_file,add_subdirectory,delete_child');
   refused(existing, ancestor, /allow .*delete_child/);
   const missing = path.join(ancestor, 'not-created');
   assert.equal(core.record('claude', payload, { env: env(missing), now }), null);
   assert.equal(fs.existsSync(missing), false);
 
   const source = directory(path.join(parent, 'inheritance-source'));
-  grant(source, 'everyone allow list,search,read,file_inherit,directory_inherit');
+  grant(source, allowSelf + 'list,search,read,file_inherit,directory_inherit');
   const inherited = seeded(path.join(source, 'store'));
   // Move these test-owned objects out of the granting ancestor without rewriting their inherited ACLs.
   const inheritedStore = path.join(parent, 'inherited-store');
