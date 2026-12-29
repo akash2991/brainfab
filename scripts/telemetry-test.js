@@ -1359,7 +1359,42 @@ test('record and load refuse permissive paths, links, and nonregular day files w
   assert.equal(fs.existsSync(path.join(shared, 'store')), false);
 });
 
-test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissions without changing them', { skip: process.platform !== 'darwin' }, () => {
+test('Darwin accepts a private ACL-free store and refuses an indeterminate permission check', { skip: process.platform !== 'darwin' }, () => {
+  const parent = tmpDir('darwin-store-private');
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  const payload = { hook_event_name: 'Stop', session_id: 'synthetic' };
+  const env = dir => ({ BRAINFAB_TELEMETRY_DIR: dir, HERDR_ENV: '0' });
+  const shard = dir => core.storeFile(now, env(dir));
+  const acl = file => {
+    const result = spawnSync('/bin/ls', ['-led', file], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.split('\n').slice(1).join('\n');
+  };
+
+  const control = path.join(parent, 'created-private');
+  assert.ok(core.record('claude', payload, { env: env(control), now }));
+  const privateBytes = core.readDay(now, env(control));
+  assert.match(privateBytes, /"session":"synthetic"/);
+  for (const path of [control, shard(control)]) assert.equal(acl(path).trim(), '');
+
+  const unknown = spawnSync(process.execPath, ['-e', `
+    const assert = require('node:assert/strict');
+    require('node:child_process').spawnSync = () => ({ status: 0, stderr: '', stdout: 'unexpected ACL output\\n' });
+    const core = require(process.argv[1]);
+    const env = { BRAINFAB_TELEMETRY_DIR: process.argv[2] }, now = Number(process.argv[3]);
+    assert.equal(core.append({ event: 'notify' }, { env, now }), false);
+    assert.equal(core.readDay(now, env), null);
+  `, path.join(ROOT, 'runtime/telemetry/core.cjs'), control, String(now)], { encoding: 'utf8' });
+  assert.equal(unknown.status, 0, unknown.stderr);
+  assert.equal(core.readDay(now, env(control)), privateBytes);
+});
+
+// This test adds real ACL entries to its own temporary files, which endpoint security tools report. It is opt-in: run
+// it with BRAINFAB_TEST_DARWIN_ACL=1 on a Mac whenever the permission check in runtime/telemetry/core.cjs changes. CI
+// runs on Linux and does not cover it.
+const DARWIN_ACL_SKIP = process.platform !== 'darwin' ? 'macOS only'
+  : process.env.BRAINFAB_TEST_DARWIN_ACL !== '1' ? 'changes real ACLs: set BRAINFAB_TEST_DARWIN_ACL=1 to run it' : false;
+test('Darwin accepts deny-only ACLs but refuses any allow entry without changing it', { skip: DARWIN_ACL_SKIP }, () => {
   const parent = tmpDir('darwin-store-metadata');
   const now = Date.parse('2026-12-06T10:00:00Z');
   const payload = { hook_event_name: 'Stop', session_id: 'synthetic' };
@@ -1373,7 +1408,7 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
     assert.equal(result.status, 0, result.stderr);
   };
   // Grant to the current user, never `everyone`: the recorder must refuse any allow entry whoever it names, and a
-  // world-readable fixture is a real exposure on a shared machine.
+  // test should never grant other accounts access, even under a private temporary directory.
   const allowSelf = `user:${os.userInfo().username} allow `;
   const acl = file => {
     const result = spawnSync('/bin/ls', ['-led', file], { encoding: 'utf8' });
@@ -1390,12 +1425,6 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
     assert.equal(fs.readFileSync(shard(dir), 'utf8'), event);
     assert.equal(acl(aclPath), before, 'the recorder must not rewrite ACLs');
   };
-
-  const control = path.join(parent, 'created-private');
-  assert.ok(core.record('claude', payload, { env: env(control), now }));
-  const privateBytes = core.readDay(now, env(control));
-  assert.match(privateBytes, /"session":"synthetic"/);
-  for (const path of [control, shard(control)]) assert.equal(acl(path).trim(), '');
 
   // Use the actual default path under a disposable HOME. Denying delete grants no additional access.
   const home = directory(path.join(parent, 'synthetic-home'));
@@ -1461,17 +1490,6 @@ test('Darwin accepts deny-only ACLs but refuses unsafe or indeterminate permissi
   fs.renameSync(shard(inheritedStore), shard(inheritedShard));
   assert.equal(acl(inheritedShard).trim(), '');
   refused(inheritedShard, shard(inheritedShard), /inherited allow read/);
-
-  const unknown = spawnSync(process.execPath, ['-e', `
-    const assert = require('node:assert/strict');
-    require('node:child_process').spawnSync = () => ({ status: 0, stderr: '', stdout: 'unexpected ACL output\\n' });
-    const core = require(process.argv[1]);
-    const env = { BRAINFAB_TELEMETRY_DIR: process.argv[2] }, now = Number(process.argv[3]);
-    assert.equal(core.append({ event: 'notify' }, { env, now }), false);
-    assert.equal(core.readDay(now, env), null);
-  `, path.join(ROOT, 'runtime/telemetry/core.cjs'), control, String(now)], { encoding: 'utf8' });
-  assert.equal(unknown.status, 0, unknown.stderr);
-  assert.equal(core.readDay(now, env(control)), privateBytes);
 });
 
 test('the hook command prints only what its harness expects, exits 0 whatever it is given, and keeps no content', () => {
