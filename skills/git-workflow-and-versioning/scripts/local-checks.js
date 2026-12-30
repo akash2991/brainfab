@@ -30,7 +30,7 @@ function findChecker(paths) {
 function refusal(view, ci) {
   if (ci.mode === 'off' || ci.notStarted.size) return null;
   if (!(view.statusCheckRollup || []).length) {
-    return `no GitHub check has reported on this head and CI is on (no "ci": "off" in ${SETTING_PATH} on ${view.baseRefName}). Wait for CI; if the workflows are disabled on GitHub, record "ci": "off" in ${SETTING_PATH} first, in a PR that changes only that file and the changelog; a base branch not yet on this brainfab version needs the pull PR merged first, with the workflows re-enabled so GitHub refuses them for billing (P18)`;
+    return `no GitHub check has reported on this head and CI is on (no "ci": "off" in ${SETTING_PATH} on ${view.baseRefName}). Wait for CI; if the workflows are disabled on GitHub, record "ci": "off" in ${SETTING_PATH} first, in a PR that changes only that file and the changelog; a base branch not yet on this brainfab version needs the pull PR merged first, with the workflows re-enabled and the PR's body edited or the PR reopened, so GitHub requests the jobs and refuses them for billing (P18)`;
   }
   return 'GitHub CI is on and its checks started; merge on green CI (P12)';
 }
