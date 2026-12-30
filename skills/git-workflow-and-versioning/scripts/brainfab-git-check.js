@@ -264,7 +264,8 @@ function changelogInventory(base, head = 'HEAD', headFiles = treeFiles(head).map
   const mergeBase = base ? git(['merge-base', base, head]).trim() : null;
   const baseFiles = mergeBase ? git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', mergeBase]).split('\0').filter(Boolean) : [];
   // A root CHANGELOG.md is not a P13 changelog (see GLOBAL_CHANGELOGS); only nested ones and docs/CHANGELOG.md count.
-  const isChangelog = f => /(^|\/)CHANGELOG\.md$/.test(f) && f !== 'CHANGELOG.md' && !f.startsWith('templates/');
+  // .brainfab/CHANGELOG.md is brainfab's own changelog, installed and rewritten by pull, not a service's (P18, FAC-140).
+  const isChangelog = f => /(^|\/)CHANGELOG\.md$/.test(f) && f !== 'CHANGELOG.md' && f !== '.brainfab/CHANGELOG.md' && !f.startsWith('templates/');
   const headSet = new Set(headFiles);
   // A folder is live when any file lies beneath it, not only directly in it.
   const liveDirs = new Set();

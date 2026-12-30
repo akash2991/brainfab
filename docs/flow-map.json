@@ -303,10 +303,16 @@
           "P7"
         ],
         [
-          "Ready (not a draft), one graded blast radius, CI green, no outstanding change request, and approved when high or the ticket asks",
+          "CI off in .brainfab/ci.json on the base branch, or a check job GitHub never started for Actions billing: run the pr-rules checks and the setting's checks locally on the PR head and post the result on the PR",
+          "det",
+          "skills/git-workflow-and-versioning/scripts/local-checks.js",
+          "P18"
+        ],
+        [
+          "Ready (not a draft), one graded blast radius, CI green (every check that ran green; with CI off or a job not started, a passing local-checks record for the head), no outstanding change request, and approved when high or the ticket asks",
           "det",
           "skills/git-workflow-and-versioning/scripts/merge-pr.js",
-          "P8 P10 P12 P17"
+          "P8 P10 P12 P17 P18"
         ],
         [
           "Merge commit, never squash, ticket id in the message",
