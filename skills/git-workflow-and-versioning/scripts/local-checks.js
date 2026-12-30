@@ -11,11 +11,29 @@ const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseCiSetting, renderRecord, jobId } = require('./ci-mode');
+const { SETTING_PATH, renderRecord, jobId } = require('./ci-mode');
 const { ciState, baseFile, originRepo, remoteFor, unwrappedEnv, isPending } = require('./merge-pr');
 
 const TAIL = 60;
-const CHECKER = /(^|\/)skills\/git-workflow-and-versioning\/scripts\/brainfab-git-check\.js$/;
+// The checker on the base branch, as pr-rules.yml finds it; a base branch not yet on brainfab 7.0.0 has it under its old
+// name (FAC-102), so the upgrade PR still runs it. A checker at the repository root (brainfab itself) counts too.
+const CHECKERS = [/(^|\/)skills\/git-workflow-and-versioning\/scripts\/brainfab-git-check\.js$/, /(^|\/)skills\/git-workflow-and-versioning\/scripts\/brain-git-check\.js$/];
+function findChecker(paths) {
+  for (const re of CHECKERS) {
+    const found = paths.find(p => re.test(p));
+    if (found) return found;
+  }
+  return null;
+}
+
+// Why local checks would stand in for nothing, or null when they are needed: CI is off, or a job never started.
+function refusal(view, ci) {
+  if (ci.mode === 'off' || ci.notStarted.size) return null;
+  if (!(view.statusCheckRollup || []).length) {
+    return `no GitHub check has reported on this head and CI is on (no "ci": "off" in ${SETTING_PATH} on ${view.baseRefName}). Wait for CI; if the workflows are disabled on GitHub, record "ci": "off" in ${SETTING_PATH} in this PR or an earlier one (P18)`;
+  }
+  return 'GitHub CI is on and its checks started; merge on green CI (P12)';
+}
 
 function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { encoding: 'utf8', env: unwrappedEnv(), maxBuffer: 64 * 1024 * 1024, ...opts });
@@ -46,20 +64,17 @@ function main(argv) {
   if (head !== view.headRefOid) { console.error(`local-checks: this checkout is at ${head}, the PR head is ${view.headRefOid}; check out the head and run again`); process.exit(2); }
   if (run('git', ['status', '--porcelain'], { cwd: root }).trim()) { console.error('local-checks: the working tree has uncommitted changes; the checks must run on the PR head as pushed'); process.exit(2); }
 
-  // The setting and the checker both come from the base branch: a PR cannot weaken the checks that judge it.
-  const text = baseFile(repo, view.baseRefName);
-  const setting = text === null ? { mode: 'on', checks: [] } : parseCiSetting(text);
-  const ci = ciState(view, repo, () => text);
+  // The setting and the checker come from the base branch: a PR cannot weaken the checks that judge it (the setting
+  // comes from the PR only when the base branch has none: effectiveSetting).
+  const ci = ciState(view, repo, ref => baseFile(repo, ref));
   const notStarted = (view.statusCheckRollup || []).filter(c => !isPending(c) && ci.notStarted.has(jobId(c)));
-  if (setting.mode === 'on' && !notStarted.length) {
-    console.error('local-checks: GitHub CI is on and its checks started; merge on green CI (P12). Nothing was run or posted');
-    process.exit(2);
-  }
+  const refused = refusal(view, ci);
+  if (refused) { console.error(`local-checks: ${refused}. Nothing was run or posted`); process.exit(2); }
 
   const remote = remoteFor(repo);
   run('git', ['fetch', '--quiet', remote, `refs/heads/${view.baseRefName}:refs/remotes/${remote}/${view.baseRefName}`], { cwd: root });
   const base = `refs/remotes/${remote}/${view.baseRefName}`;
-  const checkerPath = run('git', ['ls-tree', '-r', '--name-only', base], { cwd: root }).split('\n').find(p => CHECKER.test(p));
+  const checkerPath = findChecker(run('git', ['ls-tree', '-r', '--name-only', base], { cwd: root }).split('\n'));
   const results = [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'brainfab-local-checks-'));
   try {
@@ -77,13 +92,16 @@ function main(argv) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  for (const c of setting.checks) results.push(exec(c.name, c.run, '/bin/sh', ['-c', c.run], { cwd: root, env: process.env }));
+  for (const c of ci.checks) results.push(exec(c.name, c.run, '/bin/sh', ['-c', c.run], { cwd: root, env: process.env }));
 
   const passed = results.every(r => r.code === 0);
-  const body = renderRecord({ head, passed, mode: setting.mode, notStarted: notStarted.map(c => c.name || c.context), results });
+  const body = renderRecord({ head, passed, mode: ci.mode, bootstrap: ci.bootstrap, notStarted: notStarted.map(c => c.name || c.context), results, projectChecks: ci.checks.length });
+  if (!ci.checks.length) console.error(`local-checks: warning: ${SETTING_PATH} lists no checks, so only the pr-rules checks ran; the project's own workflows ran nowhere`);
   run('gh', ['pr', 'comment', pr, '--repo', repo, '--body-file', '-'], { input: body });
   console.log(`local-checks: ${passed ? 'PASS' : 'FAIL'} on ${head}; recorded on PR #${pr}`);
   process.exit(passed ? 0 : 1);
 }
 
 if (require.main === module) main(process.argv.slice(2));
+
+module.exports = { findChecker, refusal };

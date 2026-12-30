@@ -13,7 +13,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { ticketSource, parseBlastRadius, headerFields } = require('./brainfab-git-check');
-const { SETTING_PATH, parseCiSetting, isBillingNotStarted, jobId, localRecord } = require('./ci-mode');
+const { SETTING_PATH, effectiveSetting, isBillingNotStarted, jobId, localRecord } = require('./ci-mode');
 
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
@@ -199,12 +199,11 @@ function mergeBlockers(view, opts = {}, env = process.env) {
   return { blockers, ticket: ticket && ticket[1], radius, approvals };
 }
 
-// The CI facts mergeBlockers needs (P18): the setting as committed on the PR's base branch (never the PR's own copy, so a
-// PR cannot switch CI off for itself), which failed check runs GitHub never started for billing, and the newest
-// local-checks record for the head. readFile(ref) returns the setting's text on that ref, or null when it is absent.
+// The CI facts mergeBlockers needs (P18): the setting from the PR's base branch (effectiveSetting: the PR's own copy
+// only when the base has none), which failed check runs GitHub never started for billing, and the newest local-checks
+// record for the head. readFile(ref) returns the setting's text on that ref, or null when it is absent.
 function ciState(view, repo, readFile = ref => baseFile(repo, ref), api = route => JSON.parse(gh(['api', route]))) {
-  const text = readFile(view.baseRefName);
-  const setting = text === null ? { mode: 'on' } : parseCiSetting(text);
+  const setting = effectiveSetting(view, readFile);
   const notStarted = new Set();
   for (const c of view.statusCheckRollup || []) {
     const id = jobId(c);
@@ -213,7 +212,7 @@ function ciState(view, repo, readFile = ref => baseFile(repo, ref), api = route 
     const job = api(`repos/${repo}/actions/jobs/${id}`);
     if (isBillingNotStarted(annotations, job.steps)) notStarted.add(id);
   }
-  return { mode: setting.mode, notStarted, record: localRecord(view.comments, view.headRefOid, view.author && view.author.login) };
+  return { mode: setting.mode, bootstrap: setting.bootstrap, checks: setting.checks, notStarted, record: localRecord(view.comments, view.headRefOid, view.author && view.author.login) };
 }
 
 function baseFile(repo, ref) {
@@ -252,6 +251,11 @@ function main(argv) {
   if (blockers.length) {
     for (const b of blockers) console.error(`merge-pr: ${b}`);
     process.exit(1);
+  }
+  // What stood in for GitHub CI, and what ran nowhere (P18).
+  if (ci.record && (ci.mode === 'off' || ci.notStarted.size)) {
+    console.log(`merge-pr: local checks passed on ${view.headRefOid} (record ${ci.record.id || 'without id'})${ci.bootstrap ? `; CI off is recorded by this PR, the base branch has no ${SETTING_PATH}` : ''}`);
+    if (!ci.record.projectChecks) console.error(`merge-pr: warning: ${SETTING_PATH} lists no checks, so only the pr-rules checks ran locally; the project's own workflows ran nowhere (P18)`);
   }
   // The audit trail: which review passed the gate, and a warning when it came from the author's own account.
   console.log(`merge-pr: blast radius ${radius}${approvals.length ? '' : ', no review required or given (P17)'}`);

@@ -23,16 +23,21 @@ function repoVisibility(target) {
   return out;
 }
 
-// Records the CI setting once, when the project has none; a recorded one is never changed (P18).
+// Records the CI setting once, when the project has none; a recorded one is never changed (P18). Runs after the
+// install, so a problem here is reported as a line and never undoes or aborts what the pull already did.
 function ciSettingReport(target, dryRun) {
-  const plan = planCiSetting(target, () => {
-    try { return repoVisibility(target); } catch (err) { throw new Error(String(err.stderr || err.message).trim().split('\n')[0]); }
-  });
-  if (!plan.write) return plan.message;
-  if (dryRun) return `would record: ${plan.message}`;
-  fs.mkdirSync(path.dirname(plan.write.file), { recursive: true });
-  fs.writeFileSync(plan.write.file, plan.write.content, { flag: 'wx' });
-  return plan.message;
+  try {
+    const plan = planCiSetting(target, () => {
+      try { return repoVisibility(target); } catch (err) { throw new Error(String(err.stderr || err.message).trim().split('\n')[0]); }
+    });
+    if (!plan.write) return plan.message;
+    if (dryRun) return `would record: ${plan.message}`;
+    fs.mkdirSync(path.dirname(plan.write.file), { recursive: true });
+    fs.writeFileSync(plan.write.file, plan.write.content, { flag: 'wx' });
+    return plan.message;
+  } catch (err) {
+    return `CI: not decided: ${err.message}; fix it and pull again (git-workflow-and-versioning P18)`;
+  }
 }
 
 // FAC-102: the help names the pre-7.0.0 folder a pull moves.

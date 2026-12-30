@@ -67,7 +67,7 @@ function planCiSetting(root, visibility, today = new Date().toISOString().slice(
   }
   const setting = defaultSetting(seen, today);
   if (!setting) return { write: null, message: `CI: on (${String(seen).toLowerCase()} repository; no ${SETTING_PATH} recorded)` };
-  return { write: { file, content: `${JSON.stringify(setting, null, 2)}\n` }, message: `CI: off (${String(seen).toLowerCase()} repository); recorded in ${SETTING_PATH}: commit it, and set "ci": "on" there to switch GitHub CI back on` };
+  return { write: { file, content: `${JSON.stringify(setting, null, 2)}\n` }, message: `CI: off (${String(seen).toLowerCase()} repository); recorded in ${SETTING_PATH}: add the commands your workflows run to its "checks" (until then only the pr-rules checks run locally), commit it, and set "ci": "on" there to switch GitHub CI back on` };
 }
 
 // A failed check run GitHub never started for billing: its annotation says so and the job ran no step. Both are
@@ -83,16 +83,22 @@ function jobId(check) {
   return m ? m[1] : null;
 }
 
-function renderRecord({ head, passed, mode, notStarted = [], results }) {
+// The record local-checks.js posts. projectChecks is how many of the setting's own checks ran; with none, the record
+// says plainly what ran nowhere, so a pr-rules-only pass is never read as the project's own checks passing.
+function renderRecord({ head, passed, mode, notStarted = [], results, projectChecks = 0, bootstrap = false }) {
   const status = passed ? 'pass' : 'fail';
-  const why = mode === 'off' ? `GitHub CI is off (${SETTING_PATH})` : `GitHub did not start: ${notStarted.join(', ')} (Actions billing)`;
+  const why = mode === 'off'
+    ? `GitHub CI is off (${SETTING_PATH}${bootstrap ? ', added by this PR to a base branch that has none' : ''})`
+    : `GitHub did not start: ${notStarted.join(', ')} (Actions billing)`;
+  const gap = projectChecks ? [] : ['', `**Not replaced:** ${SETTING_PATH} lists no \`checks\`, so only the pr-rules checks ran; ${mode === 'off' ? 'the project\'s own workflows' : notStarted.join(', ')} ran nowhere.`];
   const rows = results.map(r => `| ${r.name} | \`${r.run.replace(/[|`]/g, ' ')}\` | ${r.code === 0 ? 'pass' : `fail (exit ${r.code})`} |`);
   const tails = results.filter(r => r.code !== 0 && r.output).map(r => `<details><summary>${r.name} output (tail)</summary>\n\n\`\`\`\n${r.output.replace(/```/g, "'''")}\n\`\`\`\n</details>`);
   return [
-    `<!-- ${RECORD_MARKER} head=${head} result=${status} -->`,
+    `<!-- ${RECORD_MARKER} head=${head} result=${status} checks=${projectChecks} -->`,
     `**Local checks: ${status.toUpperCase()}** on \`${head}\``,
     '',
     `${why}; these ran locally instead (git-workflow-and-versioning P18).`,
+    ...gap,
     '',
     '| check | command | result |',
     '|---|---|---|',
@@ -102,18 +108,29 @@ function renderRecord({ head, passed, mode, notStarted = [], results }) {
 }
 
 // The newest local-checks record for this head, from the PR author or anyone with a role in the repository.
-// Returns { passed, id } or null. A later record replaces an earlier one, so a re-run after a fix counts.
+// Returns { passed, projectChecks, id } or null. A later record replaces an earlier one, so a re-run after a fix counts.
 function localRecord(comments, head, author) {
-  const re = new RegExp(`^<!-- ${RECORD_MARKER} head=([0-9a-f]{40}) result=(pass|fail) -->`);
+  const re = new RegExp(`^<!-- ${RECORD_MARKER} head=([0-9a-f]{40}) result=(pass|fail) checks=(\\d+) -->`);
   let found = null;
   for (const c of comments || []) {
     const login = c.author && c.author.login;
     if (!login || !(login === author || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.authorAssociation))) continue;
     const m = re.exec(String(c.body || ''));
     if (!m || m[1] !== head) continue;
-    found = { passed: m[2] === 'pass', id: c.id || c.url || null, login };
+    found = { passed: m[2] === 'pass', projectChecks: Number(m[3]), id: c.id || c.url || null, login };
   }
   return found;
 }
 
-module.exports = { SETTING_PATH, BILLING_TEXT, RECORD_MARKER, readCiSetting, parseCiSetting, defaultSetting, planCiSetting, isBillingNotStarted, jobId, renderRecord, localRecord };
+// The setting that judges a PR: the base branch's, so a PR cannot change it for itself. One exception: when the base
+// branch has none, the PR that adds the file is judged by it, so the PR recording "off" can merge in a repository whose
+// workflows are already disabled. A check that ran and failed still blocks it. readFile(ref) returns the text or null.
+function effectiveSetting(view, readFile) {
+  const base = readFile(view.baseRefName);
+  if (base !== null) return { ...parseCiSetting(base), bootstrap: false };
+  const head = readFile(view.headRefOid);
+  if (head !== null) return { ...parseCiSetting(head), bootstrap: true };
+  return { mode: 'on', checks: [], recorded: false, reason: `no ${SETTING_PATH}`, bootstrap: false };
+}
+
+module.exports = { effectiveSetting, SETTING_PATH, BILLING_TEXT, RECORD_MARKER, readCiSetting, parseCiSetting, defaultSetting, planCiSetting, isBillingNotStarted, jobId, renderRecord, localRecord };
