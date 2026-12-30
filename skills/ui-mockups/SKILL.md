@@ -1,6 +1,6 @@
 ---
 name: ui-mockups
-description: "Designs the screens of a product before engineers build them: a short design brief, references studied from real products, a visual direction reviewed against generic defaults, two or three genuinely different clickable HTML mockups per key screen with every state and real content, a critique, and one chosen mockup committed beside the PRD for the engineers to build from. Use when a PRD's screens need designing, when a new screen, flow, or UI revamp has no mockup, when the user asks for a mockup, wireframe, prototype, or UI/UX design, or when the product has no visual direction yet."
+description: "Designs the screens of a product before engineers build them: a short design brief, references studied from real products, a visual direction reviewed against generic defaults, two or three (at most five) genuinely different clickable HTML mockups per key screen with every state and real content, a critique, and one chosen mockup committed beside the PRD for the engineers to build from. Use when a PRD's screens need designing, when a new screen, flow, or UI revamp has no mockup, when the user asks for a mockup, wireframe, prototype, or UI/UX design, or when the product has no visual direction yet."
 category: design
 ---
 
@@ -10,7 +10,7 @@ category: design
 
 A mockup is the product's answer to "what will the user see and do here", decided before anyone writes production code. It is cheaper to throw away three mockups than one built screen. This skill produces mockups that settle real decisions: they use the product's real content at its real extremes, show every state the flow needs, and come in genuinely different directions so the choice is a choice. The chosen mockup is what `web-engineer` and `mobile-engineer` build to; they decide how, the mockup decides what.
 
-This work runs on the `design` entry in `models.json` at the project root, never on a smaller model; when the session is not on it, hand the work to a session or subagent that is, and when that model is unavailable, stop and ask (project `AGENTS.md`, design work).
+Runs on the `design` model: project `AGENTS.md`, design work.
 
 ## When to Use
 
@@ -37,14 +37,14 @@ From the PRD and the flows: who reaches this screen, in what situation; the one 
 
 ### 2. References
 
-Pick four to six and open each one; memory says where to look, never what you saw:
+Pick four to six and open each one in the browser; memory says where to look, never what you saw:
 
 - two or three products known for doing exactly this well (the conventions users already have);
 - one from another domain with the same problem (the idea competitors lack);
 - one open-source implementation (the edge cases someone already hit);
 - the platform guideline or WAI-ARIA pattern (the keyboard, focus, and touch behaviour users expect).
 
-For each, record the states, the input (keys, focus, touch), the motion, and the exact words, with how you know (seen, measured, documented). Where everyone agrees, follow the convention; where they split, find the constraint that explains it and take the side that shares yours. Use `web-research` when the question is wider than one screen.
+For each, record the states, the input (keys, focus, touch), the motion, and the exact words, with how you know (seen, measured, documented). Where everyone agrees, follow the convention; where they split, find the constraint that explains it and take the side that shares yours.
 
 ### 3. Direction
 
@@ -52,7 +52,7 @@ Only when the product has no direction yet, or the brief asks for a new one. Wri
 
 ### 4. Variants
 
-Default three, at most five. Name each by its direction ("Quiet", "Dense", "Guided"), never "Option A", and state its axis in a phrase before building. Each variant is one you could defend shipping.
+Two or three by default, at most five when the user asks or the design space is wide. Name each by its direction ("Quiet", "Dense", "Guided"), never "Option A", and state its axis in a phrase before building. Each variant is one you could defend shipping.
 
 Build one self-contained HTML file per screen: a small fixed switcher (variant names, then the screen's states; number keys flip variants) that is chrome, not design; one variant at a time at full size in its real surrounding context (a toast over a page, a card among its siblings); switching is instant. Mobile screens render at a phone viewport (390 × 844) and a small one (360 × 640); web screens at desktop (1440) and mobile (390) widths.
 
@@ -83,7 +83,7 @@ Present a table: variant, axis, when it is the right choice, its cost. Choose on
 ## Interaction with other skills
 
 - Upstream: `prd-writing` (stories and criteria), `user-flows` (flows, screen inventory, states, content ranges).
-- Alongside: `web-research` for references wider than one screen; `documentation` for where the files live.
+- Alongside: `documentation` for where the files live.
 - Downstream: the engineer persona builds to the chosen mockup with `frontend-ui-engineering`; a gap or contradiction it finds comes back here, not into a guess.
 
 ## Common Rationalizations
@@ -109,7 +109,7 @@ Present a table: variant, axis, when it is the right choice, its cost. Choose on
 ## Verification
 
 - [ ] A brief, references with how each was seen, and (when needed) a direction reviewed against the defaults in `docs/design/DIRECTION.md`.
-- [ ] Two to five named variants per key screen, each on a stated axis, each meeting the quality floor.
+- [ ] Two or three (at most five) named variants per key screen, each on a stated axis, each meeting the quality floor.
 - [ ] Every state from the screen inventory, at maximum content, at the required viewports; screenshots taken; console clean.
 - [ ] One chosen mockup per screen in `docs/design/<feature>/`, its README with the reasons, in the document index, linked from the PRD and the tickets.
 - [ ] No production code changed.

@@ -7,6 +7,9 @@
 | `shape` (design brief) | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) `.agent/skills/impeccable/reference/shape.md` | `95457464444ec627ded315fb29e146216c1cf348` | Apache-2.0, Copyright 2025 Paul Bakaus |
 | `customer-journey-map` | [phuryn/pm-skills](https://github.com/phuryn/pm-skills) `pm-market-research/skills/customer-journey-map/SKILL.md` | `a372bee16dc2275e26078ca70a2eb7614ea316f7` | MIT, Copyright (c) 2026 Pawel Huryn |
 
+
+pbakaus/impeccable ships a `NOTICE.md`; it covers only its iOS and Android references, its extension fonts, and its consent rules, none of which is used here, so no further notice is carried.
+
 ## phuryn/pm-skills: MIT License
 
 ```text

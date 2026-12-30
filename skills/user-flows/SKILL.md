@@ -10,7 +10,7 @@ category: design
 
 A story says what a user can do; a flow says how they get there, what they see on the way, and what happens when something goes wrong. Most rework in a UI comes from a path nobody drew: the empty list on first run, the expired session halfway through checkout, the user who arrives from an email link instead of the home page. This skill draws those paths before anyone mocks up or builds a screen, so the mockups (`ui-mockups`) and the engineers both work from the same map.
 
-This work runs on the `design` entry in `models.json` at the project root, never on a smaller model; when the session is not on it, hand the work to a session or subagent that is, and when that model is unavailable, stop and ask (project `AGENTS.md`, design work).
+Runs on the `design` model: project `AGENTS.md`, design work.
 
 ## When to Use
 
