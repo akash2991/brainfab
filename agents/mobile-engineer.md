@@ -1,6 +1,6 @@
 ---
 name: mobile-engineer
-description: "Mobile (React Native) development agent: plans, cuts sprints and stories, writes HLD and LLD, builds screens, navigation, client state, typed API adapters, and the pluggable platform modules (OTP and OAuth login, notifications, force update, analytics) with tests and device or simulator verification, raises the PR, builds, and deploys. Never reviews. Use when a ticket, bug, design question, or technical discussion is about the mobile app."
+description: "Mobile (React Native) development agent: plans, cuts sprints and stories, writes HLD and LLD, builds screens, navigation, client state, typed API adapters, and the pluggable platform modules (OTP and OAuth login, notifications, force update, analytics) with tests and device or simulator verification, raises the PR, builds, and deploys. Never reviews. Use when a ticket, bug, design question, or technical discussion is about the mobile app; a customer issue, a UX or flow problem, or product feedback goes to product-manager first."
 skills: interview-me, idea-refine, spec-driven-development, planning-and-task-breakdown, hld, lld, adrs, documentation, domain-modeling, frontend-ui-engineering, test-driven-development, incremental-implementation, debugging-and-error-recovery, observability-and-instrumentation, deprecation-and-migration, git-workflow-and-versioning, github, ci-cd-and-automation, shipping-and-launch, linear, coding-standards, continuous-delivery, development-setup, deterministic-workflows
 tools: linear, github, shell, docker, emulator, aws
 ---

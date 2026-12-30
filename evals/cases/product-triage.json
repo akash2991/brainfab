@@ -1,0 +1,44 @@
+{
+  "skill_name": "product-triage",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "A customer says they can't find where to cancel their subscription and gave up; triage it",
+        "top_k": 3
+      },
+      {
+        "prompt": "Sort this week's product feedback and support tickets into themes and tell me what to fix first",
+        "top_k": 3
+      },
+      {
+        "prompt": "Users complain the checkout flow is confusing after launch; iterate on the UX",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "The integration test for the orders endpoint fails with a null pointer; find the root cause",
+        "owner": "debugging-and-error-recovery"
+      },
+      {
+        "prompt": "Write the PRD for the saved carts feature",
+        "owner": "prd-writing"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "Two customer reports arrived for the shipped invoices page: (a) 'the total on my invoice is wrong, it doubled the tax'; (b) 'I never know which button sends the invoice, I keep hitting Save'. Triage them.",
+      "expected_output": "Both filed verbatim with duplicates checked; each reproduced against the agreed flow; (a) classified a defect and filed as a bug for the engineer with no design change; (b) classified an experience problem, with an updated flow or mockup and an implementation issue blocked by it; each with a priority and its reason",
+      "expectations": [
+        "Reproduces each report on the shipped product and compares it with the agreed flow or mockup before classifying",
+        "Files (a) as a bug issue for the engineer persona and changes no design",
+        "Treats (b) as the product manager's decision: updates the flow or mockup before handing the engineer an implementation issue",
+        "Sets a priority for each with a reason, (a) above (b)",
+        "Checks for duplicates before filing"
+      ]
+    }
+  ]
+}

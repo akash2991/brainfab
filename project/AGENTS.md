@@ -49,7 +49,7 @@ One file per persona at `agents/<name>.md` (a harness may keep them in its own d
 
 | Persona | Does | Never |
 |---|---|---|
-| `product-manager` | idea → ticket → spec → phased PRD with success targets, MVP first; the product's user flows, UI/UX, and mockups | writes production code or technical design |
+| `product-manager` | idea → ticket → spec → phased PRD with success targets, MVP first; the product's user flows, UI/UX, and mockups; after launch, first stop for customer issues, flow and UX problems, UI/UX iteration, and product feedback, handing engineers a ticket | writes production code or technical design |
 | `backend-engineer` · `web-engineer` · `mobile-engineer` | plan, sprints and stories, HLD and LLD, code, tests, docs, build, deploy; one discipline, the scope the task sets | reviews; works outside its discipline |
 | `scout` | read-only investigation inside the project (code, docs, tracker, running system), reported with evidence | edits anything; researches outside the project |
 | `researcher` | read-only research outside the project (tools, outside docs, prior art, markets), every claim cited and dated, ending in a recommendation | edits anything; investigates the project itself |
