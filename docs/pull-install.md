@@ -104,6 +104,7 @@ Commit or stash your work before pulling. Do not edit installed files or run ano
 - Skill/persona anatomy guides are source-repository authoring documentation and are not installed. Project documents are not generated from templates automatically.
 - `/brainfab`, `/brainfab-status`, and `/orchestrator` commands for the supported tools.
 - Commands and the shared portion of `AGENTS.md` point directly to the installed tool directories. Only relative Markdown links to shared root references/templates are rebased; there are no wrappers, symlinks, or shared root `skills/` or `agents/` copies.
+- `.brainfab/ci.json`, written once when the project has none and its GitHub repository is private or internal (read with `gh repo view`, dry-run included): `"ci": "off"`, so PR checks run locally (`git-workflow-and-versioning` P18). Nothing is written for a public repository or when the visibility cannot be read. It is the project's own: commit it in a PR that changes only that file and `docs/CHANGELOG.md`, list your workflows' commands in its `checks`, and a pull never changes it.
 - `.brainfab/install-state.json`, recording the installed brainfab version and files for repeatable updates and removal of retired files, and `.brainfab/CHANGELOG.md`, brainfab's changelog. Keep both in Git with the installed content.
 
 Previously managed anatomy guides and the dev-machine files that used to ship with `development-setup` (its Terraform, `cloud.md`, and the cloud scripts) are pruned on update. Unmanaged files, including local Terraform state and variables, are not removed.

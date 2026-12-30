@@ -2,6 +2,12 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 8.1.0 - 2026-12-31
+
+### Added
+- FAC-140 — **`git-workflow-and-versioning` P18: GitHub CI on or off is a recorded setting**, `.brainfab/ci.json` (`"ci": "on"` or `"off"`, a `reason`, and optional local `checks`), committed and read from the PR's base branch. With CI off, `scripts/local-checks.js <pr>` runs the pr-rules checks (checker from the base branch) and the setting's `checks` on the PR head and posts the result on the PR; `merge-pr.js` then needs a passing record for that head. A check job GitHub never started because Actions billing failed is bypassed the same way, in either mode. A check that ran and failed still blocks. No file means on, as before.
+- FAC-140 — **`brainfab pull` records `"ci": "off"` once for a private GitHub repository** that has no `.brainfab/ci.json`, and leaves a public one on. It never changes a recorded setting. Nothing changes for a project until the file is on its base branch, so this is a minor step. **A private project that wants CI off:** merge the pull PR that brings 8.1.0 first (it may carry the file itself; if the workflows are already disabled, re-enable them before opening that PR (or, if it is open, then edit its body or close and reopen it) so GitHub requests and refuses the jobs for billing, run `local-checks.js <pr>`, merge, and disable them again). Then add the commands your own workflows run to the file's `checks`, commit it in a PR that changes only that file and `docs/CHANGELOG.md`, and run `local-checks.js <pr>` on it (such a PR is judged by the file it adds), merge it, then disable the workflows on GitHub (`gh workflow disable <name>`; keep the files). To switch CI back on, set `"ci": "on"` and `gh workflow enable` them.
+
 ## 8.0.0 - 2026-12-25
 
 ### Changed

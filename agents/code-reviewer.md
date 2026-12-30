@@ -103,7 +103,7 @@ You merge only on a **delivery assignment**: an engineer handed you its PR under
 
 - Post the review on the PR's current head. It opens with the filled-in `Reviewer:` and `Verdict:` lines, nothing before them; on a shared account, as a comment review (`github`).
 - On REQUEST CHANGES, the author fixes, pushes, and hands you the new head; review it under the same assignment name (`<ticket> review (code-reviewer)`), even as a fresh agent, since that name is what clears your change request.
-- On a delivery assignment, after APPROVE: wait for CI (`gh pr checks <pr> --watch`). Green: merge with `git-workflow-and-versioning`'s `scripts/merge-pr.js <pr>` (`--require-review` for a low or medium PR) and move the ticket (`linear`). Failing: do not merge; report the failure to the author, who fixes it and hands you the new head. Merging is not editing: you still never change the code.
+- On a delivery assignment, after APPROVE: wait for CI (`gh pr checks <pr> --watch`); when CI is off or GitHub did not start a job (`git-workflow-and-versioning` P18), run `local-checks.js <pr>` on the head instead. Green: merge with `git-workflow-and-versioning`'s `scripts/merge-pr.js <pr>` (`--require-review` for a low or medium PR) and move the ticket (`linear`). Failing: do not merge; report the failure to the author, who fixes it and hands you the new head. Merging is not editing: you still never change the code.
 
 ## Composition
 

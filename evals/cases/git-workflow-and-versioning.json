@@ -17,6 +17,10 @@
       {
         "prompt": "Commit this work and open a pull request",
         "top_k": 3
+      },
+      {
+        "prompt": "GitHub Actions can't start because of billing; how do I merge this PR with CI off?",
+        "top_k": 3
       }
     ],
     "negative": [

@@ -1,5 +1,6 @@
 # Copy to .github/workflows/pr-rules.yml in a project. Runs the mechanical git-workflow-and-versioning rules on every PR
 # (P2/P3 commit messages, P5 branch, P10 title, P11 size, P13 changelog, P17 blast radius); see skills/git-workflow-and-versioning/SKILL.md.
+# With CI off (.brainfab/ci.json, P18), keep this file and disable the workflow on GitHub; local-checks.js runs the same checks.
 name: pr-rules
 
 on:

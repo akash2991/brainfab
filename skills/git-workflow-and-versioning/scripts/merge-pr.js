@@ -13,6 +13,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { ticketSource, parseBlastRadius, headerFields } = require('./brainfab-git-check');
+const { SETTING_PATH, effectiveSetting, isBillingNotStarted, jobId, localRecord, uncovered } = require('./ci-mode');
 
 // Strip any PATH directory holding brainfab's branch-guard shim (FAC-49), identified by its marker rather than
 // directory name, so linked shim directories are skipped while unrelated `guard/bin` directories stay intact.
@@ -159,7 +160,8 @@ function describe(v) {
 
 // view is the parsed `gh pr view --json title,body,isDraft,headRefName,headRefOid,reviews,author,statusCheckRollup,state` output.
 // An empty check rollup is not green: Actions may not have registered its checks yet.
-function mergeBlockers(view, { requireReview = false } = {}, env = process.env) {
+function mergeBlockers(view, opts = {}, env = process.env) {
+  const { requireReview = false } = opts;
   const blockers = [];
   if (view.state !== 'OPEN') blockers.push(`PR is ${view.state}, not OPEN`);
   if (view.isDraft) blockers.push('PR is a draft; mark it ready for review (P11)');
@@ -168,13 +170,27 @@ function mergeBlockers(view, { requireReview = false } = {}, env = process.env) 
   const ticket = new RegExp(`^(${ticketSource(env)})(:|\\s)`).exec(view.title || '');
   if (!ticket) blockers.push('PR title does not start with the ticket id (P10)');
   // Every run on the head counts. A failed run blocks the merge until a new commit replaces the head: a re-run of the
-  // same commit that now passes does not clear it. A run still in progress blocks too.
+  // same commit that now passes does not clear it. A run still in progress blocks too. A check GitHub never started
+  // for Actions billing (ci.notStarted, by check-run job id) did not run: it is bypassed, and like CI that is off
+  // (ci.mode "off", P18) it needs a passing local-checks record for this head instead (ci.record). A check that ran
+  // and failed blocks in either mode.
+  const ci = opts.ci || { mode: 'on', notStarted: new Set(), record: null };
   const checks = view.statusCheckRollup || [];
-  if (!checks.length) blockers.push('no CI checks have reported on this head; wait for them (P12)');
-  const pending = checks.filter(isPending);
-  if (pending.length) blockers.push(`CI is still running: ${pending.map(c => c.name || c.context).join(', ')} (P12)`);
-  const failing = checks.filter(c => !isPending(c) && !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion || c.state));
-  if (failing.length) blockers.push(`CI is not green: ${failing.map(c => c.name || c.context).join(', ')} (P12)`);
+  const label = c => c.name || c.context;
+  const notStarted = checks.filter(c => !isPending(c) && ci.notStarted && ci.notStarted.has(jobId(c)));
+  const ran = checks.filter(c => !notStarted.includes(c));
+  if (ci.mode !== 'off' && !checks.length) blockers.push('no CI checks have reported on this head; wait for them (P12)');
+  const pending = ran.filter(isPending);
+  if (pending.length) blockers.push(`CI is still running: ${pending.map(label).join(', ')} (P12)`);
+  const failing = ran.filter(c => !isPending(c) && !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion || c.state));
+  if (failing.length) blockers.push(`CI is not green: ${failing.map(label).join(', ')} (P12)`);
+  const local = ci.mode === 'off' || notStarted.length > 0;
+  if (local) {
+    const why = ci.mode === 'off' ? `CI is off (${SETTING_PATH})` : `GitHub did not start ${notStarted.map(label).join(', ')} (Actions billing)`;
+    if (!ci.record) blockers.push(`${why}: no local-checks record for ${view.headRefOid} on the PR; run local-checks.js on this head (P18)`);
+    else if (!ci.record.passed) blockers.push(`${why}: local checks failed on ${view.headRefOid}; fix, push, and run local-checks.js again (P18)`);
+    else if (ci.record.projectChecks < (ci.checks || []).length) blockers.push(`${why}: the local-checks record on ${view.headRefOid} ran ${ci.record.projectChecks} of the ${ci.checks.length} checks now in ${SETTING_PATH}; run local-checks.js again (P18)`);
+  }
   // An outstanding change request blocks at every grade; an approval is required only for high or a requested review.
   const { blocking, approvals } = reviewState(view);
   if (blocking.length) blockers.push(`changes requested by ${blocking.map(describe).join(', ')}; the same reviewer approves the head before merge (P10)`);
@@ -182,6 +198,31 @@ function mergeBlockers(view, { requireReview = false } = {}, env = process.env) 
     blockers.push(`review required (${radius === 'high' ? 'blast radius high' : '--require-review'}): no reviewer verdict approves this head (P8, P17)`);
   }
   return { blockers, ticket: ticket && ticket[1], radius, approvals };
+}
+
+// The CI facts mergeBlockers needs (P18): the setting from the PR's base branch (effectiveSetting: the PR's own copy
+// only when the base has none), which failed check runs GitHub never started for billing, and the newest local-checks
+// record for the head. readFile(ref) returns the setting's text on that ref, or null when it is absent.
+function ciState(view, repo, readFile = ref => baseFile(repo, ref), api = route => JSON.parse(gh(['api', route]))) {
+  const setting = effectiveSetting(view, readFile);
+  const notStarted = new Set();
+  for (const c of view.statusCheckRollup || []) {
+    const id = jobId(c);
+    if (!id || isPending(c) || ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.conclusion)) continue;
+    const annotations = api(`repos/${repo}/check-runs/${id}/annotations`);
+    const job = api(`repos/${repo}/actions/jobs/${id}`);
+    if (isBillingNotStarted(annotations, job.steps)) notStarted.add(id);
+  }
+  return { mode: setting.mode, bootstrap: setting.bootstrap, checks: setting.checks, notStarted, record: localRecord(view.comments, view.headRefOid, view.author && view.author.login) };
+}
+
+function baseFile(repo, ref) {
+  try {
+    return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${SETTING_PATH}?ref=${encodeURIComponent(ref)}`]);
+  } catch (err) {
+    if (/HTTP 404|Not Found/.test(String(err.stderr || err.message))) return null;
+    throw new Error(`could not read ${SETTING_PATH} on ${ref}: ${String(err.stderr || err.message).trim()}`);
+  }
 }
 
 // A mistyped flag must not drop a requested review: anything but one PR number, --require-review, and --repo <owner/name> is refused.
@@ -204,11 +245,20 @@ function main(argv) {
   const flag = argv.indexOf('--repo');
   const repo = flag === -1 ? originRepo() : argv[flag + 1];
   if (!repo || !/^[^/]+\/[^/]+$/.test(repo)) { console.error('merge-pr: --repo takes owner/name'); process.exit(2); }
-  const view = JSON.parse(gh(['pr', 'view', pr, '--repo', repo, '--json', 'title,body,isDraft,headRefName,headRefOid,reviews,author,statusCheckRollup,state,isCrossRepository']));
-  const { blockers, ticket, approvals, radius } = mergeBlockers(view, { requireReview: argv.includes('--require-review') });
+  const view = JSON.parse(gh(['pr', 'view', pr, '--repo', repo, '--json', 'title,body,isDraft,headRefName,headRefOid,baseRefName,reviews,author,statusCheckRollup,state,isCrossRepository,comments,changedFiles,files']));
+  let ci;
+  try { ci = ciState(view, repo); } catch (err) { console.error(`merge-pr: ${err.message} (P18)`); process.exit(1); }
+  const { blockers, ticket, approvals, radius } = mergeBlockers(view, { requireReview: argv.includes('--require-review'), ci });
   if (blockers.length) {
     for (const b of blockers) console.error(`merge-pr: ${b}`);
     process.exit(1);
+  }
+  // What stood in for GitHub CI, and what ran nowhere (P18).
+  if (ci.record && (ci.mode === 'off' || ci.notStarted.size)) {
+    console.log(`merge-pr: local checks passed on ${view.headRefOid} (record ${ci.record.id || 'without id'})${ci.bootstrap ? `; CI off is recorded by this PR, the base branch has no ${SETTING_PATH}` : ''}`);
+    const names = (view.statusCheckRollup || []).filter(c => ci.notStarted.has(jobId(c))).map(c => c.name || c.context);
+    const missed = ci.mode === 'off' ? 'any workflow of the project\'s own beyond pr-rules' : uncovered(names).join(', ');
+    if (!ci.record.projectChecks && missed) console.error(`merge-pr: warning: no checks recorded in ${SETTING_PATH}, so only the pr-rules checks ran locally; ${missed} ran nowhere (P18)`);
   }
   // The audit trail: which review passed the gate, and a warning when it came from the author's own account.
   console.log(`merge-pr: blast radius ${radius}${approvals.length ? '' : ', no review required or given (P17)'}`);
@@ -364,4 +414,4 @@ function pendingTeardown(branch, cwd, mergedHead) {
   } catch { return null; }
 }
 
-module.exports = { pendingTeardown, argvProblem, mergeBlockers, originRepo, isApproved, reviewState, parseVerdict, isPending, deleteRemoteBranch, remoteFor, localBranchOutcome, unwrappedEnv };
+module.exports = { ciState, baseFile, pendingTeardown, argvProblem, mergeBlockers, originRepo, isApproved, reviewState, parseVerdict, isPending, deleteRemoteBranch, remoteFor, localBranchOutcome, unwrappedEnv };
