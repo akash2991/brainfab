@@ -67,7 +67,7 @@ function planCiSetting(root, visibility, today = new Date().toISOString().slice(
   }
   const setting = defaultSetting(seen, today);
   if (!setting) return { write: null, message: `CI: on (${String(seen).toLowerCase()} repository; no ${SETTING_PATH} recorded)` };
-  return { write: { file, content: `${JSON.stringify(setting, null, 2)}\n` }, message: `CI: off (${String(seen).toLowerCase()} repository); recorded in ${SETTING_PATH}: add the commands your workflows run to its "checks" (until then only the pr-rules checks run locally), commit it, and set "ci": "on" there to switch GitHub CI back on` };
+  return { write: { file, content: `${JSON.stringify(setting, null, 2)}\n` }, message: `CI: off (${String(seen).toLowerCase()} repository); recorded in ${SETTING_PATH}: add the commands your workflows run to its "checks" (until then only the pr-rules checks run locally), commit it in a PR of its own, and set "ci": "on" there to switch GitHub CI back on` };
 }
 
 // A failed check run GitHub never started for billing: its annotation says so and the job ran no step. Both are
@@ -85,12 +85,18 @@ function jobId(check) {
 
 // The record local-checks.js posts. projectChecks is how many of the setting's own checks ran; with none, the record
 // says plainly what ran nowhere, so a pr-rules-only pass is never read as the project's own checks passing.
+// The local pr-rules checks stand in for a pr-rules job; any other job GitHub did not start is replaced only by checks.
+function uncovered(notStarted) {
+  return notStarted.filter(name => name !== 'pr-rules');
+}
+
 function renderRecord({ head, passed, mode, notStarted = [], results, projectChecks = 0, bootstrap = false }) {
   const status = passed ? 'pass' : 'fail';
   const why = mode === 'off'
     ? `GitHub CI is off (${SETTING_PATH}${bootstrap ? ', added by this PR to a base branch that has none' : ''})`
     : `GitHub did not start: ${notStarted.join(', ')} (Actions billing)`;
-  const gap = projectChecks ? [] : ['', `**Not replaced:** ${SETTING_PATH} lists no \`checks\`, so only the pr-rules checks ran; ${mode === 'off' ? 'the project\'s own workflows' : notStarted.join(', ')} ran nowhere.`];
+  const missed = mode === 'off' ? 'any workflow of the project\'s own beyond pr-rules' : uncovered(notStarted).join(', ');
+  const gap = projectChecks || !missed ? [] : ['', `**Not replaced:** no \`checks\` recorded in ${SETTING_PATH}, so only the pr-rules checks ran; ${missed} ran nowhere.`];
   const rows = results.map(r => `| ${r.name} | \`${r.run.replace(/[|`]/g, ' ')}\` | ${r.code === 0 ? 'pass' : `fail (exit ${r.code})`} |`);
   const tails = results.filter(r => r.code !== 0 && r.output).map(r => `<details><summary>${r.name} output (tail)</summary>\n\n\`\`\`\n${r.output.replace(/```/g, "'''")}\n\`\`\`\n</details>`);
   return [
@@ -123,14 +129,20 @@ function localRecord(comments, head, author) {
 }
 
 // The setting that judges a PR: the base branch's, so a PR cannot change it for itself. One exception: when the base
-// branch has none, the PR that adds the file is judged by it, so the PR recording "off" can merge in a repository whose
-// workflows are already disabled. A check that ran and failed still blocks it. readFile(ref) returns the text or null.
+// branch has none, a PR that changes that one file and nothing else is judged by it, so the PR recording "off" can merge
+// in a repository whose workflows are already disabled, and no other change can ride on it. A check that ran and failed
+// still blocks it. view needs changedFiles and files (gh pr view --json); readFile(ref) returns the text or null.
+function isSettingOnly(view) {
+  return view.changedFiles === 1 && Array.isArray(view.files) && view.files.length === 1 && view.files[0].path === SETTING_PATH;
+}
+
 function effectiveSetting(view, readFile) {
   const base = readFile(view.baseRefName);
   if (base !== null) return { ...parseCiSetting(base), bootstrap: false };
+  if (!isSettingOnly(view)) return { mode: 'on', checks: [], recorded: false, reason: `no ${SETTING_PATH}`, bootstrap: false };
   const head = readFile(view.headRefOid);
   if (head !== null) return { ...parseCiSetting(head), bootstrap: true };
   return { mode: 'on', checks: [], recorded: false, reason: `no ${SETTING_PATH}`, bootstrap: false };
 }
 
-module.exports = { effectiveSetting, SETTING_PATH, BILLING_TEXT, RECORD_MARKER, readCiSetting, parseCiSetting, defaultSetting, planCiSetting, isBillingNotStarted, jobId, renderRecord, localRecord };
+module.exports = { uncovered, isSettingOnly, effectiveSetting, SETTING_PATH, BILLING_TEXT, RECORD_MARKER, readCiSetting, parseCiSetting, defaultSetting, planCiSetting, isBillingNotStarted, jobId, renderRecord, localRecord };

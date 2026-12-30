@@ -27,7 +27,11 @@ const record = (passed, head = HEAD, login = 'agent', projectChecks = 1) => ({
   body: ciMode.renderRecord({ head, passed, mode: 'off', projectChecks, results: [{ name: 'pr-rules: pr', run: 'brainfab-git-check.js pr', code: passed ? 0 : 1, output: 'x' }] }),
 });
 // The CI facts for a PR whose base branch holds `setting` (null: no file), with GitHub's job data per job id.
-const state = (view, setting, jobs = {}, headSetting = null) => ciState(view, 'o/r', ref => (ref === view.baseRefName ? (setting === null ? null : JSON.stringify(setting)) : (headSetting === null ? null : JSON.stringify(headSetting))), route => {
+const state = (view, setting, jobs = {}, headSetting = null) => ciState(view, 'o/r', ref => {
+  if (ref === view.baseRefName) return setting === null ? null : JSON.stringify(setting);
+  assert.strictEqual(ref, view.headRefOid, 'the PR\'s own setting is read at its head commit');
+  return headSetting === null ? null : JSON.stringify(headSetting);
+}, route => {
   const id = route.match(/\/(\d+)(?:\/annotations)?$/)[1];
   return route.endsWith('/annotations') ? jobs[id].annotations : { steps: jobs[id].steps };
 });
@@ -117,8 +121,9 @@ test('the billing case matches what GitHub really returns for a job it never sta
   assert.deepStrictEqual(blockers(pr({ statusCheckRollup: rollup, comments: [record(true)] }), null, jobs), []);
 });
 
-test('the PR that adds the setting to a base branch without one is judged by it; otherwise the base branch decides', () => {
-  const view = pr({ comments: [record(true)] });
+test('a PR that adds only the setting to a base branch without one is judged by it; otherwise the base branch decides', () => {
+  const only = { changedFiles: 1, files: [{ path: ciMode.SETTING_PATH }] };
+  const view = pr({ comments: [record(true)], ...only });
   const bootstrap = state(view, null, {}, { ci: 'off' });
   assert.strictEqual(bootstrap.mode, 'off');
   assert.strictEqual(bootstrap.bootstrap, true);
@@ -126,8 +131,14 @@ test('the PR that adds the setting to a base branch without one is judged by it;
   const onBase = state(view, { ci: 'on' }, {}, { ci: 'off' });
   assert.strictEqual(onBase.mode, 'on', 'a PR cannot switch off a recorded setting for itself');
   assert.match(mergeBlockers(view, { ci: onBase }).blockers.join(), /no CI checks have reported/);
+  // Any other change in the same PR: the exception does not apply, so nothing can ride on it.
+  for (const other of [{ changedFiles: 2, files: [{ path: ciMode.SETTING_PATH }, { path: 'src/app.js' }] }, { changedFiles: 101, files: [{ path: ciMode.SETTING_PATH }] }, {}]) {
+    const v = pr({ comments: [record(true)], ...other });
+    assert.strictEqual(state(v, null, {}, { ci: 'off' }).mode, 'on', JSON.stringify(other));
+    assert.match(mergeBlockers(v, { ci: state(v, null, {}, { ci: 'off' }) }).blockers.join(), /no CI checks have reported/);
+  }
   // A real failure still blocks the bootstrap PR.
-  const failing = pr({ comments: [record(true)], statusCheckRollup: [{ name: 'web', conclusion: 'FAILURE', status: 'COMPLETED', detailsUrl: JOB(9) }] });
+  const failing = pr({ comments: [record(true)], ...only, statusCheckRollup: [{ name: 'web', conclusion: 'FAILURE', status: 'COMPLETED', detailsUrl: JOB(9) }] });
   assert.match(mergeBlockers(failing, { ci: state(failing, null, { 9: { annotations: [], steps: [{}] } }, { ci: 'off' }) }).blockers.join(), /CI is not green: web/);
 });
 
@@ -135,8 +146,14 @@ test('a record with no project checks says what ran nowhere', () => {
   const none = ciMode.renderRecord({ head: HEAD, passed: true, mode: 'on', notStarted: ['test'], projectChecks: 0, results: [] });
   assert.match(none, /checks=0 -->/);
   assert.match(none, /\*\*Not replaced:\*\*.*test ran nowhere/);
+  assert.doesNotMatch(ciMode.renderRecord({ head: HEAD, passed: true, mode: 'on', notStarted: ['pr-rules'], projectChecks: 0, results: [] }), /Not replaced/, 'the local pr-rules checks replace a pr-rules job');
+  assert.match(ciMode.renderRecord({ head: HEAD, passed: true, mode: 'on', notStarted: ['pr-rules', 'web'], projectChecks: 0, results: [] }), /; web ran nowhere/);
   assert.doesNotMatch(ciMode.renderRecord({ head: HEAD, passed: true, mode: 'off', projectChecks: 2, results: [] }), /Not replaced/);
   assert.strictEqual(ciMode.localRecord([record(true, HEAD, 'agent', 0)], HEAD, 'agent').projectChecks, 0);
+  // A record that ran fewer checks than the setting now lists does not count.
+  const two = { ci: 'off', checks: [{ name: 'a', run: 'true' }, { name: 'b', run: 'true' }] };
+  assert.match(blockers(pr({ comments: [record(true, HEAD, 'agent', 1)] }), two).join(), /ran 1 of the 2 checks/);
+  assert.deepStrictEqual(blockers(pr({ comments: [record(true, HEAD, 'agent', 2)] }), two), []);
 });
 
 test('local-checks refuses when nothing would be replaced, and says why', () => {
@@ -158,7 +175,9 @@ test('local-checks finds the checker on the base branch, under its pre-7.0.0 nam
 test('brainfab pull reports the setting, never writes on a dry run, and survives a malformed file', () => {
   const cli = path.join(__dirname, 'brainfab.js');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-pull-'));
-  const pull = () => spawnSync(process.execPath, [cli, 'pull', '--target', root, '--dry-run'], { encoding: 'utf8' });
+  const env = { ...process.env };
+  delete env.GH_REPO; // with it, gh would resolve a real repository instead of the temp one
+  const pull = () => spawnSync(process.execPath, [cli, 'pull', '--target', root, '--dry-run'], { encoding: 'utf8', env });
   try {
     execFileSync('git', ['init', '-q', root]);
     let r = pull();

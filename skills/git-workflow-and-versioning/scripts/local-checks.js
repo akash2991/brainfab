@@ -11,7 +11,7 @@ const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { SETTING_PATH, renderRecord, jobId } = require('./ci-mode');
+const { SETTING_PATH, renderRecord, jobId, uncovered } = require('./ci-mode');
 const { ciState, baseFile, originRepo, remoteFor, unwrappedEnv, isPending } = require('./merge-pr');
 
 const TAIL = 60;
@@ -30,7 +30,7 @@ function findChecker(paths) {
 function refusal(view, ci) {
   if (ci.mode === 'off' || ci.notStarted.size) return null;
   if (!(view.statusCheckRollup || []).length) {
-    return `no GitHub check has reported on this head and CI is on (no "ci": "off" in ${SETTING_PATH} on ${view.baseRefName}). Wait for CI; if the workflows are disabled on GitHub, record "ci": "off" in ${SETTING_PATH} in this PR or an earlier one (P18)`;
+    return `no GitHub check has reported on this head and CI is on (no "ci": "off" in ${SETTING_PATH} on ${view.baseRefName}). Wait for CI; if the workflows are disabled on GitHub, record "ci": "off" in ${SETTING_PATH} first, in a PR that changes only that file (P18)`;
   }
   return 'GitHub CI is on and its checks started; merge on green CI (P12)';
 }
@@ -56,7 +56,7 @@ function main(argv) {
   if (rest.length !== 1 || !/^\d+$/.test(rest[0])) { console.error(`local-checks: ${usage}`); process.exit(2); }
   const pr = rest[0];
   const repo = flag === -1 ? originRepo() : argv[flag + 1];
-  const view = JSON.parse(run('gh', ['pr', 'view', pr, '--repo', repo, '--json', 'title,body,headRefName,headRefOid,baseRefName,statusCheckRollup,author,comments,state']));
+  const view = JSON.parse(run('gh', ['pr', 'view', pr, '--repo', repo, '--json', 'title,body,headRefName,headRefOid,baseRefName,statusCheckRollup,author,comments,state,changedFiles,files']));
   if (view.state !== 'OPEN') { console.error(`local-checks: PR #${pr} is ${view.state}, not OPEN`); process.exit(2); }
 
   const root = run('git', ['rev-parse', '--show-toplevel']).trim();
@@ -96,7 +96,8 @@ function main(argv) {
 
   const passed = results.every(r => r.code === 0);
   const body = renderRecord({ head, passed, mode: ci.mode, bootstrap: ci.bootstrap, notStarted: notStarted.map(c => c.name || c.context), results, projectChecks: ci.checks.length });
-  if (!ci.checks.length) console.error(`local-checks: warning: ${SETTING_PATH} lists no checks, so only the pr-rules checks ran; the project's own workflows ran nowhere`);
+  const missed = ci.mode === 'off' ? 'any workflow of the project\'s own beyond pr-rules' : uncovered(notStarted.map(c => c.name || c.context)).join(', ');
+  if (!ci.checks.length && missed) console.error(`local-checks: warning: no checks recorded in ${SETTING_PATH}, so only the pr-rules checks ran; ${missed} ran nowhere`);
   run('gh', ['pr', 'comment', pr, '--repo', repo, '--body-file', '-'], { input: body });
   console.log(`local-checks: ${passed ? 'PASS' : 'FAIL'} on ${head}; recorded on PR #${pr}`);
   process.exit(passed ? 0 : 1);
