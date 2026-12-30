@@ -3117,8 +3117,9 @@ test('launchers return exactly one quiet no-op even when Node or the collector f
 // A copy of brainfab small enough to run the CLI against, so a test never edits the real registry.
 function brainfabFixture({ pull = false } = {}) {
   const root = tmpDir('brainfab');
-  const files = ['runtime', 'scripts/brainfab.js', 'scripts/lib', 'package.json'];
-  if (pull) files.push('manifest.json', 'CHANGELOG.md', 'project', 'skills', 'agents', 'references', 'templates', '.claude/commands', '.codex/prompts', '.pi/prompts', '.gemini/commands', 'commands');
+  // brainfab.js reads the CI setting through the git-workflow skill's ci-mode.js (FAC-140).
+  const files = ['runtime', 'scripts/brainfab.js', 'scripts/lib', 'package.json', pull ? 'skills' : 'skills/git-workflow-and-versioning/scripts'];
+  if (pull) files.push('manifest.json', 'CHANGELOG.md', 'project', 'agents', 'references', 'templates', '.claude/commands', '.codex/prompts', '.pi/prompts', '.gemini/commands', 'commands');
   for (const rel of files) fs.cpSync(path.join(ROOT, rel), path.join(root, rel), { recursive: true, filter: src => path.basename(src) !== 'node_modules' });
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', root]).status, 0);
   return root;
@@ -3231,6 +3232,12 @@ if (alias?.kind === 'identity') {
   const lstat = fs.lstatSync;
   fs.lstatSync = (file, options) => lstat(file === alias.path && options?.bigint ? alias.target : file, options);
 }
+// pull asks gh for the repository's visibility (the CI setting, FAC-140); gh writes a device id under HOME, so the fixture never runs it.
+const execFile = cp.execFileSync;
+cp.execFileSync = (command, args, options) => {
+  if (command === 'gh') throw new Error('gh is not run in this fixture');
+  return execFile(command, args, options);
+};
 const spawn = cp.spawnSync;
 cp.spawnSync = (command, args, options) => {
   if (!['pi', 'claude', 'npm', 'npm.cmd'].includes(command)) return spawn(command, args, options);
@@ -5644,7 +5651,7 @@ test('a pull installs the runtime, registers every harness, and a second pull ch
   const dry = spawnSync(process.execPath, [path.join(ROOT, 'scripts/brainfab.js'), 'pull', '--target', target, '--dry-run'], { encoding: 'utf8' });
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /would register the branch guard .* in \.claude\/settings\.json, \.pi\/settings\.json, and \.agents\/hooks\.json/);
-  assert.match(dry.stdout, /would register factory telemetry from \.brainfab\/telemetry for claude, codex, antigravity, pi\n$/);
+  assert.match(dry.stdout, /would register factory telemetry from \.brainfab\/telemetry for claude, codex, antigravity, pi\n/);
   assert.equal(fs.existsSync(path.join(target, '.codex')), false, 'a dry run writes nothing');
 
   const custom = '../custom/telemetry/pi.cjs';
@@ -5658,7 +5665,7 @@ test('a pull installs the runtime, registers every harness, and a second pull ch
   } });
   const first = pull();
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /Factory telemetry: registered for claude, codex, antigravity, pi; updated \.claude\/settings\.json, \.codex\/hooks\.json, \.agents\/hooks\.json, \.pi\/settings\.json\.\n$/);
+  assert.match(first.stdout, /Factory telemetry: registered for claude, codex, antigravity, pi; updated \.claude\/settings\.json, \.codex\/hooks\.json, \.agents\/hooks\.json, \.pi\/settings\.json\.\n/);
   assert.deepEqual(fs.readdirSync(path.join(target, install.TELEMETRY_PATH)).sort(), ['README.md', 'collect.cjs', 'core.cjs', 'harnesses.json', 'pi-writer.cjs', 'pi.cjs', 'read.cjs']);
   assert.deepEqual(fs.readFileSync(path.join(target, install.TELEMETRY_PATH, 'README.md')),
     fs.readFileSync(path.join(ROOT, 'runtime/telemetry/README.md')), 'pull installs the versioned guide as-is');
@@ -5699,7 +5706,7 @@ test('a pull installs the runtime, registers every harness, and a second pull ch
   const before = ['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json'].map(rel => fs.readFileSync(path.join(target, rel), 'utf8'));
   const second = pull();
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, /Factory telemetry: registered for claude, codex, antigravity, pi; already registered\.\n$/);
+  assert.match(second.stdout, /Factory telemetry: registered for claude, codex, antigravity, pi; already registered\.\n/);
   assert.deepEqual(['.claude/settings.json', '.codex/hooks.json', '.agents/hooks.json', '.pi/settings.json'].map(rel => fs.readFileSync(path.join(target, rel), 'utf8')), before);
 
   // An invalid harness file stops the pull before it writes a brainfab file.
