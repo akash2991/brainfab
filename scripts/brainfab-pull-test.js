@@ -764,7 +764,7 @@ test('native persona copies carry harness tool names; the labels stay in the sou
 
   const productManager = fs.readFileSync(path.join(ROOT, 'agents/product-manager.md'), 'utf8');
   const claudeProductManager = nativePersona(productManager, 'claude');
-  assert.doesNotMatch(claudeProductManager, /^tools:.*\bBash\b/m, 'Claude product-manager still has no shell');
+  assert.match(claudeProductManager, /^tools:.*\bBash\b/m, 'Claude product-manager has a shell to render and screenshot its mockups (FAC-139)');
   assert.doesNotMatch(claudeProductManager, /brainfab_context/, 'the Pi extension tool is not inserted into Claude');
   for (const file of fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'))) {
     const source = fs.readFileSync(path.join(ROOT, 'agents', file), 'utf8');

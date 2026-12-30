@@ -25,7 +25,7 @@ Each step fills a section of `templates/PRD.md`; a section is skipped with one l
 2. **Check it against the project PRD.** If the feature adds a capability, changes who the product is for, or crosses a line that page draws, stop and say so.
 3. **Problem and outcome**: target user, the problem, the measurable outcome, the success target, and how it will be verified once shipped.
 4. **Scope**: cut the MVP phase, the smallest version a user can use, shipped at the earliest. Everything else goes to a later phase, and what is out goes under "Deliberately not" with a reason. Phased PRDs and milestoned stories are how scope creep stays out.
-5. **Requirements by priority, product flows, edge cases.** For every requirement check clarity: what exactly happens, to which entity, in which state, what happens on failure or reload, who decides. Unanswered questions that affect implementation go to the user; never let engineering build around a guess.
+5. **Requirements by priority, product flows (`user-flows`), edge cases.** For every requirement check clarity: what exactly happens, to which entity, in which state, what happens on failure or reload, who decides. Unanswered questions that affect implementation go to the user; never let engineering build around a guess.
 6. **Stories** in user terms, each with acceptance criteria a QA reviewer could verify without asking, the services that change, and whether a contract is needed first.
 7. **Success criteria**: product metrics (usage and funnel) and business metrics (what the success target is measured by); engineers emit them.
 8. **Non-functional requirements, risks and assumptions, open questions.** Blocking questions are named for the user.
@@ -35,7 +35,7 @@ Each step fills a section of `templates/PRD.md`; a section is skipped with one l
 
 - Upstream: `interview-me` and `idea-refine` until the intent is clear; `linear` holds the ticket with the verbatim prompt.
 - Alongside: `documentation` for how the document is written, rendered, and stored.
-- Downstream: `hld` designs from it; `planning-and-task-breakdown` cuts its stories into milestones; `observability-and-instrumentation` emits the metrics it names.
+- Downstream: `user-flows` draws its product flows and screen list, and `ui-mockups` designs the screens; `hld` designs from it; `planning-and-task-breakdown` cuts its stories into milestones; `observability-and-instrumentation` emits the metrics it names.
 
 ## Common Rationalizations
 

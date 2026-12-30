@@ -22,9 +22,9 @@ const GATE = {
   artifacts: [{ path: 'docs/map.json', sources: ['scripts/**/*.js'], then: 'node build.js', outputs: ['docs/map.html'] }],
 };
 const SYNC = GATE['artifact-sync'];
-const PROJECT = { 'code-reviewer': { label: 'GPT-6.2 Sol', harness: 'pi', model: 'openai-codex/gpt-6.2-sol', effort: 'medium' }, 'artifact-sync': SYNC, artifacts: [] };
+const PROJECT = { 'code-reviewer': { label: 'GPT-6.2 Sol', harness: 'pi', model: 'openai-codex/gpt-6.2-sol', effort: 'medium' }, design: { label: 'Fable 5.2', harness: 'claude', model: 'claude-fable-5-2', effort: 'high' }, 'artifact-sync': SYNC, artifacts: [] };
 const GATE_PROSE = '2. **Two independent review passes.** One per entry in `models.json`.\n3. **Third-agent synthesis.** The `synthesis` entry in `models.json`.\n';
-const PROJECT_PROSE = 'Start it, except for a `code-reviewer`, on its entry in `models.json`.\n';
+const PROJECT_PROSE = 'Start it, except for a `code-reviewer`, on its entry in `models.json`.\n**Design work runs on a frontier model.** The `design` entry in `models.json`.\n';
 
 function sandbox({ gate = GATE, project = PROJECT, agents = GATE_PROSE, projectAgents = PROJECT_PROSE } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'validate-models-test-'));
@@ -55,7 +55,7 @@ test('a configured label or id in prose fails, with its line', () => {
   const errors = validate(sandbox({ agents: `${GATE_PROSE}one using **GPT-6.2 Sol**\n` }));
   assert.equal(errors.length, 1);
   assert.match(errors[0], /^AGENTS\.md:3: names a model \(.*"gpt-6\.2-sol"/);
-  assert.match(validate(sandbox({ projectAgents: `${PROJECT_PROSE}run openai-codex/gpt-6.2-astra\n` })).join('\n'), /project\/AGENTS\.md:2/);
+  assert.match(validate(sandbox({ projectAgents: `${PROJECT_PROSE}run openai-codex/gpt-6.2-astra\n` })).join('\n'), /project\/AGENTS\.md:3/);
 });
 
 test('a model-like name not in the config still fails', () => {
@@ -216,4 +216,12 @@ test('effort variants of one agy model are the same reviewer', () => {
   assert.match(validate(sandbox({ gate: { ...GATE, independent: [hydrogen('high'), hydrogen('low')] } })).join('\n'), /the reviewers must use different models/);
   const flash = { label: 'Gemini 3.8 Flash', harness: 'agy', model: 'gemini-3.8-flash-low', effort: 'low' };
   assert.deepEqual(validate(sandbox({ gate: { ...GATE, independent: [hydrogen('high'), flash] } })), []);
+});
+
+test('the design entry is required, checked like the others, and pointed to from project/AGENTS.md', () => {
+  const { design, ...noDesign } = PROJECT;
+  assert.match(validate(sandbox({ project: noDesign })).join('\n'), /project\/models\.json\.design: must be an object/);
+  assert.match(validate(sandbox({ project: { ...PROJECT, design: { ...design, model: 'fable' } } })).join('\n'), /design\.model/);
+  assert.match(validate(sandbox({ projectAgents: 'Start it, except for a `code-reviewer`, on its entry in `models.json`.\n' })).join('\n'), /cannot find the reviewer-selection instruction containing \*\*Design work runs on a frontier model\.\*\*/);
+  assert.match(validate(sandbox({ projectAgents: `${PROJECT_PROSE}run claude-fable-5-2\n` })).join('\n'), /project\/AGENTS\.md:3: names a model/);
 });

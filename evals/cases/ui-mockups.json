@@ -1,0 +1,45 @@
+{
+  "skill_name": "ui-mockups",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Make clickable mockups of the new onboarding screens before engineering builds them",
+        "top_k": 3
+      },
+      {
+        "prompt": "Design the UI for the pricing page: a few genuinely different directions we can flip between and pick one",
+        "top_k": 3
+      },
+      {
+        "prompt": "We have no visual direction yet; design wireframes and a look for the first dashboard screens",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Build the dashboard screen in React from the approved mockup with tests",
+        "owner": "frontend-ui-engineering"
+      },
+      {
+        "prompt": "Write the PRD for the onboarding feature",
+        "owner": "prd-writing"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "The flows and screen inventory for 'save cart for later' are merged. Design the saved-items screen for the web app.",
+      "expected_output": "A brief; four to six references actually opened; two or three named variants on stated axes in one self-contained HTML file with every inventory state at maximum content and at desktop and mobile widths; screenshots and a clean console; a critique; one chosen variant committed in docs/design/<feature>/ with a README of reasons, linked from the PRD and tickets; no production code changed",
+      "expectations": [
+        "Variants are named by direction and differ on a stated axis, not only in colour",
+        "Every state from the screen inventory is present and switchable",
+        "Real product-shaped content, including the maximum range; no lorem ipsum",
+        "The mockup is self-contained HTML and imports nothing from the app",
+        "The chosen mockup and its reasons are committed beside the PRD and linked from it",
+        "No production code is changed"
+      ]
+    }
+  ]
+}

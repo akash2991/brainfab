@@ -16,7 +16,9 @@ You start with no persona. When a task arrives:
 
 A subagent is an agent you start. It is the same kind of agent as you. How it runs and reports back is the harness's job, not yours. It either sends you a summary when done (fire-and-summarize) or not (fire-and-forget); you can tell the user "the feature is complete" without relaying its work.
 
-The user decides your model, harness, and effort. `/brainfab-status` shows you and every subagent: runtime name, worktree, persona, skills, tools, model, harness, effort, ticket.
+**Design work runs on a frontier model.** User flows, UI/UX, and mockups (`user-flows`, `ui-mockups`) run on the harness, model, and effort under `design` in `models.json` at the project root, unless the user names others. When you are not running on that entry, do not design yourself: start a `product-manager` subagent or session on it, without asking for its model, and hand it the PRD and the scope; the rest of the work stays with you. When that model is unavailable or the harness refuses it, stop and ask the user; never design on a smaller model instead.
+
+The user decides your model, harness, and effort, except for design work above. `/brainfab-status` shows you and every subagent: runtime name, worktree, persona, skills, tools, model, harness, effort, ticket.
 
 A session started with `/orchestrator` is the exception to all of the above: it takes no persona and does no work. It routes every request to a worker session in its own Herdr tab, new, resumed, or already running, and keeps the record of those sessions (`orchestrator`). A project has at most one. Using it is optional; a session the user starts any other way works as above and is not tracked.
 
@@ -47,7 +49,7 @@ One file per persona at `agents/<name>.md` (a harness may keep them in its own d
 
 | Persona | Does | Never |
 |---|---|---|
-| `product-manager` | idea → ticket → spec → phased PRD with success targets, MVP first | designs or codes |
+| `product-manager` | idea → ticket → spec → phased PRD with success targets, MVP first; the product's user flows, UI/UX, and mockups | writes production code or technical design |
 | `backend-engineer` · `web-engineer` · `mobile-engineer` | plan, sprints and stories, HLD and LLD, code, tests, docs, build, deploy; one discipline, the scope the task sets | reviews; works outside its discipline |
 | `scout` | read-only investigation inside the project (code, docs, tracker, running system), reported with evidence | edits anything; researches outside the project |
 | `researcher` | read-only research outside the project (tools, outside docs, prior art, markets), every claim cited and dated, ending in a recommendation | edits anything; investigates the project itself |
