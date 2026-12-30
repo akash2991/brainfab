@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { pullInstall, installStatus } = require('./lib/pull-install');
 const { RUNTIME_PATH, planLangfuseSettings, preflightLangfuse, installLangfuse } = require('./lib/langfuse');
@@ -10,6 +11,29 @@ const { isWithin } = require('./lib/install-paths');
 const { legacyEnvWarnings, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, guardPathNotice } = require('./lib/legacy-names');
 
 const SOURCE_ROOT = path.resolve(__dirname, '..');
+const { planCiSetting } = require('../skills/git-workflow-and-versioning/scripts/ci-mode');
+
+// The GitHub visibility of the target's repository (git-workflow-and-versioning P18), or a throw when gh cannot tell.
+function repoVisibility(target) {
+  const { execFileSync } = require('child_process');
+  const out = execFileSync('gh', ['repo', 'view', '--json', 'visibility', '-q', '.visibility'], {
+    cwd: target, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  if (!out) throw new Error('gh reported no visibility');
+  return out;
+}
+
+// Records the CI setting once, when the project has none; a recorded one is never changed (P18).
+function ciSettingReport(target, dryRun) {
+  const plan = planCiSetting(target, () => {
+    try { return repoVisibility(target); } catch (err) { throw new Error(String(err.stderr || err.message).trim().split('\n')[0]); }
+  });
+  if (!plan.write) return plan.message;
+  if (dryRun) return `would record: ${plan.message}`;
+  fs.mkdirSync(path.dirname(plan.write.file), { recursive: true });
+  fs.writeFileSync(plan.write.file, plan.write.content, { flag: 'wx' });
+  return plan.message;
+}
 
 // FAC-102: the help names the pre-7.0.0 folder a pull moves.
 function help() {
@@ -268,6 +292,7 @@ try {
   console.log(`target: ${result.targetRoot}`);
   console.log(guardReport);
   console.log(telemetryReport);
+  console.log(ciSettingReport(result.targetRoot, parsed.dryRun));
   // FAC-102: a plain pull does not rewrite tracing registered before the rename; say so where it is read.
   if (!tracing && legacyTracingRegistered(result.targetRoot)) console.log(TRACING_NOTICE);
   const staleGuardPath = legacyGuardOnPath();

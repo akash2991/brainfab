@@ -45,7 +45,7 @@ jobs:
           node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js
           node --test scripts/brainfab-version-test.js
           node --test scripts/validate-agents-test.js
-          node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js
+          node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js scripts/ci-mode-test.js
           node --test scripts/flow-map-test.js
           node --test scripts/linear-status-test.js
           node --test scripts/agent-env-test.js
