@@ -179,6 +179,11 @@ CREATE TABLE handoffs (id INTEGER PRIMARY KEY, action TEXT NOT NULL, state TEXT 
   delegated_by INTEGER REFERENCES sessions(id), session_id INTEGER REFERENCES sessions(id), decision_id INTEGER REFERENCES decisions(id),
   caller_pane TEXT NOT NULL, owner_claim TEXT, runner_pid INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, args TEXT, outcome TEXT);
 CREATE UNIQUE INDEX one_active_handoff ON handoffs (session_id) WHERE state IN ('queued', 'running');
+-- What the console reads (console/lib/collect/orchestrator.js): the lineage,
+-- and the handoffs without their request text or outcome.
+CREATE VIEW worker_history AS SELECT s.id AS session_id, s.worker_id, w.fixed_name, s.title AS current_name,
+  s.parent_id AS predecessor_id, s.delegated_by FROM sessions s LEFT JOIN workers w ON w.id = s.worker_id;
+CREATE VIEW handoff_history AS SELECT id, action, state, delegated_by, session_id, decision_id, created_at, updated_at FROM handoffs;
 `];
 
 const UPDATABLE = new Set([

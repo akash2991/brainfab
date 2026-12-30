@@ -1461,6 +1461,8 @@ const commands = {
       if (opts.json) return print({ assignments, placements, handoffs }, opts);
       const lines = assignments.map(a => `S${a.session_id} · ${a.fixed_name ?? 'unnamed'} (W${a.worker_id}) · ${a.status}${a.ticket ? ` · ${a.ticket}` : ''}` +
         `${a.predecessor_id ? ` · follows S${a.predecessor_id}` : ''}${a.delegated_by ? ` · delegated by S${a.delegated_by}` : ''} · ${oneLine(a.title, 80)}`);
+      if (placements.length) lines.push('', ...placements.map(p => `S${p.session_id} · pane ${p.pane_id}${p.tab_id ? ` · tab ${p.tab_id}` : ''}` +
+        `${p.recorded_at ? ` · from ${ago(p.recorded_at)}` : ''}${p.released_at ? ` · released ${ago(p.released_at)}` : ' · current'}`));
       if (handoffs.length) lines.push('', ...handoffs.map(h => `H${h.id} · ${h.action}${h.session_id ? ` S${h.session_id}` : ''} · ${h.state}` +
         `${h.delegated_by ? ` · from S${h.delegated_by}` : ''}${h.outcome ? ` · ${oneLine(h.outcome, 2000)}` : ''} · ${ago(h.updated_at)}`));
       print(lines.length ? lines.join('\n') : 'no sessions', opts);

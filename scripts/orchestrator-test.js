@@ -5476,6 +5476,7 @@ test('a handoff is acknowledged before launch; a worker delegates a child; a suc
     assert.ok(h.placements.some(p => p.session_id === 1 && p.pane_id === mira.pane_id && p.released_at), 'a closed placement stays in history');
     assert.deepStrictEqual(h.assignments.map(a => [a.session_id, a.predecessor_id, a.delegated_by]), [[1, null, null], [2, null, 1], [3, 1, null], [4, null, null]]);
     assert.match(t.run(['history']).stdout, /S3 · Mira \(W\d+\) · open · follows S1/);
+    assert.match(t.run(['history']).stdout, new RegExp(`S1 · pane ${mira.pane_id}.* · released `), 'plain history lists placements too');
 
     // One unfinished handoff per session; a dead runner's is recovered by hand, never retried.
     const db = t.open();
@@ -5533,6 +5534,10 @@ test('a handoff that fails records why; a schema v7 record gains workers and pla
       const id = store.transaction(d, () => store.createSession(d, { title: 'n', intent: 'i', harness: 'claude', cwd: '/x' }));
       assert.strictEqual(store.getSession(d, id).fixed_name, `Worker ${store.getSession(d, id).worker_id}`);
       assert.notStrictEqual(store.getSession(d, id).worker_id, 4, 'a new worker never reuses a backfilled id');
+      // The console reads the lineage and handoffs through these views.
+      const consoleRows = [1, 2, 3, 4].map(n => ({ id: n }));
+      assert.deepStrictEqual(require('../console/lib/collect/orchestrator').history(d, consoleRows), { workers: true, handoffs: true });
+      assert.deepStrictEqual(consoleRows[0].successors, [2]);
     } finally { d.close(); }
   } finally { u.cleanup(); }
 });
