@@ -2944,7 +2944,9 @@ test('a recorder never creates a record, never fails on an unusable one, and nev
 
 test('under a held write lock the recorders stay bounded and silent, and record again once it clears', async () => {
   const t = setup();
-  const saved = { db: process.env.ORCHESTRATOR_DB, session: process.env.ORCHESTRATOR_SESSION, cli: process.env.ORCHESTRATOR_CLI, node: process.env.ORCHESTRATOR_NODE };
+  const saved = { db: process.env.ORCHESTRATOR_DB, session: process.env.ORCHESTRATOR_SESSION, cli: process.env.ORCHESTRATOR_CLI, node: process.env.ORCHESTRATOR_NODE, launch: process.env.ORCHESTRATOR_LAUNCH };
+  // The Pi extension runs in this process: a worker's own launch token (when the suite runs in an orchestrator tab) must not reach it.
+  delete process.env.ORCHESTRATOR_LAUNCH;
   try {
     const d = t.open();
     const id = store.createSession(d, { title: 'pi work', intent: 'i', harness: 'pi', native_session_id: 'p-1', cwd: t.dir });
@@ -2979,7 +2981,7 @@ test('under a held write lock the recorders stay bounded and silent, and record 
     check.close();
     assert.match(fs.readFileSync(`${t.db}.hook.log`, 'utf8'), /claude prompt: .*(locked|busy)/i);
   } finally {
-    for (const [k, v] of Object.entries({ ORCHESTRATOR_DB: saved.db, ORCHESTRATOR_SESSION: saved.session, ORCHESTRATOR_CLI: saved.cli, ORCHESTRATOR_NODE: saved.node })) {
+    for (const [k, v] of Object.entries({ ORCHESTRATOR_DB: saved.db, ORCHESTRATOR_SESSION: saved.session, ORCHESTRATOR_CLI: saved.cli, ORCHESTRATOR_NODE: saved.node, ORCHESTRATOR_LAUNCH: saved.launch })) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
     t.cleanup();
