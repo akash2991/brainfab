@@ -137,8 +137,11 @@ test('a PR that adds only the setting to a base branch without one is judged by 
   // The changelog line P13 requires may come with it: the PR the rules document must be able to pass its own checks.
   const withLog = pr({ comments: [record(true)], changedFiles: 2, files: [{ path: ciMode.SETTING_PATH }, { path: 'docs/CHANGELOG.md' }] });
   assert.strictEqual(state(withLog, null, {}, { ci: 'off' }).bootstrap, true);
-  assert.deepStrictEqual(check.checkChangelog(pn(`1\t0\t${ciMode.SETTING_PATH}\n1\t0\tdocs/CHANGELOG.md`), ['docs/CHANGELOG.md']), [], 'that PR passes P13');
-  assert.notDeepStrictEqual(check.checkChangelog(pn(`1\t0\t${ciMode.SETTING_PATH}`), ['docs/CHANGELOG.md']), [], 'without the line it fails P13');
+  // The inventory of an installed project, which tracks brainfab's own .brainfab/CHANGELOG.md.
+  const { live } = check.changelogInventory(null, 'HEAD', ['docs/CHANGELOG.md', '.brainfab/CHANGELOG.md', '.brainfab/install-state.json', ciMode.SETTING_PATH, 'src/app.js']);
+  assert.deepStrictEqual(live, ['docs/CHANGELOG.md'], 'brainfab\'s installed changelog is not a P13 changelog');
+  assert.deepStrictEqual(check.checkChangelog(pn(`1\t0\t${ciMode.SETTING_PATH}\n1\t0\tdocs/CHANGELOG.md`), live), [], 'that PR passes P13');
+  assert.notDeepStrictEqual(check.checkChangelog(pn(`1\t0\t${ciMode.SETTING_PATH}`), live), [], 'without the line it fails P13');
   for (const other of [{ changedFiles: 2, files: [{ path: ciMode.SETTING_PATH }, { path: 'src/app.js' }] }, { changedFiles: 3, files: [{ path: ciMode.SETTING_PATH }, { path: 'docs/CHANGELOG.md' }, { path: 'src/x.js' }] }, { changedFiles: 1, files: [{ path: 'docs/CHANGELOG.md' }] }, { changedFiles: 101, files: [{ path: ciMode.SETTING_PATH }] }, {}]) {
     const v = pr({ comments: [record(true)], ...other });
     assert.strictEqual(state(v, null, {}, { ci: 'off' }).mode, 'on', JSON.stringify(other));
