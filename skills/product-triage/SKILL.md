@@ -22,7 +22,7 @@ After launch, most of what users report is not a crash: a step they could not fi
 ### One report
 
 1. **Record it.** File it in Linear's `Triage` with the user's words verbatim (`linear` M2), redacting personal data the issue's audience must not see. Search for a duplicate first: by symptom, by product area, and in open bugs and requests. A duplicate is linked and its new evidence (another user, another device) is added; it can raise the original's priority.
-2. **Reproduce it from the user's side.** Find the feature in the feature index (the Features table of `docs/ARCHITECTURE.md`), then read only that feature's PRD section, flows, and mockup. Follow the same path the user took on the shipped product, in the browser or the app, at their viewport and state when known. Record what happened, what they expected, and whether a workaround exists. If you cannot reproduce it, say what you tried and ask the reporter one precise question; do not guess.
+2. **Reproduce it from the user's side.** Find the feature in the feature index (the Features table of `docs/ARCHITECTURE.md`), then open only what its row links: the feature's PRD, flows, and mockup. Follow the same path the user took on the shipped product, in the browser or the app, at their viewport and state when known. Record what happened, what they expected, and whether a workaround exists. If you cannot reproduce it, say what you tried and ask the reporter one precise question; do not guess.
 3. **Classify by what the user hit**, not by the words they used:
 
    | Class | It is | Signals |

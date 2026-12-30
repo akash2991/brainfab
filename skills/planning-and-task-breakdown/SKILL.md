@@ -110,7 +110,7 @@ Record the usable outcome actually demonstrated and its verification, not only t
 
 - Gather requirements before decomposition; phased PRDs and milestones preserve the whole request.
 - Classify discovered work as MVP requirement, MVP blocker, or later. Only the first two enter automatically; other work becomes backlog issues with reasons. Re-check design and capacity before committing additions.
-- Use the PM's PRD success target where applicable, and carry the story ticket's Metrics onto the focused issue that ships the behavior they measure; engineers do not invent product targets or metrics. Technical requirements use their agreed measurable outcome.
+- Use the PM's PRD success target where applicable, and carry the story ticket's Metrics onto the focused issue that ships the behavior they measure; engineers do not invent product targets or product and business metrics. Technical requirements use their agreed measurable outcome.
 - If a usable slice is technically impossible, state the blocker on the ticket and seek the explicit delivery override; do not silently turn a cycle into an unusable intermediate state.
 
 ## Plan document template

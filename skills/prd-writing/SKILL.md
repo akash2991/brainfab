@@ -1,6 +1,6 @@
 ---
 name: prd-writing
-description: "Produces a phased PRD for one feature or for the project from templates/PRD.md: target users, outcomes, a success target, an MVP phase delivered first and later phases that keep scope from creeping, stories with testable acceptance criteria, affected services, and the metrics to emit. Use when a product manager has a ticket for a feature and before any design work starts, when the project PRD is missing or stale, or when scope changes materially mid-feature."
+description: "Produces a phased PRD for one feature or for the project from templates/PRD.md: target users, outcomes, a success target, an MVP phase delivered first and later phases that keep scope from creeping, stories with testable acceptance criteria, affected services, and the metrics to emit where they make sense. Use when a product manager has a ticket for a feature and before any design work starts, when the project PRD is missing or stale, or when scope changes materially mid-feature."
 category: process
 ---
 
