@@ -37,8 +37,8 @@ Code you can't observe is code you can't operate. Observability is the ability t
 
 | ID | Rule |
 | --- | --- |
-| O4 | **Tech metrics decided by the backend engineer/agent; product and business metrics decided by the PM.** |
-| O5 | **Every task instruments what it ships:** technical metrics — rate, errors, duration, saturation (RED + saturation) — for new endpoints, jobs, and external calls; product and business metrics named in the PRD. Metrics use bounded labels and are tested. Detail: `../../references/metrics-and-logging.md`. Beyond this baseline, the backend engineer decides tech metrics (O4). |
+| O4 | **Tech metrics decided by the backend engineer/agent; product and business metrics decided by the PM**, who names them on the ticket the engineer builds from (`linear` issue template, Metrics), linking the PRD section when there is one. The engineer decides how they are recorded. |
+| O5 | **Every task instruments what it ships:** technical metrics — rate, errors, duration, saturation (RED + saturation) — for new endpoints, jobs, and external calls; the product and business metrics the ticket names, shown recorded before the issue is Done. Metrics use bounded labels and are tested. Detail: `../../references/metrics-and-logging.md`. Beyond this baseline, the backend engineer decides tech metrics (O4). |
 | O6 | **Stack: Prometheus (metrics), Grafana (dashboards), Loki (logs).** Dashboards and alerts are provisioned at the milestone the plan names; **metric emission itself is always required.** |
 
 ## Alerts, runbooks, traces, SLOs
@@ -229,7 +229,7 @@ Reviewers flag observability that is **missing or redundant** (metrics, logs). B
 1. New endpoint / job / external call → rate, errors, duration, saturation metrics with bounded labels, and a test that they are emitted (O5).
 2. Logs only at boundaries, transitions, and errors; none in loops or pure logic (O2, O1).
 3. No PII, no secrets, no unbounded label values (O3; `coding-standards` forbids the same in source and tracker comments).
-4. Product/business metrics only if the PRD names them (O4, O5).
+4. Product/business metrics: exactly those the ticket names (or the PRD section it links), recorded and shown in the PR's verification; none when the ticket says none (O4, O5).
 5. Alerts and dashboards land at the milestone the plan names; runbooks and traces stay deferred (O7, O6).
 
 ## Common Rationalizations
@@ -242,7 +242,7 @@ Reviewers flag observability that is **missing or redundant** (metrics, logs). B
 | "console.log is fine for now" | Unstructured output can't be filtered, correlated, or alerted on. The structured logger costs five extra minutes once. |
 | "We can just look at the dashboards when something breaks" | Dashboards built without defined questions show you everything except the answer. Start from on-call questions. |
 | "Metric emission can wait until the dashboards milestone" | Dashboards and alerts wait for the milestone; metric emission itself is always required (O6). |
-| "A usage counter would be nice, let me add one" | Product and business metrics are decided by the PM and named in the PRD (O4, O5). |
+| "A usage counter would be nice, let me add one" | Product and business metrics are decided by the PM and named on the ticket (O4, O5). Ask the PM if you think one is missing. |
 | "Let's add a trace and a runbook while we're here" | Runbooks and traces are deferred; alerts land at the milestone the plan names, not before (O7). |
 | "Alert on everything important, we'll tune later" | A noisy pager trains people to ignore it. The tuning never happens; the missed real page does. |
 | "User ID as a metric label makes debugging easier" | It also makes your metrics backend fall over. High-cardinality lookups belong in logs (O3). |
@@ -256,7 +256,7 @@ Reviewers flag observability that is **missing or redundant** (metrics, logs). B
 - No correlation/request ID — each log line is an orphan
 - One log stream fed by a scheduler, a webhook, and manual runs, with no field naming which one produced the line
 - Metrics labeled with user IDs, raw URLs, or error message text (cardinality bomb) (O3)
-- A product or business metric the PRD does not name (O4)
+- A product or business metric neither the ticket nor the PRD section it links names, or one the ticket names that is not recorded (O4, O5)
 - Latency tracked as an average with no percentiles
 - Alerts that fire daily and get acknowledged without action
 - Alerts on causes (CPU, memory) paging humans while user-facing error rate is unmonitored
@@ -273,7 +273,7 @@ After instrumenting a feature, confirm:
 - [ ] Every log sink written by more than one entry point carries an entry-point field, set where the run starts and propagated with the correlation ID rather than inferred downstream
 - [ ] No secrets, tokens, or unredacted PII in any log line (spot-check actual output) (O3)
 - [ ] Rate, errors, duration, saturation metrics exist for every new endpoint, job, and external call, with bounded label sets, and a test proves they are emitted (O5)
-- [ ] Product and business metrics match what the PRD names, nothing more (O4, O5)
+- [ ] Product and business metrics match what the ticket names (or the PRD section it links), nothing more, and are shown recorded (O4, O5)
 - [ ] Latency is a histogram; p95/p99 are queryable
 - [ ] Dashboards and alerts are present only if the plan names this milestone for them; every new alert is symptom-based and was test-fired once (O6, O7)
 - [ ] A single request can be followed end-to-end in the tracing UI without broken spans

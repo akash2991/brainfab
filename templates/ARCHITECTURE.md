@@ -21,10 +21,10 @@ The whole system on one page: the shape, the stack, the features, and how each s
 
 ## Features
 
-One line each; detail in [PRD.md](PRD.md).
+The feature index: one row for every feature the product has or is building, kept current by the product manager when a feature ships, changes, or is dropped. Read it first; open a feature's PRD section, flows, and mockups only when the work touches that feature. Detail lives there, not here: [PRD.md](PRD.md) and `docs/design/<feature>/`.
 
-| Feature | Services | PRD |
-|---|---|---|
+| Feature | For whom | State | Services | PRD | Design |
+|---|---|---|---|---|---|
 
 ## API reference
 

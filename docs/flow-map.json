@@ -533,6 +533,12 @@
           "judgment",
           null,
           "W3"
+        ],
+        [
+          "Update the feature index row; hand each story's ticket its metrics, or a line saying none",
+          "judgment",
+          null,
+          "O4"
         ]
       ]
     },
@@ -557,7 +563,7 @@
       "summary": "After launch the product manager triages what users report: a defect goes to the engineer as a bug, an experience problem back through the flows and mockups.",
       "steps": [
         ["Record the report verbatim in Triage; link duplicates", "judgment", null, "M2 M7"],
-        ["Reproduce it from the user's side against the agreed flow", "judgment", null, null],
+        ["Find the feature in the feature index; reproduce it from the user's side against the agreed flow", "judgment", null, null],
         ["Classify (defect, experience problem, request, how-to) and set the priority", "judgment", null, null],
         ["Defect: file a bug for the engineer, no redesign; experience problem: update the flow or mockup, then hand the engineer an issue", "judgment", null, null],
         ["Feedback batch: ranked themes with quotes, frequency and impact, each traced to issues", "judgment", null, null]
@@ -1502,7 +1508,13 @@
       "summary": "O1–O8: structured logs and RED metrics for every new boundary.",
       "steps": [
         [
-          "Decide which metrics and log events matter",
+          "Decide which technical metrics and log events matter",
+          "judgment",
+          null,
+          "O4 O5"
+        ],
+        [
+          "Record the product and business metrics the ticket names, and show them recorded",
           "judgment",
           null,
           "O4 O5"

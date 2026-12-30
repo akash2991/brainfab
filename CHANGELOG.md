@@ -2,6 +2,15 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 8.3.0 - 2026-12-31
+
+### Added
+- FAC-142 — **The feature index**: the Features table of `docs/ARCHITECTURE.md` (`templates/ARCHITECTURE.md`) now has For whom, State, and Design columns and is the product manager's map of every feature. The PM reads it first and opens one feature's PRD section, flows, and mockups only when the work touches it (`references/context-scope.md`), updates a row when a feature ships, changes, or is dropped, and builds it the first time a project has none.
+- FAC-142 — **Metrics on the ticket**: the `linear` issue template has a Metrics field. The PM hands the engineer the feature and its product and business metrics (what is measured, the question it answers, the target, the breakdown) on one ticket by default, a separate linked metrics issue only when they are work of their own, and one line saying none when none make sense; nothing blocks a ticket without metrics.
+
+### Changed
+- FAC-142 — `observability-and-instrumentation` O4 and O5: the product and business metrics an engineer records are the ones the ticket names (or the PRD section it links), shown recorded before Done; the step-4 check, the red flag, and the checklist read the ticket, since engineers do not read the PRD in full. `prd-writing` step 7, the engineer personas' instrumenting row, and `product-triage` step 2 follow.
+
 ## 8.2.0 - 2026-12-31
 
 ### Added
