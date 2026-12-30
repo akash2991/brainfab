@@ -7,6 +7,9 @@
 | `prototype` | [emilkowalski/skills](https://github.com/emilkowalski/skills) `skills/prototype/SKILL.md` | `4d18fa4f080c007f8cee0c3f09ada306857c364a` | MIT, Copyright (c) 2026 Emil Kowalski |
 | `ui-research` | [emilkowalski/skills](https://github.com/emilkowalski/skills) `skills/ui-research/SKILL.md` | `82d613b20ae1ef6e8c1951232d8f8edabf784f95` | MIT, Copyright (c) 2026 Emil Kowalski |
 | `frontend-design` | [anthropics/skills](https://github.com/anthropics/skills) `skills/frontend-design/SKILL.md` | `41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f` | Apache-2.0 (`skills/frontend-design/LICENSE.txt`) |
+| `shape` (design brief, critique questions) | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) `.agent/skills/impeccable/reference/shape.md` | `95457464444ec627ded315fb29e146216c1cf348` | Apache-2.0, Copyright 2025 Paul Bakaus |
+
+pbakaus/impeccable ships a `NOTICE.md`; it covers only its iOS and Android references, its extension fonts, and its consent rules, none of which is used here. anthropics/skills ships none. The Apache License 2.0 text below applies to both Apache-licensed works.
 
 ## emilkowalski/skills: MIT License
 
@@ -34,7 +37,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## anthropics/skills `frontend-design`: Apache License 2.0
+## anthropics/skills `frontend-design` and pbakaus/impeccable `shape`: Apache License 2.0
 
 ```text
 

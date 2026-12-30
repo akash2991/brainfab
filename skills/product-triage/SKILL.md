@@ -22,7 +22,7 @@ After launch, most of what users report is not a crash: a step they could not fi
 ### One report
 
 1. **Record it.** File it in Linear's `Triage` with the user's words verbatim (`linear` M2), redacting personal data the issue's audience must not see. Search for a duplicate first: by symptom, by product area, and in open bugs and requests. A duplicate is linked and its new evidence (another user, another device) is added; it can raise the original's priority.
-2. **Reproduce it from the user's side.** Find the feature in the feature index and read only that feature's PRD section, flows, and mockup. Follow the same path the user took on the shipped product, in the browser or the app, at their viewport and state when known. Record what happened, what they expected, and whether a workaround exists. If you cannot reproduce it, say what you tried and ask the reporter one precise question; do not guess.
+2. **Reproduce it from the user's side.** Find the feature in `docs/PRD.md` and the Features table of `docs/ARCHITECTURE.md`, then read only that feature's PRD section, flows, and mockup. Follow the same path the user took on the shipped product, in the browser or the app, at their viewport and state when known. Record what happened, what they expected, and whether a workaround exists. If you cannot reproduce it, say what you tried and ask the reporter one precise question; do not guess.
 3. **Classify by what the user hit**, not by the words they used:
 
    | Class | It is | Signals |
@@ -35,9 +35,9 @@ After launch, most of what users report is not a crash: a step they could not fi
    A security or data-exposure report is a defect at the top priority, whatever else it is. When one report is both a defect and an experience problem, the defect is filed first.
 4. **Set the priority** on Linear's scale: **Urgent** (users cannot use the product, data is lost or exposed), **High** (a core flow is blocked for many users, no workaround), **Medium** (a flow is impaired and a workaround exists, or one team is affected), **Low** (cosmetic, a minor annoyance, a request, a how-to). Raise it one step when the same problem is reported by several users, a workaround stops working, or the scope grows.
 5. **Route it, and do only your part:**
-   - **Defect** → a `bug` issue (`linear`, `templates/bug.md`) with the reproduction, expected versus actual, and the flow or criterion it breaks, assigned to the engineer persona for that surface. Do not redesign anything: the agreed flow stands.
+   - **Defect** → a `bug` issue (`linear`, its `templates/bug.md`) with the reproduction, expected versus actual, and the flow or criterion it breaks, assigned to the engineer persona for that surface. Do not redesign anything: the agreed flow stands.
    - **Experience problem** → decide what the experience should be. Update the flow (`user-flows`) and the mockup (`ui-mockups`, on the `design` model), and the PRD when behaviour changes. Then hand the engineer an implementation issue that names the updated mockup and the states to match, `blocked by` the design issue. Small copy or layout fixes inside existing patterns can name the change in the issue without a new mockup.
-   - **Request** → the backlog as a request (`templates/request.md`), grouped with similar ones; it enters a PRD phase when its theme is ranked high enough.
+   - **Request** → the backlog as a request (`linear`, its `templates/request.md`), grouped with similar ones; it enters a PRD phase when its theme is ranked high enough.
    - **How-to** → answer it; if the same question recurs on one screen, it is an experience problem.
 6. **Close the loop.** The issue records the class, the priority and its reason, who acts, and the reply sent to the reporter when there is a channel.
 
@@ -51,7 +51,7 @@ After launch, most of what users report is not a crash: a step they could not fi
 
 ## Interaction with other skills
 
-- `linear` holds every report, its class, and its priority; `templates/bug.md` and `templates/request.md` are the bodies.
+- `linear` holds every report, its class, and its priority; its `templates/bug.md` and `templates/request.md` are the bodies.
 - `user-flows` and `ui-mockups` carry an experience fix; the engineer persona builds it with `frontend-ui-engineering`.
 - `debugging-and-error-recovery` is the engineer's, for the defect this skill files.
 

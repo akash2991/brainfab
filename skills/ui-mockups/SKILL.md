@@ -116,4 +116,4 @@ Present a table: variant, axis, when it is the right choice, its cost. Choose on
 
 ## Sources
 
-Adapted, with changes, from `prototype` and `ui-research` in [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT) and `frontend-design` in [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0). Commits, copyright, and licence texts are in [notice.md](notice.md).
+Adapted, with changes, from `prototype` and `ui-research` in [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), `frontend-design` in [anthropics/skills](https://github.com/anthropics/skills) (Apache-2.0), and the `shape` brief in [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0). Commits, copyright, and licence texts are in [notice.md](notice.md).
