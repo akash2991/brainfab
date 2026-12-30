@@ -2,11 +2,22 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
-## 7.1.0 - 2026-12-31
+## 8.1.0 - 2026-12-31
 
 ### Added
 - FAC-140 — **`git-workflow-and-versioning` P18: GitHub CI on or off is a recorded setting**, `.brainfab/ci.json` (`"ci": "on"` or `"off"`, a `reason`, and optional local `checks`), committed and read from the PR's base branch. With CI off, `scripts/local-checks.js <pr>` runs the pr-rules checks (checker from the base branch) and the setting's `checks` on the PR head and posts the result on the PR; `merge-pr.js` then needs a passing record for that head. A check job GitHub never started because Actions billing failed is bypassed the same way, in either mode. A check that ran and failed still blocks. No file means on, as before.
 - FAC-140 — **`brainfab pull` records `"ci": "off"` once for a private GitHub repository** that has no `.brainfab/ci.json`, and leaves a public one on. It never changes a recorded setting. Nothing changes for a project until the file is on its base branch, so this is a minor step. **A private project that wants CI off:** add the commands your own workflows run to the file's `checks`, commit it in a PR that changes only that file and `docs/CHANGELOG.md`, and run `local-checks.js <pr>` on it (such a PR is judged by the file it adds), merge it, then disable the workflows on GitHub (`gh workflow disable <name>`; keep the files). To switch CI back on, set `"ci": "on"` and `gh workflow enable` them.
+
+## 8.0.0 - 2026-12-25
+
+### Changed
+- FAC-87 — **Upgrade (`/orchestrator` record v7 → v8):** the record migrates on its first open and gives every existing session a worker: a line of `--from` successors shares its first session's worker, named `Worker <id>`. Its current panes start the placement history. A process still running an older copy refuses the newer record and fails closed. After pulling, finish or pause workers, then restart or resume them, and restart the watcher (in Claude Code stop the background `orch watch --once` task and start it again; in Pi call `orchestrator_watch` again).
+
+### Added
+- FAC-87 — `orch handoff new|resume|relaunch|send|deliver|status --ask …` takes the same options as the route, checks its options, records it, answers at once with a receipt (`H<id>`, `queued`), and runs it in a detached runner under the owner claim it was queued with, so the orchestrator stays available. The watcher reports how each handoff ends: `delivered`, `waiting`, `failed` (no worker started, nothing delivered) or `uncertain` (a worker or delivery may exist), with the session, tab or reason (in full in `orch history`), and a runner that died. Read `status S<id>` before routing a handoff that did not end `delivered` again. `orch recover-handoff H<id> --reason … [--force]` then marks a dead runner's handoff interrupted; nothing is retried. One unfinished handoff per session; the request text is dropped once the runner takes it.
+- FAC-87 — Workers and assignments: `new --worker-name NAME` gives a new worker a unique fixed name (`Worker <id>` by default). A `new --from` successor keeps the worker and its name, and its context now gives the earlier assignment's status and final PR. The brief tells each worker its name.
+- FAC-87 — A worker can delegate a child assignment with `handoff new …` from its own current launch, in its recorded pane with its conversation verified live there, while the orchestrator runs. The child is a worker of its own (`delegated_by`), not a successor; a worker cannot route anything else. Delegation is bounded: Claude or Pi children, one level, at most three open or queued per worker. The watcher reports each delegated child.
+- FAC-87 — `orch history [--json]` lists workers and their assignments (successors and delegated children), every placement (kept after the tab is gone), and the handoffs. The console shows the same lineage and handoffs (the record's `worker_history` and `handoff_history` views).
 
 ## 7.0.0 - 2026-12-25
 

@@ -943,6 +943,24 @@
       "summary": "/orchestrator: one session per project routes each request to a new, resumed, or running worker in its own Herdr tab and never does the work.",
       "steps": [
         [
+          "Optionally hand a route off: check its options, record it, answer with a receipt at once, and run it in a detached runner under the owner claim it was queued with; one unfinished handoff per session",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
+          "Give each new session a worker: a --from successor keeps its worker and fixed name, anything else gets a new one; keep every placement in history",
+          "det",
+          "skills/orchestrator/scripts/store.js",
+          ""
+        ],
+        [
+          "Let a worker delegate only a new child, from its own current launch with its conversation verified live in its recorded pane: Claude or Pi, one level, three open or queued at most",
+          "det",
+          "skills/orchestrator/scripts/orchestrator.js",
+          ""
+        ],
+        [
           "Create a distinct owner claim for the project's orchestrator and reconcile the record with live tabs",
           "det",
           "skills/orchestrator/scripts/orchestrator.js",
@@ -1116,9 +1134,9 @@
         ["Start the watcher after start: a background orch watch --once (Claude, re-armed after each wake) or the orchestrator_watch tool (Pi)", "judgment", null, ""],
         ["Poll every 30s; diff against the snapshot kept beside the record; keep a failing source's last state", "det", "skills/orchestrator/scripts/watch.js", ""],
         ["Report --waiting or --needs-owner before going idle on a review, another PR, the merge of a bound PR, or the owner", "judgment", null, ""],
-        ["Print PR opened/merged/closed (artifact PRs left out), resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
+        ["Print PR opened/merged/closed (artifact PRs left out), a handoff ended or its runner died, a child delegated, resolved, blocked, tab gone, needs the owner, held prompt, stalled; exit 4 silently on release, 5 when replaced", "det", "skills/orchestrator/scripts/watch.js", ""],
         ["Turn each Pi event into one message that starts a turn", "det", "skills/orchestrator/scripts/pi-watch.ts", ""],
-        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, or ask the stalled worker", "judgment", null, ""],
+        ["Route the event: relay, deliver, settle, point the user to a resolved worker's answer, ask the stalled worker, tell the user where a handoff went, or check a dead runner's session before recover-handoff", "judgment", null, ""],
         ["On a PR merged wake, run orch reconcile: it resolves a session bound to that PR (merge_verified) or lists it as merge_deferred", "judgment", null, ""]
       ]
     },
