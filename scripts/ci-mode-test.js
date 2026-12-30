@@ -10,6 +10,8 @@ const ciMode = require('../skills/git-workflow-and-versioning/scripts/ci-mode');
 const { mergeBlockers, ciState } = require('../skills/git-workflow-and-versioning/scripts/merge-pr');
 const { findChecker, refusal } = require('../skills/git-workflow-and-versioning/scripts/local-checks');
 const { spawnSync, execFileSync } = require('child_process');
+const check = require('../skills/git-workflow-and-versioning/scripts/brainfab-git-check');
+const pn = text => check.parseNumstat(text.replace(/\n/g, '\0'));
 // Captured from a private repository whose Actions billing failed (FAC-140): GitHub's own job and annotations.
 const REAL_JOB = require('./fixtures/billing-job.json');
 const REAL_ANNOTATIONS = require('./fixtures/billing-annotations.json');
@@ -132,7 +134,12 @@ test('a PR that adds only the setting to a base branch without one is judged by 
   assert.strictEqual(onBase.mode, 'on', 'a PR cannot switch off a recorded setting for itself');
   assert.match(mergeBlockers(view, { ci: onBase }).blockers.join(), /no CI checks have reported/);
   // Any other change in the same PR: the exception does not apply, so nothing can ride on it.
-  for (const other of [{ changedFiles: 2, files: [{ path: ciMode.SETTING_PATH }, { path: 'src/app.js' }] }, { changedFiles: 101, files: [{ path: ciMode.SETTING_PATH }] }, {}]) {
+  // The changelog line P13 requires may come with it: the PR the rules document must be able to pass its own checks.
+  const withLog = pr({ comments: [record(true)], changedFiles: 2, files: [{ path: ciMode.SETTING_PATH }, { path: 'docs/CHANGELOG.md' }] });
+  assert.strictEqual(state(withLog, null, {}, { ci: 'off' }).bootstrap, true);
+  assert.deepStrictEqual(check.checkChangelog(pn(`1\t0\t${ciMode.SETTING_PATH}\n1\t0\tdocs/CHANGELOG.md`), ['docs/CHANGELOG.md']), [], 'that PR passes P13');
+  assert.notDeepStrictEqual(check.checkChangelog(pn(`1\t0\t${ciMode.SETTING_PATH}`), ['docs/CHANGELOG.md']), [], 'without the line it fails P13');
+  for (const other of [{ changedFiles: 2, files: [{ path: ciMode.SETTING_PATH }, { path: 'src/app.js' }] }, { changedFiles: 3, files: [{ path: ciMode.SETTING_PATH }, { path: 'docs/CHANGELOG.md' }, { path: 'src/x.js' }] }, { changedFiles: 1, files: [{ path: 'docs/CHANGELOG.md' }] }, { changedFiles: 101, files: [{ path: ciMode.SETTING_PATH }] }, {}]) {
     const v = pr({ comments: [record(true)], ...other });
     assert.strictEqual(state(v, null, {}, { ci: 'off' }).mode, 'on', JSON.stringify(other));
     assert.match(mergeBlockers(v, { ci: state(v, null, {}, { ci: 'off' }) }).blockers.join(), /no CI checks have reported/);

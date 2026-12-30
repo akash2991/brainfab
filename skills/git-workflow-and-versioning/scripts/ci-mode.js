@@ -9,6 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { GLOBAL_CHANGELOGS } = require('./brainfab-git-check');
 
 const SETTING_PATH = '.brainfab/ci.json';
 const MODES = ['on', 'off'];
@@ -67,7 +68,7 @@ function planCiSetting(root, visibility, today = new Date().toISOString().slice(
   }
   const setting = defaultSetting(seen, today);
   if (!setting) return { write: null, message: `CI: on (${String(seen).toLowerCase()} repository; no ${SETTING_PATH} recorded)` };
-  return { write: { file, content: `${JSON.stringify(setting, null, 2)}\n` }, message: `CI: off (${String(seen).toLowerCase()} repository); recorded in ${SETTING_PATH}: add the commands your workflows run to its "checks" (until then only the pr-rules checks run locally), commit it in a PR of its own, and set "ci": "on" there to switch GitHub CI back on` };
+  return { write: { file, content: `${JSON.stringify(setting, null, 2)}\n` }, message: `CI: off (${String(seen).toLowerCase()} repository); recorded in ${SETTING_PATH}: add the commands your workflows run to its "checks" (until then only the pr-rules checks run locally), commit it in a PR that changes only that file and the changelog, and set "ci": "on" there to switch GitHub CI back on` };
 }
 
 // A failed check run GitHub never started for billing: its annotation says so and the job ran no step. Both are
@@ -129,11 +130,14 @@ function localRecord(comments, head, author) {
 }
 
 // The setting that judges a PR: the base branch's, so a PR cannot change it for itself. One exception: when the base
-// branch has none, a PR that changes that one file and nothing else is judged by it, so the PR recording "off" can merge
-// in a repository whose workflows are already disabled, and no other change can ride on it. A check that ran and failed
-// still blocks it. view needs changedFiles and files (gh pr view --json); readFile(ref) returns the text or null.
+// branch has none, a PR that changes that file and, at most, the global changelog P13 requires (nothing else) is judged
+// by it, so the PR recording "off" can merge in a repository whose workflows are already disabled, and no code can ride
+// on it. A check that ran and failed still blocks it. view needs changedFiles and files (gh pr view --json); readFile(ref)
+// returns the text or null.
 function isSettingOnly(view) {
-  return view.changedFiles === 1 && Array.isArray(view.files) && view.files.length === 1 && view.files[0].path === SETTING_PATH;
+  const paths = Array.isArray(view.files) ? view.files.map(f => f.path) : [];
+  return paths.includes(SETTING_PATH) && view.changedFiles === paths.length && paths.length <= 2
+    && paths.every(p => p === SETTING_PATH || GLOBAL_CHANGELOGS.includes(p)) && new Set(paths).size === paths.length;
 }
 
 function effectiveSetting(view, readFile) {
