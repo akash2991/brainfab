@@ -535,10 +535,16 @@
           "W3"
         ],
         [
-          "Update the feature index row; hand each story's ticket its metrics, or a line saying none",
+          "Add or update the feature's row in the feature index",
           "judgment",
           null,
-          "O4"
+          ""
+        ],
+        [
+          "Hand each story's ticket its metrics, or a line saying none",
+          "judgment",
+          null,
+          "O4 O5"
         ]
       ]
     },

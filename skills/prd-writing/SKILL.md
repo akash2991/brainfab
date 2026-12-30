@@ -21,7 +21,7 @@ The PRD is the contract between product and engineering. It states what must be 
 
 Each step fills a section of `templates/PRD.md`; a section is skipped with one line saying why.
 
-1. **Gather inputs**: the ticket with the user's verbatim prompt, the project `docs/PRD.md` this feature must fit, `docs/ARCHITECTURE.md` for which services it touches, and known constraints.
+1. **Gather inputs**: the ticket with the user's verbatim prompt, the project `docs/PRD.md` this feature must fit, the feature index (the Features table of `docs/ARCHITECTURE.md`) for the features beside it and the services it touches, and known constraints.
 2. **Check it against the project PRD.** If the feature adds a capability, changes who the product is for, or crosses a line that page draws, stop and say so.
 3. **Problem and outcome**: target user, the problem, the measurable outcome, the success target, and how it will be verified once shipped.
 4. **Scope**: cut the MVP phase, the smallest version a user can use, shipped at the earliest. Everything else goes to a later phase, and what is out goes under "Deliberately not" with a reason. Phased PRDs and milestoned stories are how scope creep stays out.
@@ -29,13 +29,13 @@ Each step fills a section of `templates/PRD.md`; a section is skipped with one l
 6. **Stories** in user terms, each with acceptance criteria a QA reviewer could verify without asking, the services that change, and whether a contract is needed first.
 7. **Success criteria**: product metrics (usage and funnel) and business metrics (what the success target is measured by), only where they answer a real question; each story's ticket carries its metrics to the engineer, who records them (`observability-and-instrumentation` O4, O5).
 8. **Non-functional requirements, risks and assumptions, open questions.** Blocking questions are named for the user.
-9. **Publish**: `docs/PRD.md` for the project, the service's `docs/` for a feature, linked from the Linear project and every story; it is settled per `documentation` W3, and handed to the user for review only when they or the ticket ask.
+9. **Publish**: `docs/PRD.md` for the project, the service's `docs/` for a feature, linked from the Linear project and every story; it is settled per `documentation` W3, and handed to the user for review only when they or the ticket ask. Add or update the feature's row in the feature index (Feature, For whom, State, Services, PRD, Design), and update it again when the feature ships, changes, or is dropped; the first time a project has no index, build it from the PRD and the shipped product.
 
 ## Interaction with other skills
 
 - Upstream: `interview-me` and `idea-refine` until the intent is clear; `linear` holds the ticket with the verbatim prompt.
 - Alongside: `documentation` for how the document is written, rendered, and stored.
-- Downstream: `user-flows` draws its product flows and screen list, and `ui-mockups` designs the screens; `hld` designs from it; `planning-and-task-breakdown` cuts its stories into milestones; `observability-and-instrumentation` emits the metrics it names.
+- Downstream: `user-flows` draws its product flows and screen list, and `ui-mockups` designs the screens; `hld` designs from it; `planning-and-task-breakdown` cuts its stories into milestones; `observability-and-instrumentation` records the metrics its stories' tickets carry.
 
 ## Common Rationalizations
 
@@ -58,6 +58,7 @@ Each step fills a section of `templates/PRD.md`; a section is skipped with one l
 
 - [ ] Every story has testable acceptance criteria and named services.
 - [ ] Every template section is filled or skipped with a reason; phase 1 is the MVP.
-- [ ] The success target and the product and business metrics are named.
+- [ ] The success target is named, with the product and business metrics that measure it, or one line saying none make sense.
+- [ ] The feature's row in the feature index is added or updated.
 - [ ] Blocking questions are named for the user; the PRD is in `docs/` and linked from the project and every story.
 - [ ] The PRD is settled (`documentation` W3); reviewed by the user when they asked.

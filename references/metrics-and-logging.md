@@ -1,16 +1,16 @@
 # Metrics and Logging
 
-The rules live in `observability-and-instrumentation` O1–O8; this is the detail O5 points at. Metrics are required because technology, product, and business each need to see the feature working; logging is restrained because noise hides signal.
+The rules live in `observability-and-instrumentation` O1–O8; this is the detail O5 points at. Technical metrics are always required; product and business metrics are recorded where the PM names them on the ticket, because product and business need to see the feature working; logging is restrained because noise hides signal.
 
-## Metrics: three audiences, all required
+## Metrics: three audiences
 
 | Audience | What to emit | Examples |
 |---|---|---|
 | Technical | Rate, errors, duration, saturation for every new endpoint, job, or external call | `http_requests_total{route,status}`, `job_duration_seconds`, `provider_errors_total{provider}` |
-| Product | Usage events on the user actions the PRD names, with enough dimensions to build a funnel | `checkout_started`, `otp_requested`, `search_performed{result_count_bucket}` |
-| Business | Counters and amounts the PRD's outcome is measured by | `orders_placed_total`, `order_value_cents`, `subscriptions_activated_total` |
+| Product | Usage events on the user actions the ticket names, with enough dimensions to build a funnel | `checkout_started`, `otp_requested`, `search_performed{result_count_bucket}` |
+| Business | Counters and amounts the success target is measured by, as the ticket names them | `orders_placed_total`, `order_value_cents`, `subscriptions_activated_total` |
 
-The engineer emits all three and lists them in the PR.
+The engineer emits the technical metrics, and the product and business metrics the ticket names (none when it says none), and lists them in the PR.
 
 Rules: name metrics consistently within the service; a metric that nobody will read is not added; every counter has a test or a fixture that proves it increments.
 
