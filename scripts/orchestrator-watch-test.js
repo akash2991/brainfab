@@ -21,8 +21,8 @@ const NOW = Date.parse('2026-12-24T12:00:00Z');
 const ago = m => new Date(NOW - m * MIN).toISOString();
 const session = (id, extra = {}) => ({ id, status: 'open', title: `work ${id}`, ticket: `FAC-${id}`, pane_id: `p${id}`,
   held: 0, waiting: null, last_active_at: ago(1), ...extra });
-const seen = ({ sessions = [], asks = [], open = {}, ended = {}, agents = {}, repo = 'o/r' } = {}) =>
-  ({ record: { sessions, asks }, repo, prs: repo ? { open, ended } : null, agents });
+const seen = ({ sessions = [], asks = [], handoffs = [], open = {}, ended = {}, agents = {}, repo = 'o/r' } = {}) =>
+  ({ record: { sessions, asks, handoffs }, repo, prs: repo ? { open, ended } : null, agents });
 const pr = title => ({ title });
 const step = (prev, s, now = NOW) => diff(prev, s, now, { stallMs: 20 * MIN });
 
@@ -130,7 +130,7 @@ test('many changes are capped to a few lines', () => {
   const base = step({}, seen({ sessions: ids.map(i => session(i)) })).next;
   const { lines } = step(base, seen({ sessions: ids.map(i => session(i, { status: 'resolved' })) }));
   assert.strictEqual(lines.length, 8);
-  assert.strictEqual(lines[7], '…and 5 more: orch find');
+  assert.strictEqual(lines[7], '…and 5 more: orch find, and orch history for handoffs');
 });
 
 // ─── The command, end to end, against a real record and fake gh/herdr ────────
@@ -260,4 +260,38 @@ test("the record tells the orchestrator's resolve from a worker's", () => {
   const db2 = store.open(fx.file);
   try { store.updateSession(db2, fx.id, { status: 'resolved', resolved_at: store.now() }); } finally { db2.close(); }
   assert.strictEqual(readRecord(fx.file).sessions[0].byOrchestrator, false);
+});
+
+test('handoffs are reported once when they end, a dead runner once, and a delegated child when it appears', () => {
+  const h = (id, state, extra = {}) => ({ id, action: 'new', state, session_id: null, delegated_by: null, outcome: null, dead: false, ...extra });
+  const agents = { p1: 'working', p2: 'working' };
+  let { next } = step({}, seen({ sessions: [session(1)], agents, handoffs: [h(1, 'queued'), h(2, 'delivered', { session_id: 1 })] }));
+  let r = step(next, seen({ sessions: [session(1)], agents, handoffs: [h(1, 'running'), h(2, 'delivered', { session_id: 1 })] }));
+  assert.deepStrictEqual(r.lines, [], 'a baseline handoff and a running one are not news');
+  r = step(r.next, seen({ sessions: [session(1), session(2, { delegated_by: 1, title: 'footer' })], agents,
+    handoffs: [h(1, 'delivered', { session_id: 2, delegated_by: 1, outcome: 'S2 · new · tab FAC-2 S2' }), h(2, 'delivered', { session_id: 1 })] }));
+  assert.deepStrictEqual(r.lines, ['S2 FAC-2 delegated by S1: footer', 'handoff H1 (new S2, from S1) delivered: S2 · new · tab FAC-2 S2']);
+  const two = [session(1), session(2, { delegated_by: 1 })];
+  r = step(r.next, seen({ sessions: two, agents, handoffs: [h(3, 'failed', { action: 'send', session_id: 1, outcome: 'no live tab' }), h(4, 'running', { dead: true, session_id: 2 })] }));
+  assert.deepStrictEqual(r.lines, ['handoff H3 (send S1) failed: no live tab; read status S1 and orch history (its full reason) before routing again',
+    'handoff H4 (new S2): its runner exited without finishing; check status S2, then recover-handoff H4']);
+  r = step(r.next, seen({ sessions: two, agents, handoffs: [h(3, 'failed', { action: 'send', session_id: 1, outcome: 'no live tab' }), h(4, 'running', { dead: true, session_id: 2 })] }));
+  assert.deepStrictEqual(r.lines, [], 'each ending is told once');
+  r = step(r.next, seen({ sessions: two, agents, handoffs: [h(4, 'interrupted', { session_id: 2, outcome: 'checked' })] }));
+  assert.deepStrictEqual(r.lines, ['handoff H4 (new S2) interrupted: checked; read status S2 and orch history (its full reason) before routing again']);
+});
+
+test('the record marks a running handoff whose runner process is gone', () => {
+  const fx = fixture();
+  const { readRecord } = require(path.join(SCRIPTS, 'watch.js'));
+  const dead = require('node:child_process').spawnSync(process.execPath, ['-e', '']).pid;
+  const db = store.open(fx.file);
+  try {
+    const add = db.prepare("INSERT INTO handoffs (action, state, caller_pane, runner_pid, created_at, updated_at) VALUES ('new', 'running', 'w1:p0', ?, 'x', 'x')");
+    add.run(dead); add.run(process.pid);
+    const queued = db.prepare("INSERT INTO handoffs (action, state, caller_pane, runner_pid, created_at, updated_at) VALUES ('send', 'queued', 'w1:p0', ?, ?, 'x')");
+    queued.run(dead, new Date().toISOString()); queued.run(null, new Date().toISOString()); queued.run(null, new Date(Date.now() - 2 * MIN).toISOString());
+  } finally { db.close(); }
+  assert.deepStrictEqual(readRecord(fx.file).handoffs.map(h => [h.id, h.dead]), [[5, true], [4, false], [3, true], [2, false], [1, true]],
+    'a queued handoff is dead when its runner is gone, or when none recorded itself within a minute');
 });
