@@ -1374,6 +1374,12 @@
           "det",
           "scripts/lib/tracing-retired.js",
           ""
+        ],
+        [
+          "Prune the retired runtime under .brainfab/observability that an older install state lists, as any file brainfab no longer supplies (FAC-145)",
+          "det",
+          "scripts/lib/pull-install.js",
+          ""
         ]
       ]
     },

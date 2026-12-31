@@ -208,11 +208,9 @@ function userPath(current, legacy) {
 }
 
 // The BRAIN_* variables became BRAINFAB_*. The new name wins; the old one is read, with one warning per name, until
-// a major release after 7.x (FAC-128). `suffix` is the part after the prefix, e.g. 'TRACING_ENABLED'.
+// a major release after 7.x (FAC-128). `suffix` is the part after the prefix, e.g. 'PR_MAX_LINES'.
 // User-settable variables whose old names still work through 7.x. AGENT_BRAIN_TELEMETRY* were the telemetry names.
 const LEGACY_ENV_NAMES = Object.freeze({
-  BRAIN_TRACING_ENABLED: 'BRAINFAB_TRACING_ENABLED', BRAIN_TRACE_STATE_DIR: 'BRAINFAB_TRACE_STATE_DIR',
-  BRAIN_TRACE_HOOK_INLINE_MS: 'BRAINFAB_TRACE_HOOK_INLINE_MS', BRAIN_TRACE_HOOK_LIFETIME_MS: 'BRAINFAB_TRACE_HOOK_LIFETIME_MS',
   BRAIN_PR_MAX_LINES: 'BRAINFAB_PR_MAX_LINES', BRAIN_PR_MAX_FILES: 'BRAINFAB_PR_MAX_FILES',
   AGENT_BRAIN_TELEMETRY: 'BRAINFAB_TELEMETRY', AGENT_BRAIN_TELEMETRY_DIR: 'BRAINFAB_TELEMETRY_DIR',
 });

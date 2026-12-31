@@ -84,6 +84,10 @@ for (const [pin, commit] of PINS) {
     assert.match(upgraded.stdout, /orchestrator/);
     assert.deepEqual(fs.readdirSync(path.join(target, '.agent-brain')), ['orchestrator.db']);
     for (const rel of SETTINGS) assert.doesNotMatch(fs.readFileSync(path.join(target, rel), 'utf8'), /agent-brain/, rel);
+    // FAC-145: the tracing runtime that release installed is pruned, and no settings file still names it.
+    assert.match(upgraded.stdout, /\.brainfab\/observability\/bootstrap-claude\.cjs/);
+    assert.equal(fs.existsSync(path.join(target, '.brainfab', 'observability')), false);
+    for (const rel of SETTINGS) assert.doesNotMatch(fs.readFileSync(path.join(target, rel), 'utf8'), /observability|bootstrap-claude|brain-trace/, rel);
 
     const fresh = project();
     const clean = run(path.join(ROOT, 'scripts', 'brainfab.js'), fresh, home, 'pull');
@@ -97,6 +101,34 @@ for (const [pin, commit] of PINS) {
     assert.equal(status.status, 0, status.stdout + status.stderr);
   });
 }
+
+// FAC-145: a 9.0.0 install still carries the retired tracing runtime under .brainfab/observability; the next pull
+// prunes it and ends where a fresh install does.
+test('a 9.0.0 install loses .brainfab/observability and matches a fresh install', t => {
+  const commit = '82cc9b8e3c58c90025746dfff378619b7a6009d5';
+  if (spawnSync('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: ROOT }).status !== 0) return t.skip('requires the 9.0.0 commit; run in a full checkout');
+  const source = tmpDir('source-9.0.0');
+  const archive = path.join(source, 'src.tar');
+  git(ROOT, 'archive', `--output=${archive}`, commit);
+  execFileSync('tar', ['-xf', archive, '-C', source]);
+  const home = tmpDir('home');
+  const target = project();
+  const installed = run(path.join(source, 'scripts', 'brainfab.js'), target, home, 'pull');
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.ok(fs.existsSync(path.join(target, '.brainfab', 'observability', 'bootstrap-claude.cjs')));
+  // An edited copy is pruned too, as the changelog says.
+  fs.appendFileSync(path.join(target, '.brainfab', 'observability', 'pi.js'), '\n// a local edit\n');
+  const upgraded = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull');
+  assert.equal(upgraded.status, 0, upgraded.stderr);
+  assert.match(upgraded.stdout, /prune retired:[\s\S]*\.brainfab\/observability\/pi\.js/);
+  assert.equal(fs.existsSync(path.join(target, '.brainfab', 'observability')), false);
+  const fresh = project();
+  assert.equal(run(path.join(ROOT, 'scripts', 'brainfab.js'), fresh, home, 'pull').status, 0);
+  const ours = tree(target), theirs = tree(fresh);
+  assert.deepEqual([...ours.keys()], [...theirs.keys()], 'the same files');
+  for (const [rel, bytes] of theirs) assert.ok(bytes.equals(ours.get(rel)), `${rel} matches a fresh install`);
+  assert.equal(run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'status', '--check').status, 0);
+});
 
 test('a pull that refuses after the move puts .agent-brain/ back', t => {
   const legacyCli = pinnedSource(t, PINS[1][0], PINS[1][1]);

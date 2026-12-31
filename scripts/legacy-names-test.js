@@ -141,10 +141,14 @@ test('userPath prefers the new location, then an existing old one', () => {
 });
 
 test('legacyEnvWarnings names each old variable that is set', () => {
-  assert.deepEqual(legacyEnvWarnings({ BRAIN_TRACING_ENABLED: 'false', AGENT_BRAIN_TELEMETRY: 'off', BRAINFAB_PR_MAX_LINES: '1' }), [
-    'BRAIN_TRACING_ENABLED is now BRAINFAB_TRACING_ENABLED; the old name stops working in a major release after 7.x',
+  assert.deepEqual(legacyEnvWarnings({ BRAIN_PR_MAX_FILES: '9', AGENT_BRAIN_TELEMETRY: 'off', BRAINFAB_PR_MAX_LINES: '1' }), [
+    'BRAIN_PR_MAX_FILES is now BRAINFAB_PR_MAX_FILES; the old name stops working in a major release after 7.x',
     'AGENT_BRAIN_TELEMETRY is now BRAINFAB_TELEMETRY; the old name stops working in a major release after 7.x',
   ]);
+});
+
+test('the retired tracing variables are not named: nothing reads them (FAC-145)', () => {
+  assert.deepEqual(legacyEnvWarnings({ BRAIN_TRACING_ENABLED: 'false', BRAIN_TRACE_STATE_DIR: '/x' }), []);
 });
 
 test('envValue prefers the new name and warns once for the old one', () => {

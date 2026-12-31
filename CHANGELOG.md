@@ -2,6 +2,13 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 10.0.0 - 2026-12-31
+
+### Removed
+- FAC-145 — **The retired Langfuse tracing runtime is deleted.** Brainfab no longer ships `.brainfab/observability/` (the tracing hooks, the `brainfab-trace.cjs` helper and the Pi tracing extension). **Upgrade:** run `npx brainfab pull` once and commit the result. It removes the files brainfab installed under `.brainfab/observability/`, edited copies included, and the folder once it is empty (delete anything of your own left there), and, from a release before 9.0.0, the tracing hooks an earlier `pull --langfuse` registered too. Nothing in a project should call `.brainfab/observability/` or `brainfab-trace.cjs` after that; a script or settings entry of your own that does must drop it. `BRAIN_TRACING_ENABLED` and the other `BRAIN_TRACE_*` variables are no longer read or warned about.
+- FAC-145 — Installed Pi personas no longer list the `brainfab_context` tool, which only the tracing extension provided. Nothing replaces it: factory telemetry derives persona and ticket from hooks, and agents record nothing.
+- FAC-145 — Factory telemetry no longer counts `brainfab-trace.cjs launch` as a spawn; `herdr agent start` is the one launch it recognises.
+
 ## 9.0.0 - 2026-12-31
 
 ### Removed

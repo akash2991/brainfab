@@ -96,7 +96,8 @@ test('a shell command is reduced to act kinds and a standalone launch target', (
   assert.deepEqual(core.classify('node skills/git/scripts/merge-pr.js --pr 4').acts, ['pr.merge']);
   assert.deepEqual(core.classify('herdr agent start fac-1-a --kind claude --pane wB:p9'), { acts: ['spawn'], targets: ['wB:p9'], launchHarness: 'claude' });
   assert.deepEqual(core.classify('herdr agent prompt wB:p10 "review this"'), { acts: ['dispatch'] });
-  assert.deepEqual(core.classify('node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" launch --pane w1:p2 --harness pi --name a'), { acts: ['spawn'], targets: ['w1:p2'], launchHarness: 'pi' });
+  // The retired tracing helper's launch (FAC-145) is no longer a spawn.
+  assert.deepEqual(core.classify('node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" launch --pane w1:p2 --harness pi --name a'), {});
   for (const quiet of ['ls -la', 'echo git commit', 'cat testing.md', 'git log --oneline', '', undefined, 42]) assert.deepEqual(core.classify(quiet), {}, String(quiet));
 });
 
@@ -2144,8 +2145,7 @@ test('generic pane commands and dispatch attempts cannot supply or displace laun
   assert.deepEqual([generic.ok, generic.acts, generic.targets], [true, undefined, undefined]);
   assert.deepEqual(parent([generic, start, turn]), [undefined, undefined, undefined]);
   assert.deepEqual(parent([generic, start, dispatch, turn]), [undefined, undefined, undefined]);
-  for (const command of ['herdr agent start child --kind pi --pane w1:p2',
-    'node "$HOME/.cache/brainfab/bootstrap/brainfab-trace.cjs" launch --pane w1:p2 --harness pi --name child']) {
+  for (const command of ['herdr agent start child --kind pi --pane w1:p2']) {
     const launch = called(0, 'launcher', command);
     assert.deepEqual([launch.acts, launch.targets, launch.launchHarness], [['spawn'], ['w1:p2'], 'pi']);
     assert.deepEqual(parent([launch, start, turn]), [undefined, undefined, 'launcher']);
@@ -2164,25 +2164,19 @@ test('only a statically valid, successful, compatible launch can be an unconfirm
     const s = summarize([event, child]).find(row => row.session === 'child');
     return [s.parent, s.unconfirmedSpawnFrom];
   };
-  const parseTrace = require('../runtime/langfuse/launch.cjs').parse;
-  const trace = 'node runtime/langfuse/brainfab-trace.cjs launch --pane w1:p2';
   const herdr = 'herdr agent start child --pane w1:p2';
   for (const invalid of [herdr, `${herdr} --kind pi --kind claude`, `${herdr} --kind bogus`,
-    `${herdr} --kind pi --timeout invalid`, `${herdr} --kind pi -- --resume`,
-    trace, `${trace} --harness pi`, `${trace} --name child`, `${trace} --harness codex --name child`,
-    `${trace} --harness pi --name BAD`, `${trace} --harness=pi --name child`, `${trace} --harness pi --name child --effort bogus`]) {
-    if (invalid.startsWith(trace)) assert.throws(() => parseTrace(invalid.split(' ').slice(3)), undefined, invalid);
+    `${herdr} --kind pi --timeout invalid`, `${herdr} --kind pi -- --resume`]) {
     const attempt = called('claude', invalid);
     assert.deepEqual([attempt.acts, attempt.targets, attempt.launchHarness], [['spawn'], undefined, undefined], invalid);
     assert.deepEqual(pair(attempt), [undefined, undefined], invalid);
   }
-  for (const command of [`${herdr} --kind claude`, `${trace} --harness claude --name child`]) {
+  for (const command of [`${herdr} --kind claude`]) {
     const wrongHarness = called('claude', command);
     assert.deepEqual([wrongHarness.ok, wrongHarness.launchHarness], [true, 'claude']);
     assert.deepEqual(pair(wrongHarness), [undefined, undefined]);
   }
-  for (const command of [`${herdr} --kind pi`, `${trace} --harness pi --name child`]) {
-    if (command.startsWith(trace)) assert.equal(parseTrace(command.split(' ').slice(3))['--harness'], 'pi');
+  for (const command of [`${herdr} --kind pi`]) {
     const unknown = called('codex', command);
     assert.deepEqual([unknown.ok, unknown.launchHarness], [undefined, 'pi']);
     assert.deepEqual(pair(unknown), [undefined, undefined]);
