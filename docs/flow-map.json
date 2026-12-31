@@ -1352,105 +1352,27 @@
       ]
     },
     {
-      "id": "dev-tracing",
-      "name": "Development-session tracing",
+      "id": "retired-tracing",
+      "name": "Remove retired Langfuse tracing",
       "area": "Brainfab upkeep",
-      "summary": "Pi and Claude sessions in an opted-in project become Langfuse observations: bounded local state, then a flushed outbox.",
+      "summary": "Langfuse tracing of agent sessions is retired (FAC-143). A pull removes what an earlier pull --langfuse registered; factory telemetry is the record.",
       "steps": [
         [
-          "Resolve the Pi profile once (relative to the target, or expand tilde against the home directory); validate that profile and pass the same absolute path to all Pi subprocesses",
+          "Refuse --langfuse, --capture-mode and --worktree-bootstrap with a message that a plain pull removes tracing",
           "det",
-          "scripts/lib/langfuse.js",
+          "scripts/brainfab.js",
           ""
         ],
         [
-          "Refuse an apparently external Pi profile that aliases the target, even with an absent suffix; bind directly selected project-local parent directories for managed-file preflight",
+          "Plan the removal after the guard and telemetry writes: drop only the exact Claude hook commands and Pi extension or package entries brainfab wrote, and an event only they filled; keep every other hook",
           "det",
-          "scripts/lib/langfuse.js",
+          "scripts/lib/tracing-retired.js",
           ""
         ],
         [
-          "Refuse plain tracing and dry-run when a known legacy Pi exporter remains in the effective personal profile; do not write an ineffective project package delta",
+          "Apply the writes and delete .brainfab/tracing.json, which switched the user-level bootstraps on for the project; status --check fails while any of it remains",
           "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Reject equal, aliased or nested personal Pi and project settings roles in plain setup and bootstrap, including absent paths and unchanged custom files; bootstrap also checks the personal Claude input. Recheck consent and settings inputs after version checks and cache preparation",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Plan managed assets after native version checks, test executable-bit support before mutations on POSIX, and verify installed bytes and supported modes before recording install state",
-          "det",
-          "scripts/lib/pull-install.js",
-          ""
-        ],
-        [
-          "Prepare the private SDK and bootstrap cache from invoking release bytes without loading project modules; refuse readiness when the manifests drift",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Retain the selected Pi profile's resolved directory, ancestor identities, and absent suffix; verify placement before each package mutation and before accepting the refreshed snapshot",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Recheck the tracing marker and unaffected settings around each Pi removal or install; accept a fresh personal-profile snapshot without restoring stale bytes",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Choose the next Pi removal from the refreshed profile; proceed when no known legacy packages remain and refuse no-progress or over-limit removal attempts",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Verify the enabled personal bootstrap declaration without conflicting legacy settings; keep filters unchanged and report that project selection is not verified",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Register new project tracing hooks and write consent only after successful bootstrap reconciliation; recheck project and personal settings before each project write",
-          "det",
-          "scripts/lib/langfuse.js",
-          ""
-        ],
-        [
-          "Admit a checkpoint within the 2,048-file / 32 MiB adapter cap, reclaiming expired unreferenced state first",
-          "det",
-          "runtime/langfuse/flow.cjs",
-          ""
-        ],
-        [
-          "At the cap, quarantine stale pre-ticket batches (never sent, never read); nothing else moves, and nothing moves when a reference is unknown",
-          "det",
-          "runtime/langfuse/flow.cjs",
-          ""
-        ],
-        [
-          "Record the quarantine or the refusal in health, outside the ordinary cap",
-          "det",
-          "runtime/langfuse/flow.cjs",
-          ""
-        ],
-        [
-          "Flush up to 32 queued records and wait for every batch reply before shutting the exporter down",
-          "det",
-          "runtime/langfuse/export.cjs",
-          ""
-        ],
-        [
-          "Read health and delivery with context status",
-          "det",
-          "runtime/langfuse/brainfab-trace.cjs",
+          "scripts/lib/tracing-retired.js",
           ""
         ]
       ]
@@ -1536,32 +1458,6 @@
           "det",
           null,
           "O6 O7"
-        ]
-      ]
-    },
-    {
-      "id": "claude-tracing",
-      "name": "Trace a Claude Code session",
-      "area": "Infrastructure",
-      "summary": "Each hook event is processed in native order by a capped work process; tracing may drop data but never slows or blocks the session.",
-      "steps": [
-        [
-          "Hook entrypoint runs discovery in a child process group, kills it past the cap, and passes its deadline down",
-          "det",
-          "runtime/langfuse/bootstrap-claude.cjs",
-          null
-        ],
-        [
-          "Event work process applies the event and reads a budgeted transcript slice; it ends by the passed deadline with its process group",
-          "det",
-          "runtime/langfuse/claude.cjs",
-          null
-        ],
-        [
-          "One background uploader delivers captured records to Langfuse; its lifetime cap kills its process group",
-          "det",
-          "runtime/langfuse/claude.cjs",
-          null
         ]
       ]
     },
@@ -1751,7 +1647,7 @@
           ""
         ],
         [
-          "Preflight the serialized UTF-8 bytes of each successive settings write, including optional tracing, before mutating the target",
+          "Preflight the serialized UTF-8 bytes of each successive settings write, including the retired tracing removal, before mutating the target",
           "det",
           "scripts/brainfab.js",
           ""

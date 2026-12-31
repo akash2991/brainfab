@@ -134,22 +134,42 @@ test('a dry run on an agent-brain install changes nothing and reports the move',
   assert.equal(status.status, 1);
 });
 
-test('tracing registered before the rename is reported by a plain pull, and status --check fails until it is redone', t => {
+test('tracing registered before the rename is removed by a plain pull, and status --check fails until then (FAC-143)', t => {
   const legacyCli = pinnedSource(t, PINS[1][0], PINS[1][1]);
   if (!legacyCli) return;
   const home = tmpDir('home');
   const target = project();
   assert.equal(run(legacyCli, target, home, 'pull').status, 0);
-  // What `agent-brain pull --langfuse` registered in Claude Code, without its network and Pi steps.
+  // What `agent-brain pull --langfuse` registered, without its network and user-profile steps.
   const file = path.join(target, '.claude', 'settings.json');
   const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-  settings.hooks.SessionStart = [...(settings.hooks.SessionStart || []),
-    { hooks: [{ type: 'command', command: 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"' }] }];
+  const tracingHook = { hooks: [{ type: 'command', command: 'node "$HOME/.cache/agent-brain/bootstrap/bootstrap-claude.cjs"' }] };
+  settings.hooks.SessionStart = [...(settings.hooks.SessionStart || []), tracingHook];
+  settings.hooks.PostModelSwitch = [tracingHook];
   fs.writeFileSync(file, JSON.stringify(settings, null, 2));
-  const pulled = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull');
+  const piFile = path.join(target, '.pi', 'settings.json');
+  const pi = JSON.parse(fs.readFileSync(piFile, 'utf8'));
+  pi.extensions = [...(pi.extensions || []), '../.agent-brain/observability/pi.js'];
+  fs.writeFileSync(piFile, JSON.stringify(pi, null, 2));
+  fs.writeFileSync(path.join(target, '.agent-brain', 'tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only', runtime: '.agent-brain/observability' }));
+  const cli = path.join(ROOT, 'scripts', 'brainfab.js');
+  const before = run(cli, target, home, 'status', '--check');
+  assert.equal(before.status, 1, before.stdout);
+  // A dry run, before the state folder moves, names the marker under its new name too and writes nothing.
+  const dry = run(cli, target, home, 'pull', '--dry-run');
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /retired: would remove its registration from \.claude\/settings\.json, \.pi\/settings\.json, \.brainfab\/tracing\.json/);
+  assert.ok(fs.existsSync(path.join(target, '.agent-brain', 'tracing.json')));
+  const pulled = run(cli, target, home, 'pull');
   assert.equal(pulled.status, 0, pulled.stderr);
-  assert.match(pulled.stdout, /brainfab pull --langfuse/);
-  const status = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'status', '--check');
-  assert.equal(status.status, 1, status.stdout);
-  assert.match(status.stdout, /brainfab pull --langfuse/);
+  assert.match(pulled.stdout, /retired: removed its registration from \.claude\/settings\.json, \.pi\/settings\.json, \.brainfab\/tracing\.json/);
+  for (const rel of ['.claude/settings.json', '.pi/settings.json']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(target, rel), 'utf8'), /bootstrap-claude|observability/, rel);
+  }
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(after.hooks.PostModelSwitch, undefined, 'an event only tracing filled goes with it');
+  assert.ok(after.hooks.PreToolUse.some(group => group.hooks.some(hook => /guard/.test(hook.command))), 'the branch guard stays');
+  assert.equal(fs.existsSync(path.join(target, '.brainfab', 'tracing.json')), false);
+  const status = run(cli, target, home, 'status', '--check');
+  assert.doesNotMatch(status.stdout, /Langfuse tracing/);
 });

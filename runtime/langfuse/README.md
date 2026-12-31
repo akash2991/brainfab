@@ -1,5 +1,7 @@
 # Brainfab development-session tracing
 
+**Retired (FAC-143).** Langfuse tracing of agent sessions is off: `brainfab pull` removes its registration and no longer accepts `--langfuse`. This runtime is kept only until its deletion (FAC-145); nothing below is current.
+
 First-party Pi extension and Claude command hooks. This is development-session telemetry, not instrumentation of an application's own AI requests.
 
 ## Privacy boundary

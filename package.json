@@ -1,6 +1,6 @@
 {
   "name": "brainfab",
-  "version": "8.3.0",
+  "version": "9.0.0",
   "license": "MIT",
   "repository": "git+https://github.com/akash2991/brainfab.git",
   "publishConfig": {
@@ -59,7 +59,7 @@
     "scripts/lib/legacy-names.js",
     "scripts/lib/persona-tools.js",
     "scripts/lib/skill-lint.js",
-    "scripts/lib/langfuse.js",
+    "scripts/lib/tracing-retired.js",
     "scripts/lib/native-settings.js",
     "scripts/lib/guard-install.js",
     "scripts/lib/telemetry-install.js",
@@ -67,9 +67,8 @@
   ],
   "scripts": {
     "build": "node scripts/build-brainfab.js",
-    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js scripts/langfuse-test.js scripts/langfuse-audit-test.js",
+    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js scripts/langfuse-audit-test.js",
     "test:langfuse-runtime": "node --test scripts/langfuse-runtime-*-test.js",
-    "audit:langfuse": "node scripts/langfuse-audit.js",
-    "test:langfuse-native": "node --test scripts/langfuse-native-test.js"
+    "audit:langfuse": "node scripts/langfuse-audit.js"
   }
 }
