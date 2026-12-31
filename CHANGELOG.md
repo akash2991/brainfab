@@ -2,6 +2,12 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 9.0.0 - 2026-12-31
+
+### Removed
+- FAC-143 — **Langfuse tracing of agent sessions is retired.** `brainfab pull` no longer accepts `--langfuse`, `--capture-mode` or `--worktree-bootstrap`; it refuses them and says so. Factory telemetry stays the record of what a session did. Langfuse used by a project's own application is unaffected, and so is data already in Langfuse.
+- FAC-143 — **Upgrade:** run `npx brainfab pull` once. It removes what an earlier `pull --langfuse` registered in the project, current and pre-7.0.0 spellings alike: the exact Claude hook commands in `.claude/settings.json`, the Pi extension or package entry in `.pi/settings.json`, any hook event only they filled, and `.brainfab/tracing.json`. Every other hook stays, and so does a `langfuse-observability` plugin entry set to `false`. Commit the result; a branch or worktree cut before that commit keeps its old hooks and marker, and keeps tracing, until it merges or rebases onto it. Sessions started before the pull keep their old hooks until restarted; those hooks find no marker and do nothing. `brainfab status --check` fails while the registration remains. If you ran `--worktree-bootstrap`, its user-level Pi package does nothing without the marker; remove it with `pi remove <its path>` (under `~/.cache/brainfab/bootstrap/`, or `~/.cache/agent-brain/bootstrap/` before 7.0.0). The tracing runtime under `.brainfab/observability/` is still installed and is removed in a later release. From this release, agent-session token use and cost are recorded nowhere by brainfab; what Langfuse already holds stays there. A Pi worktree with no marker of its own that traced through the user-level bootstrap `--worktree-bootstrap` installed follows its main checkout's marker, so it keeps tracing until the main checkout pulls too.
+- FAC-143 — `/brainfab`, `/brainfab-status`, `AGENTS.md` and the `herdr-fanout` skill no longer ask an agent to record tracing context or launch children through the tracing helper.
 ## 8.3.0 - 2026-12-31
 
 ### Added

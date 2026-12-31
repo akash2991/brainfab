@@ -104,17 +104,6 @@ function upgradeProjectSection(text) {
   }).join('');
 }
 
-// Langfuse tracing registered before 7.0.0 points at the old folder and the old user-level bootstrap. Only a pull
-// with --langfuse rewrites those registrations; until then nothing is traced.
-function legacyTracingRegistered(targetRoot) {
-  const needles = [LEGACY.claudeTracingHook, ...LEGACY.piObservabilityPackages, ...LEGACY.piObservabilityExtensions];
-  return ['.claude/settings.json', '.pi/settings.json'].some(rel => {
-    let text;
-    try { text = fs.readFileSync(path.join(targetRoot, rel), 'utf8'); } catch { return false; }
-    return needles.some(needle => text.includes(JSON.stringify(needle).slice(1, -1)));
-  });
-}
-
 // Harnesses without native hooks reach the guard through `<project>/.agent-brain/guard/bin` first on PATH, set in a shell
 // profile or harness config that a pull cannot see. After the move that folder is gone and git runs unguarded. Any
 // such entry that no longer exists is the failure itself, whichever checkout it names or however it is spelled (a
@@ -131,8 +120,6 @@ function legacyGuardOnPath(env = process.env) {
 }
 
 const guardPathNotice = entries => `PATH lists ${entries.join(', ')}, which no longer exists: a pull moved ${LEGACY_STATE_DIR}/ to ${STATE_DIR}/, so change it to ${STATE_DIR}/guard/bin wherever it is set (shell profile, .envrc, harness config), or git and gh run there without the branch guard.`;
-
-const TRACING_NOTICE = 'Langfuse tracing was registered before the rename and traces nothing until it is registered again: run `brainfab pull --langfuse` once on each machine that works on the project (it keeps the capture policy).';
 
 function upgradeTracing(marker) {
   if (!marker || typeof marker !== 'object' || marker.runtime === undefined) return marker;
@@ -249,7 +236,7 @@ function envValue(suffix, env = process.env, warn = message => process.stderr.wr
 }
 
 module.exports = {
-  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, guardPathNotice,
+  upgradeTelemetryCommand, upgradeProjectSection, LEGACY_PROJECT_LINES, legacyGuardOnPath, guardPathNotice,
   STATE_DIR, LEGACY_STATE_DIR, LEGACY, LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES, ORCHESTRATOR_RECORD,
   upgradeState, upgradeTracing, migrateProjectState, userPath, envValue, LEGACY_ENV_NAMES, legacyEnvWarnings,
 };

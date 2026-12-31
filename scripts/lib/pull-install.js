@@ -10,7 +10,8 @@ const { lstatIfPresent, isWithin, canonicalPath, validateManagedRelPath,
 const { nativePersona } = require('./persona-tools');
 const { planArtifactSyncSettings, applyArtifactSyncSettings } = require('./artifact-sync-settings');
 const { assertInitialSettings, projectSettingsScope } = require('./native-settings');
-const { migrateProjectState, upgradeState, LEGACY_STATE_DIR, upgradeProjectSection, legacyTracingRegistered, TRACING_NOTICE, legacyGuardOnPath, guardPathNotice } = require('./legacy-names');
+const { tracingRegistered, TRACING_NOTICE } = require('./tracing-retired');
+const { migrateProjectState, upgradeState, LEGACY_STATE_DIR, upgradeProjectSection, legacyGuardOnPath, guardPathNotice } = require('./legacy-names');
 const { parseVersion, readBrainfabVersion, sectionsBetween, formatSections, describeDrift } = require('./brainfab-version');
 
 const STATE_DIR = '.brainfab';
@@ -656,8 +657,8 @@ function installStatus(options = {}) {
   if (restorable.length) lines.push(`\nmissing since install (${repairFirst || 'a pull restores these'}):\n${restorable.map(p => `  ${p}`).join('\n')}`);
   if (registryRecovery) lines.push(`\nThe telemetry registry does not match recorded install state. ${registryRecovery}`);
   if (migration.action === 'db-pending') lines.push(`\n${migration.message}`);
-  // FAC-102: tracing registered before the rename is off until a pull with --langfuse; --check fails until then.
-  const tracingPending = legacyTracingRegistered(targetRoot);
+  // FAC-143: Langfuse tracing of agent sessions is retired; --check fails until a pull removes its registration.
+  const tracingPending = tracingRegistered(targetRoot);
   if (tracingPending) lines.push(TRACING_NOTICE);
   const staleGuardPath = legacyGuardOnPath();
   const guardPathPending = staleGuardPath.length > 0;

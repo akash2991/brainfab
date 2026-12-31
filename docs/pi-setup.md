@@ -24,17 +24,9 @@ Review the installed resources before granting project trust. Start a new pi ses
 
 pi-herdr-agents tells the model to name each child `<task>-<role>[-n]` from a fixed list of roles. Brainfab's naming rule, `development-setup` DS2, takes precedence. Pi's subagent name is free text, so the name is passed as given.
 
-## Automatic Langfuse tracing
+## Langfuse tracing (retired)
 
-Opt in when importing brainfab into each consuming repository:
-
-```bash
-npx --yes --package=github:akash2991/brainfab#main brainfab pull --langfuse
-```
-
-This registers a first-party Pi extension and Claude Code hooks for Langfuse tracing. It requires both CLIs, the pinned SDK dependencies installed by the flag, per-developer credentials, and project approval. Without the flag, a pull does not opt into Langfuse export. It still registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. Pi factory telemetry supports plain Node.js 22+ and skips recording on standalone/Bun Pi. The onboarding Node writer probe does not verify native Pi delivery. See the telemetry guide for the store path and `BRAINFAB_TELEMETRY=off`.
-
-See [Langfuse setup](langfuse-setup.md) for the single shared installation contract, credential configuration, privacy/disable controls, verification, and upstream limitations. Pi's private credential file is not automatically shared with Claude.
+Langfuse tracing of Pi sessions is retired; a pull removes its registration ([pull installation](pull-install.md)). A pull registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. Pi factory telemetry supports plain Node.js 22+ and skips recording on standalone/Bun Pi. The onboarding Node writer probe does not verify native Pi delivery. See the telemetry guide for the store path and `BRAINFAB_TELEMETRY=off`.
 
 ## MCP
 

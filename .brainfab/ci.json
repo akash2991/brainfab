@@ -48,7 +48,7 @@
     },
     {
       "name": "tracing tests",
-      "run": "set -e; npm ci --prefix runtime/langfuse --ignore-scripts --no-audit --no-fund --legacy-peer-deps; node --test scripts/langfuse-test.js scripts/langfuse-audit-test.js scripts/langfuse-runtime-*-test.js"
+      "run": "set -e; npm ci --prefix runtime/langfuse --ignore-scripts --no-audit --no-fund --legacy-peer-deps; node --test scripts/langfuse-audit-test.js scripts/langfuse-runtime-*-test.js"
     },
     {
       "name": "validate-versions",

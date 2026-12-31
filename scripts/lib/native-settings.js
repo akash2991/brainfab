@@ -1,7 +1,7 @@
 'use strict';
 
 // Reading and writing a project's native harness settings (.claude/settings.json, .pi/settings.json), shared by the
-// Langfuse opt-in, branch guard, and factory telemetry. A settings file must be a regular file containing a JSON
+// retired-tracing removal, branch guard, and factory telemetry. A settings file must be a regular file containing a JSON
 // object; it is replaced atomically, keeping its mode.
 
 const fs = require('node:fs');

@@ -350,6 +350,75 @@ test('dry-run is nonmutating', () => {
   assert.ok(!fs.existsSync(path.join(target, '.brainfab')));
 });
 
+// FAC-143: Langfuse tracing of agent sessions is retired. A pull removes exactly what `pull --langfuse` wrote.
+test('pull removes registered Langfuse tracing and keeps everything else; dry-run and the old flags change nothing', () => {
+  const home = tmpDir('home');
+  const target = tmpDir('tracing-retired');
+  assert.equal(runCli(['pull', '--target', target], { home }).status, 0);
+  const claudeFile = path.join(target, '.claude', 'settings.json');
+  const piFile = path.join(target, '.pi', 'settings.json');
+  const tracing = 'node "$HOME/.cache/brainfab/bootstrap/bootstrap-claude.cjs"';
+  const own = { type: 'command', command: 'echo project-own' };
+  const claude = readJson(claudeFile);
+  claude.hooks.Stop = [...(claude.hooks.Stop || []), { hooks: [{ type: 'command', command: tracing, timeout: 8 }, own] }];
+  claude.hooks.PreToolUse = [{ matcher: '^(?:Agent|Task|Skill)$', hooks: [{ type: 'command', command: tracing, timeout: 8 }] }, ...claude.hooks.PreToolUse];
+  claude.hooks.PostModelSwitch = [{ hooks: [{ type: 'command', command: tracing, timeout: 8 }] }];
+  claude.hooks.Notification = [{ hooks: [{ type: 'command', command: tracing.replace('bootstrap-claude', 'bootstrap-claude-copy') }] }];
+  claude.enabledPlugins = { 'langfuse-observability@langfuse-observability': false };
+  fs.writeFileSync(claudeFile, JSON.stringify(claude, null, 2));
+  const pi = readJson(piFile);
+  pi.extensions = ['../.brainfab/observability/pi.js', ...pi.extensions, './my-extension.js'];
+  pi.packages = ['../.brainfab/observability', 'npm:other'];
+  fs.writeFileSync(piFile, JSON.stringify(pi, null, 2));
+  fs.writeFileSync(path.join(target, '.brainfab', 'tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only', runtime: '.brainfab/observability' }));
+  const snapshot = () => [claudeFile, piFile, path.join(target, '.brainfab', 'tracing.json')].map(file => fs.readFileSync(file, 'utf8'));
+  const before = snapshot();
+
+  const status = runCli(['status', '--target', target, '--check'], { home });
+  assert.equal(status.status, 1, status.stdout);
+  assert.match(status.stdout, /Langfuse tracing of agent sessions is retired and is still registered here: run `brainfab pull`/);
+  for (const flag of ['--langfuse', '--capture-mode', '--worktree-bootstrap']) {
+    const refused = runCli(['pull', '--target', target, flag], { home });
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, new RegExp(`${flag} was removed: Langfuse tracing of agent sessions is retired`));
+  }
+  const dry = runCli(['pull', '--target', target, '--dry-run'], { home });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /would remove its registration from \.claude\/settings\.json, \.pi\/settings\.json, \.brainfab\/tracing\.json/);
+  assert.deepEqual(snapshot(), before, 'neither the refused flags nor dry-run change a file');
+
+  const pulled = runCli(['pull', '--target', target], { home });
+  assert.equal(pulled.status, 0, pulled.stderr);
+  assert.match(pulled.stdout, /retired: removed its registration from \.claude\/settings\.json, \.pi\/settings\.json, \.brainfab\/tracing\.json/);
+  const after = readJson(claudeFile);
+  assert.doesNotMatch(JSON.stringify(after), /bootstrap-claude\.cjs/);
+  assert.deepEqual(after.hooks.Stop.at(-1), { hooks: [own] }, 'a project hook sharing the group stays');
+  assert.equal(after.hooks.PostModelSwitch, undefined, 'an event only tracing filled goes with it');
+  assert.match(JSON.stringify(after.hooks.Notification), /bootstrap-claude-copy/, 'only the exact command brainfab wrote is removed');
+  assert.deepEqual(after.enabledPlugins, claude.enabledPlugins, 'the official plugin stays off');
+  assert.ok(after.hooks.PreToolUse.some(group => group.hooks.some(hook => /guard/.test(hook.command))), 'the branch guard stays');
+  const afterPi = readJson(piFile);
+  assert.ok(!afterPi.extensions.includes('../.brainfab/observability/pi.js'));
+  assert.ok(afterPi.extensions.includes('./my-extension.js'));
+  assert.deepEqual(afterPi.packages, ['npm:other']);
+  assert.ok(!fs.existsSync(path.join(target, '.brainfab', 'tracing.json')));
+  const again = runCli(['pull', '--target', target], { home });
+  assert.equal(again.status, 0, again.stderr);
+  assert.doesNotMatch(again.stdout, /Langfuse tracing/, 'nothing left to remove');
+  assert.doesNotMatch(runCli(['status', '--target', target, '--check'], { home }).stdout, /Langfuse tracing/);
+});
+
+test('a .brainfab that is a file is refused in words before anything is written (FAC-143)', () => {
+  const target = tmpDir('brainfab-file');
+  fs.writeFileSync(path.join(target, '.brainfab'), 'not a folder\n');
+  for (const args of [['pull', '--target', target, '--dry-run'], ['pull', '--target', target]]) {
+    const res = runCli(args, { home: tmpDir('home') });
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /^\.brainfab is not a folder, so the retired tracing marker cannot be checked; move it aside and pull again\n$/);
+  }
+  assert.deepEqual(fs.readdirSync(target), ['.brainfab']);
+});
+
 test('ambiguous AGENTS.md refuses before partial writes', () => {
   const target = tmpDir('conflict');
   fs.writeFileSync(path.join(target, 'AGENTS.md'), 'local file\n');
