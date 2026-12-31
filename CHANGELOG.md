@@ -2,6 +2,11 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 8.1.2 - 2026-12-31
+
+### Fixed
+- FAC-27 — **`git-workflow-and-versioning` `merge-pr.js` deletes only a `<ticket>-<slug>` head after the merge (P5, P7).** Any other head (`develop`, `staging`, a default branch not named `main`) is kept on the remote and locally and reported; before, only `main` and `release/*` were kept, so merging a promotion PR deleted its long-lived branch.
+
 ## 8.1.1 - 2026-12-31
 
 ### Fixed

@@ -794,6 +794,14 @@ test('the reason names no grade but the declared one, in any form', () => {
   assert.match(mergeBlockers(view('Blast-radius: high — high traffic checkout path')).blockers.join(), /review required/, 'still routed to review');
 });
 
+test('merge-pr deletes only a <ticket>-<slug> head and keeps every other branch', () => {
+  const { keptHead } = require('../skills/git-workflow-and-versioning/scripts/merge-pr');
+  for (const name of ['ENG-1-x', 'ENG-12-login-form', 'FAC-27-keep-long-lived-heads']) assert.strictEqual(keptHead(name, {}), false, name);
+  for (const name of ['main', 'master', 'develop', 'staging', 'release/1.2', 'ENG-1', 'eng-1-x', 'fix/ENG-1-x', 'ENG-1-Login']) assert.strictEqual(keptHead(name, {}), true, name);
+  assert.strictEqual(keptHead('ENG-1-x', { LINEAR_TEAM: 'FAC' }), true, 'another team');
+  assert.strictEqual(keptHead('FAC-1-x', { LINEAR_TEAM: 'FAC' }), false);
+});
+
 test('merge-pr leaves a branch checked out in a worktree to its teardown, and still flags any other failed delete', () => {
   const { localBranchOutcome } = require('../skills/git-workflow-and-versioning/scripts/merge-pr');
   assert.strictEqual(localBranchOutcome("error: cannot delete branch 'ENG-1-x' used by worktree at '/w/ENG-1-x'"), 'worktree');
