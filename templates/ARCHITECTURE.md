@@ -1,6 +1,6 @@
 # Architecture
 
-The whole system on one page: the shape, the stack, the features, and how each surface is put together. Anyone with a relevant skill may edit it. Contracts are not written here: use the SDK to get the types. Updated when a service or surface is added, removed, or changes responsibility. A surface or service with more to say keeps its own `ARCHITECTURE.md` in its folder's `docs/`; this page links it and holds only what the whole project needs.
+The whole system on one page: the shape, the stack, the features, and how each surface is put together. Anyone with a relevant skill may edit it. Contracts are not written here: use the SDK to get the types. Updated when a service or surface is added, removed, or changes responsibility, and its Features table when a feature is added, ships, changes, or is dropped. A surface or service with more to say keeps its own `ARCHITECTURE.md` in its folder's `docs/`; this page links it and holds only what the whole project needs.
 
 ## Project structure
 
@@ -21,10 +21,10 @@ The whole system on one page: the shape, the stack, the features, and how each s
 
 ## Features
 
-One line each; detail in [PRD.md](PRD.md).
+The feature index: one row for every feature the product has or is building, kept by the product manager (`prd-writing`). State is planned, building, shipped, or dropped. Detail lives in [PRD.md](PRD.md) and `docs/design/<feature>/`, not here.
 
-| Feature | Services | PRD |
-|---|---|---|
+| Feature | For whom | State | Services | PRD | Design |
+|---|---|---|---|---|---|
 
 ## API reference
 

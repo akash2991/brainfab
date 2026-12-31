@@ -32,7 +32,7 @@ Fetch the skills for the activity at hand.
 | Recording a decision, or any other document | `adrs`, `documentation` |
 | Writing or debugging code | `development-setup`, `git-workflow-and-versioning`, `coding-standards`, `continuous-delivery`, `test-driven-development`, `incremental-implementation`; missing or changed technical design routes to `hld`/`lld` before implementation breakdown |
 | Debugging a failure | `debugging-and-error-recovery`, `development-setup` |
-| Instrumenting what you ship | `observability-and-instrumentation` |
+| Instrumenting what you ship, including the product and business metrics the ticket names | `observability-and-instrumentation` |
 | A security-sensitive surface | `security-and-hardening` |
 | A workflow that calls a model or agent, builds a multi-agent pipeline in product code or a script, or that an agent repeats across sessions or tickets | `deterministic-workflows`, `adrs` |
 | Replacing a flow that is in use | `deprecation-and-migration` |

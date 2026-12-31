@@ -33,7 +33,7 @@ Fetch the skills for the activity at hand. Backend concerns (APIs, database, sec
 | Recording a decision, or any other document | `adrs`, `documentation` |
 | Writing or debugging code | `development-setup`, `git-workflow-and-versioning`, `coding-standards`, `frontend-ui-engineering`, `continuous-delivery`, `test-driven-development`, `browser-testing-with-devtools`, `incremental-implementation`; missing or changed technical design routes to `hld`/`lld` before implementation breakdown |
 | Debugging a failure | `debugging-and-error-recovery`, `browser-testing-with-devtools`, `development-setup` |
-| Instrumenting what you ship | `observability-and-instrumentation` |
+| Instrumenting what you ship, including the product and business metrics the ticket names | `observability-and-instrumentation` |
 | Measured slowness | `performance-optimization`, `browser-testing-with-devtools` |
 | A workflow that calls a model or agent, builds a multi-agent pipeline in product code or a script, or that an agent repeats across sessions or tickets | `deterministic-workflows`, `adrs` |
 | Replacing a flow that is in use | `deprecation-and-migration` |

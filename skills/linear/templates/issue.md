@@ -14,6 +14,7 @@ Acceptance criteria:
 - [ ] <criterion>
 Scope class: MVP | MVP blocker | later
 Success target: <from the PRD, when it delivers a story>
+Metrics: <the product and business metrics the PM wants recorded: what is measured, the question it answers, the target, the breakdown; link the PRD section when there is one. A separate linked metrics issue only when they are work of their own (a dashboard, instrumentation across features). "none: <why>" when none make sense; never filler>
 Verification surface: <test, benchmark, command output, artifact, or source that proves it>
 Constraints: <what must not regress>
 Boundaries: <files, tools, data, repositories the agent may use>

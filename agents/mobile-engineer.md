@@ -37,7 +37,7 @@ Fetch the skills for the activity at hand. Backend concerns (APIs, database, sec
 | Writing or debugging code | `development-setup`, `git-workflow-and-versioning`, `coding-standards`, `frontend-ui-engineering`, `continuous-delivery`, `test-driven-development`, `incremental-implementation`; missing or changed technical design routes to `hld`/`lld` before implementation breakdown |
 | Building the Android or iOS app | `development-setup` |
 | Debugging a failure | `debugging-and-error-recovery`, `development-setup` |
-| Instrumenting what you ship | `observability-and-instrumentation` |
+| Instrumenting what you ship, including the product and business metrics the ticket names | `observability-and-instrumentation` |
 | A workflow that calls a model or agent, builds a multi-agent pipeline in product code or a script, or that an agent repeats across sessions or tickets | `deterministic-workflows`, `adrs` |
 | Replacing a flow that is in use | `deprecation-and-migration` |
 | Raising, updating, or merging a PR; cutting a release | `git-workflow-and-versioning`, `github`, `linear` |

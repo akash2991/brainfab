@@ -4,8 +4,8 @@ What each persona reads, and what it does not. Context is finite; every document
 
 | Persona | Always reads | When the task needs it | Does not read |
 |---|---|---|---|
-| `product-manager` | the ticket, `docs/PRD.md`, `docs/ARCHITECTURE.md` | `docs/DOMAIN.md` | HLD, LLD, the coding conventions, code |
-| an engineer | the ticket, the convention skills the task needs, the `docs/` and code of what the task scopes: the whole project, one service, or several | `docs/ARCHITECTURE.md` for how the pieces connect; the contract of a service it calls but does not own | code and internals the task does not need, the project PRD in full |
+| `product-manager` | the ticket, the project `docs/PRD.md`, the feature index (the Features table of `docs/ARCHITECTURE.md`) | a feature's own PRD, flows, and mockups (`docs/design/<feature>/`), and its open issues, when the work touches that feature; the rest of `docs/ARCHITECTURE.md` when the work changes which services a feature uses; `docs/DOMAIN.md` | HLD, LLD, code, and the coding conventions other than the git and environment rules it ships its own PR by |
+| an engineer | the ticket, including the product and business metrics it names, the convention skills the task needs, the `docs/` and code of what the task scopes: the whole project, one service, or several | `docs/ARCHITECTURE.md` for how the pieces connect; the PRD section the ticket links; the contract of a service it calls but does not own | code and internals the task does not need, the project PRD in full |
 | `scout` | whatever is inside the scope given | | anything outside it |
 | `researcher` | the question and its constraints | the project files that frame the question | the project's code and internals beyond that |
 | `code-reviewer` | the diff, the ticket, the design section it implements, the review framework in its persona | the contract a change moves | unrelated services |
