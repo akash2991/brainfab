@@ -1,0 +1,70 @@
+{
+  "ci": "off",
+  "reason": "The owner turned GitHub CI off on 2026-12-31 because GitHub billing is not set up yet (FAC-150). These checks are the steps of .github/workflows/checks.yml and the offline steps of test-plugin-install.yml, run by local-checks.js before every merge. Not run anywhere while CI is off: claude plugin validate and the plugin install test (they install the Claude Code CLI globally), and the macOS and Windows matrix. To switch CI back on, enable the workflows (gh workflow enable), then set \"ci\": \"on\" here in a PR; that PR is still judged by this file, so run local-checks.js on it as well as waiting for green CI.",
+  "checks": [
+    {
+      "name": "validate-skills",
+      "run": "node scripts/validate-skills.js"
+    },
+    {
+      "name": "validate-agents",
+      "run": "node scripts/validate-agents.js"
+    },
+    {
+      "name": "validate-reference-links",
+      "run": "node scripts/validate-reference-links.js"
+    },
+    {
+      "name": "validate-artifact-paths",
+      "run": "node scripts/validate-artifact-paths.js"
+    },
+    {
+      "name": "validate-commands",
+      "run": "node scripts/validate-commands.js"
+    },
+    {
+      "name": "validate-models",
+      "run": "node scripts/validate-models.js"
+    },
+    {
+      "name": "validate-names",
+      "run": "node scripts/validate-names.js"
+    },
+    {
+      "name": "version and changelog",
+      "run": "node scripts/validate-changelog.js --base origin/main"
+    },
+    {
+      "name": "flow map",
+      "run": "node scripts/build-flow-map.js --check"
+    },
+    {
+      "name": "evals",
+      "run": "node scripts/run-evals.js --min-rank1 95"
+    },
+    {
+      "name": "unit tests",
+      "run": "set -e; node --test scripts/lib/skill-lint-test.js; node --test console/test/*-test.js; node --test scripts/run-evals-test.js; node --test scripts/validate-reference-links-test.js; node --test scripts/validate-artifact-paths-test.js; node --test scripts/validate-commands-test.js; node --test scripts/validate-models-test.js; node --test scripts/validate-names-test.js scripts/legacy-names-test.js; node --test scripts/artifact-sync-test.js; node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js; node --test scripts/brainfab-version-test.js; node --test scripts/validate-agents-test.js; node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js scripts/ci-mode-test.js; node --test scripts/flow-map-test.js; node --test scripts/linear-status-test.js; node --test scripts/agent-env-test.js; node --test scripts/branch-guard-test.js; node --test scripts/telemetry-test.js; node --test scripts/orchestrator-test.js scripts/orchestrator-watch-test.js"
+    },
+    {
+      "name": "tracing tests",
+      "run": "set -e; npm ci --prefix runtime/langfuse --ignore-scripts --no-audit --no-fund --legacy-peer-deps; node --test scripts/langfuse-test.js scripts/langfuse-audit-test.js scripts/langfuse-runtime-*-test.js"
+    },
+    {
+      "name": "validate-versions",
+      "run": "node scripts/validate-versions.js"
+    },
+    {
+      "name": "plugin tests",
+      "run": "set -e; node --test scripts/validate-versions-test.js; node --test scripts/floor-guard-reference-test.js"
+    },
+    {
+      "name": "hook tests",
+      "run": "set -e; bash hooks/session-start-test.sh; bash hooks/sdd-cache-test.sh; bash hooks/simplify-ignore-test.sh"
+    },
+    {
+      "name": "build",
+      "run": "node scripts/build-brainfab.js"
+    }
+  ]
+}
