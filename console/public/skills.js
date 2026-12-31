@@ -26,8 +26,8 @@ function usageBreakdown(n) {
   return `${(n.usage || []).map(g=>`<div class="stage"><strong>${esc(g.ticket || 'Ticket unknown or ambiguous')}</strong> · ${g.runs} observed runs
     <div>Loaded / read (runs): ${list(g.loaded)}</div><div>Explicit invocation (runs): ${list(g.invoked)}</div><div>Tool calls: ${list(g.tools)}</div>
     ${g.unscoped?'<p>Some skill metadata lacked run IDs and was excluded.</p>':''}
-    ${g.loaded.some(([,count])=>count>1)?'<p>Repeated across runs. Inspect the trace for context; repetition alone does not show waste.</p>':''}</div>`).join('')}
-    ${n.work?.hookTools?.length?`<div class="stage">Local hooks · 7 days · session-wide tool events: ${list(n.work.hookTools)}. Not added to Langfuse counts.</div>`:''}` || '<p>No matched skill or tool evidence.</p>';
+    ${g.loaded.some(([,count])=>count>1)?'<p>Repeated across runs. Inspect the session for context; repetition alone does not show waste.</p>':''}</div>`).join('')}
+    ${n.work?.hookTools?.length?`<div class="stage">Local hooks · ${snap.factories[0]?.work?.windowDays || 14} days · session-wide tool events: ${list(n.work.hookTools)}.</div>`:''}` || '<p>No matched skill or tool evidence.</p>';
 }
 function skills(fs) {
   const workers=[];
@@ -38,7 +38,7 @@ function skills(fs) {
   const hasSkills=n=>n.usage?.some(g=>g.loaded.length||g.invoked.length);
   const score=n=>hasSkills(n)?3:n.tools?.length||n.work?.hookTools?.length?2:n.live?1:0;
   workers.sort((a,b)=>score(b.n)-score(a.n));
-  return `<p>Langfuse · 14 days · ${workers.filter(({n})=>hasSkills(n)).length} of ${workers.length} workers in the visible agent trees have named skill evidence. Ended roots are retained for 7 days. <a href="#/${esc(route().scope)}/sources">Source coverage</a></p>
-  <p class="note">A read is not an invocation. Skill counts measure distinct runs reporting each name, not repeated reads inside one run. TOOL observations count individual calls, not available tools. Tool availability and missing events are unknown. Local hooks are shown separately. Select a worker for lineage and the latest authorized trace.</p>
-  ${workers.map(({f,n})=>`<section class="delivery"><details ${hasSkills(n)?'open':''}><summary>${esc(f.name)} / ${esc(workerName(n))} · ${esc(n.status)} · ${esc(assignment(f,n))}</summary><div class="stage"><a href="${esc(agentHref(f.id,n))}">Inspect worker and trace →</a>${n.partial?' · Partial sample':''}</div>${usageBreakdown(n)}</details></section>`).join('')}`;
+  return `<p>Factory telemetry · 14 days · ${workers.filter(({n})=>hasSkills(n)).length} of ${workers.length} workers in the visible agent trees have named skill evidence. Ended roots are retained for 7 days. <a href="#/${esc(route().scope)}/sources">Source coverage</a></p>
+  <p class="note">A read is not an invocation. Skill counts measure distinct runs reporting each name, not repeated reads inside one run. Tool availability and missing events are unknown. Local hooks are shown separately. Select a worker for lineage and usage.</p>
+  ${workers.map(({f,n})=>`<section class="delivery"><details ${hasSkills(n)?'open':''}><summary>${esc(f.name)} / ${esc(workerName(n))} · ${esc(n.status)} · ${esc(assignment(f,n))}</summary><div class="stage"><a href="${esc(agentHref(f.id,n))}">Inspect worker →</a>${n.partial?' · Partial sample':''}</div>${usageBreakdown(n)}</details></section>`).join('')}`;
 }

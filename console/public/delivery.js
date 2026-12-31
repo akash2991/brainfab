@@ -25,7 +25,7 @@ function sources(fs) {
       Herdr: () => `${f.agents.length} attached agents · ${f.tabInventoryComplete ? 'tab inventory queried' : 'partial tab inventory'}`,
       Linear: () => `${t.stages.length} recently updated tickets in 7 days${t.partial?' (capped)':''} · ${t.stages.filter(i=>!i.dwell).length} incomplete histories excluded · ${t.openCount} open${t.openPartial?' (capped)':''} · latest update ${localTime(t.latestUpdate)}`,
       GitHub: () => `${p.sampled} PRs across all states${p.sampled===80?' (limit reached)':''} · latest sampled update ${localTime(p.latestUpdate)}`,
-      Langfuse: () => `${s.calls} generations in ${s.windowDays} days · ${s.unpriced} unpriced${s.truncated?' · observation limit reached':''} · latest generation ${localTime(s.lastSeen)}`,
+      Usage: () => `Session transcripts · ${s.calls} model calls in ${s.windowDays} days · ${s.unpriced} unpriced · latest call ${localTime(s.lastSeen)}`,
       Telemetry: () => `Local JSONL · ${w.sessions} matched sessions in ${w.windowDays} days · hook files ${w.installed?'present':'not found'}; hook execution and log completeness not guaranteed`,
       SQLite: () => o.present ? `Local orchestrator.db · ${o.sessions.length} sessions (limit 100) · latest activity ${localTime(o.sessions[0]?.last_active_at)}` : 'Local orchestrator.db not present',
     };

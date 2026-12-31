@@ -17,7 +17,7 @@ Node 22.5 or newer; no dependencies. Inside Sheprd, open it beside the terminals
 
 | Command | Does |
 |---|---|
-| `register <path> [--name N] [--repo owner/name] [--linear-team KEY] [--linear-key-from FILE] [--langfuse-project NAME] [--brainfab]` | adds or replaces a factory; what is not given is read from the checkout (GitHub repository from `origin`, Linear team from `.env`) |
+| `register <path> [--name N] [--repo owner/name] [--linear-team KEY] [--linear-key-from FILE] [--brainfab]` | adds or replaces a factory; what is not given is read from the checkout (GitHub repository from `origin`, Linear team from `.env`) |
 | `unregister <id\|path>` | removes it |
 | `list` | the registered factories |
 | `snapshot` | prints what the page shows, as JSON |
@@ -32,11 +32,11 @@ The registry is `~/.config/brainfab/console/factories.json` (`CONSOLE_HOME` move
 | Agents, their state, tab and persona | the Herdr daemon | `herdr agent list`, `herdr tab list`; an agent belongs to the factory whose checkout or worktree it runs in |
 | Pull requests, landed counts, open-to-merge time | GitHub | `gh pr list` |
 | Tickets by state, blocked, time in each state, the bottleneck | Linear | the GraphQL API, with `LINEAR_API_KEY` read from the factory's `.env` (or `--linear-key-from`) at collection time |
-| Cost, calls and tokens by day, model, persona and ticket | Langfuse | Observations API v2, credentials from `~/.config/brainfab/langfuse.json`; rows are split by the `projectName` brainfab's tracing stamps on them |
-| Sessions and routing decisions | the factory's `.brainfab/orchestrator.db` | `node:sqlite`, read-only |
+| Cost, calls and tokens by day, model, persona and ticket | each session's own transcript, for the sessions factory telemetry recorded | Claude Code's `~/.claude/projects/*/<session>.jsonl` and its subagents' files, Pi's `~/.pi/agent/sessions/*/*_<session>.jsonl`; only token counts and the model are read. Claude calls are priced from `lib/prices.json` (list prices), Pi's from its own recorded cost; a model without a price is counted as unpriced |
+| Sessions, routing decisions, and which session delegated which | the factory's `.brainfab/orchestrator.db` | `node:sqlite`, read-only |
 | Work: waits on a person, prompts, commits, pushes, PRs, test runs, failures, which agent started which | Factory telemetry, written by each harness's hooks (`runtime/telemetry/`) | `runtime/telemetry/read.cjs` over `~/.local/state/brainfab/telemetry/` |
 
-A source that fails is named at the foot of the page; its numbers show as `–`, never as zero. Spend is only what was traced: a factory without tracing shows none, and the page says which.
+A source that fails is named at the foot of the page; its numbers show as `–`, never as zero. Spend covers only sessions the telemetry hooks recorded: a factory without them shows none, and the page says which.
 
 **Needs you** is a reviewed owner-action list, not a review queue. A local `owner-actions.json` array beside `factories.json` records `factory`, `decision` (deduplication key within the factory), `ticket`, `url`, `updatedAt` (exact Linear revision) and `action` (the owner-only question or task). Include no private prompts, credentials or routine engineering work. Only still-blocked, matching ticket revisions appear; review changed evidence before renewing an entry. Missing, unreadable or unreviewed evidence produces no verified requests. The list is not an exhaustive detector of decisions.
 

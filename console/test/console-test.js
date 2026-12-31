@@ -51,19 +51,74 @@ test('time in state counts working states inside the window only', () => {
   assert.equal(Math.round(hours['In Review']), 6);
 });
 
-test('spend is split by project, with unpriced calls counted', () => {
-  const { summarize } = require('../lib/collect/langfuse');
-  const gen = (projectName, at, totalCost, extra = {}) => ({ startTime: iso(at), totalCost, totalUsage: 100, model: 'm', metadata: { projectName, ...extra } });
-  const out = summarize([
-    gen('a', now - HOUR, 2, { persona: 'scout', ticketId: 'A-1' }),
-    gen('a', now - 9 * 24 * HOUR, 3), gen('a', now - HOUR, null), gen('other', now, 50),
-  ], [{ id: 'fa', langfuseProject: 'a' }, { id: 'fb', langfuseProject: 'b' }], now);
-  assert.equal(out.fa.d7, 2);
-  assert.equal(out.fa.d14, 5);
-  assert.equal(out.fa.unpriced, 1);
-  assert.equal(out.fa.byPersona.scout.cost, 2);
-  assert.equal(out.fa.byTicket['A-1'].calls, 1);
-  assert.equal(out.fb.calls, 0);
+test('spend comes from session transcripts: deduped, priced, split by day, model, persona and ticket (FAC-144)', () => {
+  const { collect } = require('../lib/collect/spend');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'console-spend-'));
+  const env = { CLAUDE_CONFIG_DIR: path.join(home, 'claude'), PI_CODING_AGENT_DIR: path.join(home, 'pi') };
+  const claudeDir = path.join(env.CLAUDE_CONFIG_DIR, 'projects', '-p');
+  fs.mkdirSync(path.join(claudeDir, 'lead', 'subagents'), { recursive: true });
+  const msg = (id, at, model, usage) => JSON.stringify({ type: 'assistant', timestamp: iso(at), message: { id, model, usage, content: [{ type: 'text', text: 'SECRET' }] } });
+  const u = { input_tokens: 1000000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 1000000, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1000000 } };
+  // The same message twice (streaming), one older than the window, one from an unknown model.
+  fs.writeFileSync(path.join(claudeDir, 'lead.jsonl'), [msg('m1', now - HOUR, 'claude-opus-5-5', u), msg('m1', now - HOUR + 900, 'claude-opus-5-5', u),
+    msg('m0', now - 20 * 24 * HOUR, 'claude-opus-5-5', u), msg('m2', now - 2 * HOUR, 'mystery-1', u), 'not json'].join('\n') + '\n');
+  fs.writeFileSync(path.join(claudeDir, 'lead', 'subagents', 'agent-x.jsonl'), msg('s1', now - 3 * 24 * HOUR, 'claude-haiku-5-5', { input_tokens: 200000, output_tokens: 0 }) + '\n');
+  const piDir = path.join(env.PI_CODING_AGENT_DIR, 'sessions', '--p--');
+  fs.mkdirSync(piDir, { recursive: true });
+  const piId = '01a2c7d2-7158-7719-a0a4-85b3d57e5994';
+  const piLine = { type: 'message', id: 'e1', timestamp: iso(now - 9 * 24 * HOUR), message: { role: 'assistant', model: 'gpt-x', usage: { input: 10, output: 5, cacheRead: 1, cacheWrite: 0, cost: { total: 0.5 } } } };
+  fs.writeFileSync(path.join(piDir, `2026-11-11T00-00-00-000Z_${piId}.jsonl`), JSON.stringify(piLine) + '\n');
+  const work = { perFactory: { fa: [
+    { session: 'lead', harness: 'claude', persona: 'scout', ticket: 'A-1', model: 'claude-opus-5-5', turns: 3, start: now - 4 * 24 * HOUR, end: now - HOUR, skills: ['linear'] },
+    { session: piId, harness: 'pi', persona: null, ticket: 'A-2', start: now - 9 * 24 * HOUR, end: now - 9 * 24 * HOUR },
+    { session: 'quiet', harness: 'claude', start: now - HOUR, end: now - HOUR },
+  ] } };
+  const out = collect([{ id: 'fa' }], work, now, { env, parents: new Map([[piId, 'lead']]) });
+  const s = out.perFactory.fa;
+  // Opus 5.5: 1M input at $4 + 1M one-hour cache writes at $8; Haiku 5.5 over 100k prompt tokens: 0.2M at $0.50.
+  assert.equal(s.d7, 12 + 0.1);
+  assert.equal(s.d14, 12 + 0.1 + 0.5);
+  assert.equal(s.calls, 4);
+  assert.equal(s.unpriced, 1, 'an unknown model is unpriced, never free');
+  assert.equal(s.byPersona.scout.calls, 3);
+  assert.equal(s.byTicket['A-2'].cost, 0.5);
+  assert.equal(s.byModel['claude-opus-5-5'].tokens, 2000000);
+  const lead = out.sessions.find(n => n.session === 'lead'), pi = out.sessions.find(n => n.session === piId);
+  assert.equal(lead.calls, 3);
+  assert.equal(lead.input, 1000000 + 1000000 + 200000);
+  assert.deepEqual(lead.usage[0].invoked, [['linear', 1]]);
+  assert.equal(pi.parent, 'lead', 'the orchestrator delegation is the parent link');
+  const quiet = out.sessions.find(n => n.session === 'quiet');
+  assert.deepEqual([quiet.calls, quiet.input, quiet.output, quiet.cacheRead, quiet.cacheWrite, quiet.cost], [null, null, null, null, null, null], 'no transcript is not zero use');
+  assert.equal(quiet.status, 'quiet', 'a session telemetry has not seen end is not shown as ended');
+  assert.doesNotMatch(JSON.stringify(out), /SECRET/, 'no content is read into the snapshot');
+  // Appending reads only the new bytes and keeps the earlier rows.
+  fs.appendFileSync(path.join(claudeDir, 'lead.jsonl'), msg('m3', now - HOUR, 'claude-opus-5-5', { input_tokens: 1000000, output_tokens: 0 }) + '\n');
+  assert.equal(collect([{ id: 'fa' }], work, now, { env }).perFactory.fa.calls, 5);
+  // A session resumed under a new id copies the earlier responses into its own file: they count once.
+  fs.writeFileSync(path.join(claudeDir, 'resumed.jsonl'), [msg('m1', now - HOUR, 'claude-opus-5-5', u), msg('r1', now - HOUR, 'claude-opus-5-5', u)].join('\n') + '\n');
+  // Telemetry lists the newest session first; the copied response still stays with the session that made it.
+  const both = { perFactory: { fa: [{ session: 'resumed', harness: 'claude', start: now - HOUR, end: now - HOUR }, ...work.perFactory.fa] } };
+  const again = collect([{ id: 'fa' }], both, now + 6000, { env });   // past the 5 s file listing
+  assert.equal(again.perFactory.fa.calls, 6);
+  assert.equal(again.sessions.find(n => n.session === 'resumed').calls, 1);
+  // Pi's short entry ids repeat across unrelated sessions: a different response with the same id still counts.
+  const piTwo = '02b3d8e3-8269-4820-b1b5-96c4e68f6aa5';
+  fs.writeFileSync(path.join(piDir, `2026-11-19T00-00-00-000Z_${piTwo}.jsonl`), JSON.stringify({ ...piLine, timestamp: iso(now - 2 * HOUR) }) + '\n');
+  const pis = { perFactory: { fa: [...both.perFactory.fa, { session: piTwo, harness: 'pi', start: now - 2 * HOUR, end: now - 2 * HOUR }] } };
+  assert.equal(collect([{ id: 'fa' }], pis, now + 12000, { env }).perFactory.fa.calls, 7);
+});
+
+test('a Claude price applies to its own model, a dated snapshot and a context suffix, never to a newer version', () => {
+  const { claudeCost } = require('../lib/collect/transcripts');
+  const u = { input_tokens: 1e6, output_tokens: 0 };
+  assert.equal(claudeCost('claude-opus-5-5', u), 4);
+  assert.equal(claudeCost('claude-haiku-4-5-20251001', u), 1);
+  assert.equal(claudeCost('claude-opus-5-5[1m]', u), 4);
+  assert.equal(claudeCost('claude-opus-5', u), 5);
+  for (const model of ['claude-opus-5-7', 'claude-fable-5-3', 'claude-sonnet-5-7', 'gpt-x']) assert.equal(claudeCost(model, u), null, model);
+  assert.equal(claudeCost('claude-opus-5-5', { ...u, speed: 'fast' }), null, 'fast mode is unpriced');
+  assert.equal(claudeCost('claude-opus-5-5', { ...u, inference_geo: 'us' }), 4 * 1.1);
 });
 
 test('needs you never infers an owner action from a blocked agent, ticket or open PR', () => {
@@ -92,21 +147,15 @@ test('check rollups reduce to one word', () => {
   assert.equal(checks([{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }]), 'passing');
 });
 
-test('the agent tree hangs subagents under the session that started them', () => {
+test('the agent tree hangs a delegated session under the session that started it', () => {
   const { agentTree } = require('../lib/snapshot');
-  const { sessions } = require('../lib/collect/langfuse');
-  const agent = (nativeSessionId, startTime, extra = {}) => ({ startTime, endTime: startTime, metadata: { projectName: 'a', nativeSessionId, ...extra } });
-  const traced = sessions(
-    [agent('root', iso(now - 3 * HOUR)), agent('root', iso(now - 2 * HOUR)), agent('kid', iso(now - 2 * HOUR), { parentSessionId: 'root', agentName: 'general-purpose' }),
-      agent('old', iso(now - 30 * 24 * HOUR)), agent('elsewhere', iso(now), { projectName: 'zzz' })],
-    [{ totalCost: 2, metadata: { projectName: 'a', nativeSessionId: 'kid' } }, { totalCost: 1, metadata: { projectName: 'a', nativeSessionId: 'root' } }, { totalCost: 9, metadata: { projectName: 'other', nativeSessionId: 'root' } }],
-    [{ id: 'fa', langfuseProject: 'a' }]);
-  assert.equal(traced.find(t => t.session === 'root').turns, 2);
+  const node = (session, start, extra = {}) => ({ session, factory: 'fa', start: iso(start), end: iso(start), turns: 1, calls: 1, cost: 1, ...extra });
+  const traced = [node('root', now - 3 * HOUR), node('kid', now - 2 * HOUR, { parent: 'root', cost: 2 }), node('old', now - 30 * 24 * HOUR)];
   const tree = agentTree([{ session: 'root', pane: 'p1', status: 'working', label: 'tab', kind: 'claude' }, { session: 'untraced', pane: 'p2', status: 'idle' }], traced, now);
   assert.deepEqual(tree.map(n => n.session), ['root', 'untraced']);   // the month-old session is dropped
   const root = tree[0];
   assert.equal(root.live, true);
-  assert.equal(root.children[0].agentName, 'general-purpose');
+  assert.equal(root.children[0].session, 'kid');
   assert.equal(root.treeCost, 3);
   assert.equal(tree[1].traced, false);
 });

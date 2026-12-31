@@ -92,7 +92,7 @@ function treeNode(n, depth, last, factory) {
     <span class="grow"><a href="${esc(agentHref(factory,n))}"><b>${esc(name)}</b></a>${sub ? ` <span class="muted">${esc(sub)}</span>` : ''}${n.children.length ? ` <span class="tag">${n.children.length} subagent${n.children.length > 1 ? 's' : ''}</span>` : ''}</span>
     ${n.persona ? `<span class="tag">${esc(n.persona)}</span>` : ''}${n.ticket ? `<span class="tag">${esc(n.ticket)}</span>` : ''}
     <span class="col muted">${esc(n.model || n.harness || '')}${n.effort ? ' · ' + esc(n.effort) : ''}</span>
-    <span class="col r num">${n.turns == null ? '<span class="muted" title="This session sends no traces">untraced</span>' : n.turns + ' turn' + (n.turns === 1 ? '' : 's')}</span>
+    <span class="col r num">${n.turns == null ? '<span class="muted" title="Its telemetry recorded no turns">no turns</span>' : n.turns + ' turn' + (n.turns === 1 ? '' : 's')}</span>
     <span class="col r num">${n.cost == null ? '' : money(n.children.length ? n.treeCost : n.cost)}</span>
     <span class="col wide r muted num">${n.work ? workLine(n.work) : ''}</span>
     <span class="col r muted num">${n.live ? esc(n.status) : ago(n.end)}</span></div>
@@ -115,7 +115,7 @@ function employees(fs) {
   }
   return `<p>Herdr snapshot · ${localTime(snap.generatedAt)}. An attached tab can be idle. “Turn finished” does not mean the ticket is complete.</p>
     ${fs.map(f=>`<section class="delivery"><h3>${esc(f.name)}</h3>${roster(f)}
-      <details><summary>Session history &amp; trace details</summary><p class="note">Live trees and recently ended roots (7 days). These are session records, not unique people. Untraced means no matching trace in this snapshot.</p>
+      <details><summary>Session history &amp; usage details</summary><p class="note">Live trees and recently ended roots (7 days). These are session records, not unique people. "No turns" means telemetry recorded none for the session in this snapshot.</p>
       <div class="list tree">${f.tree.map(n=>treeNode(n,0,true,f.id)).join('') || '<div class="empty">No matching session history.</div>'}</div></details></section>`).join('')}`;
 }
 
@@ -123,7 +123,7 @@ const merge = (fs, pick) => { const out = {}; for (const f of fs) for (const [k,
 
 function breakdown(title, map) {
   const rows = Object.entries(map).sort((a, b) => b[1].cost - a[1].cost).slice(0, 12);
-  return `<div><h3>${title}</h3><div class="list"><table><tr><th></th><th class="r">Cost</th><th class="r">Calls</th><th class="r">Tokens</th></tr>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${money(v.cost)}</td><td class="r">${v.calls}</td><td class="r">${(v.tokens / 1e6).toFixed(1)}M</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No traced calls.</td></tr>'}</table></div></div>`;
+  return `<div><h3>${title}</h3><div class="list"><table><tr><th></th><th class="r">Cost</th><th class="r">Calls</th><th class="r">Tokens</th></tr>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${money(v.cost)}</td><td class="r">${v.calls}</td><td class="r">${(v.tokens / 1e6).toFixed(1)}M</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No model calls found.</td></tr>'}</table></div></div>`;
 }
 
 function spend(fs) {
@@ -134,7 +134,7 @@ function spend(fs) {
   const max = Math.max(1e-9, ...keys.map(k => (days[k] || {}).cost || 0));
   const landed = sum(fs, f => f.prs.ok && f.prs.merged7d.length), d7 = sum(ok, f => f.spend.d7);
   const untraced = fs.filter(f => f.spend.ok && !f.spend.calls).map(f => f.name);
-  const stale = ok.filter(f => f.spend.calls).map(f => `${f.name} last traced ${ago(f.spend.lastSeen)}`);
+  const stale = ok.filter(f => f.spend.calls).map(f => `${f.name} last call ${ago(f.spend.lastSeen)}`);
   return `
   <div class="cards">
     <div class="card"><label>Today</label><b>${money(sum(ok, f => f.spend.today))}</b></div>
@@ -142,11 +142,10 @@ function spend(fs) {
     <div class="card"><label>Last ${span} days</label><b>${money(sum(ok, f => f.spend.d14))}</b><span>${sum(ok, f => f.spend.calls)} model calls</span></div>
     <div class="card"><label>Cost per landed PR</label><b>${landed ? money(d7 / landed) : '–'}</b><span>7 days</span></div>
   </div>
-  <p class="note">From Langfuse traces, so this is only what was traced. ${untraced.length ? `No traces at all from: ${esc(untraced.join(', '))}. ` : ''}${esc(stale.join(' · '))}${sum(ok, f => f.spend.unpriced) ? ` · ${sum(ok, f => f.spend.unpriced)} calls have no price in Langfuse and count as $0.` : ''}</p>
+  <p class="note">Token counts from each session's own transcript, for the sessions factory telemetry recorded. Claude calls are priced at list price; Pi records its own cost; Codex sessions have no reader and are not counted. ${untraced.length ? `No model calls found for: ${esc(untraced.join(', '))}. ` : ''}${esc(stale.join(' · '))}${sum(ok, f => f.spend.unpriced) ? ` · ${sum(ok, f => f.spend.unpriced)} calls have no known price and count as $0.` : ''}</p>
   <h3>Per day</h3><div class="list"><div class="spark">${keys.map(k => `<i style="height:${((days[k] || {}).cost || 0) / max * 100}%" title="${k}: ${money((days[k] || {}).cost)}"></i>`).join('')}</div><div class="axis"><span>${keys[0]}</span><span>${keys[keys.length - 1]}</span></div></div>
   <div class="grid2">${breakdown('By model', merge(ok, f => f.spend.byModel))}${breakdown('By persona', merge(ok, f => f.spend.byPersona))}</div>
-  <div class="grid2">${breakdown('By ticket', merge(ok, f => f.spend.byTicket))}<div><h3>By factory</h3><div class="list"><table><tr><th></th><th class="r">7 days</th><th class="r">${span} days</th></tr>${ok.map(f => `<tr><td>${esc(f.name)}</td><td class="r">${money(f.spend.d7)}</td><td class="r">${money(f.spend.d14)}</td></tr>`).join('')}</table></div>
-  ${snap.langfuseUrl ? `<p class="note">${link(snap.langfuseUrl, 'Open Langfuse')} for traces, skills and per-session detail.</p>` : ''}</div></div>`;
+  <div class="grid2">${breakdown('By ticket', merge(ok, f => f.spend.byTicket))}<div><h3>By factory</h3><div class="list"><table><tr><th></th><th class="r">7 days</th><th class="r">${span} days</th></tr>${ok.map(f => `<tr><td>${esc(f.name)}</td><td class="r">${money(f.spend.d7)}</td><td class="r">${money(f.spend.d14)}</td></tr>`).join('')}</table></div></div></div>`;
 }
 
 function work(fs) {

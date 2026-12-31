@@ -8,7 +8,7 @@ const maintenance = require('./collect/maintenance');
 const herdr = require('./collect/herdr');
 const github = require('./collect/github');
 const linear = require('./collect/linear');
-const langfuse = require('./collect/langfuse');
+const spendSource = require('./collect/spend');
 const orchestrator = require('./collect/orchestrator');
 const telemetry = require('./collect/telemetry');
 
@@ -30,12 +30,12 @@ const under = (dir, roots) => roots.some(r => dir === r || dir.startsWith(r + pa
 // (persona, ticket, which session started which) and what the session did.
 function agentTree(agents, traced, now, days = 7, seen = []) {
   const nodes = new Map();
-  for (const t of traced) nodes.set(t.session, { ...t, live: false, status: 'ended', children: [] });
+  for (const t of traced) nodes.set(t.session, { ...t, live: false, status: t.status || 'ended', children: [] });
   for (const w of seen) {
     const n = nodes.get(w.session) || { session: w.session, turns: null, cost: null, calls: null, parent: null, live: false, status: w.ended ? 'ended' : 'quiet', children: [],
       start: new Date(w.start).toISOString(), end: new Date(w.end).toISOString() };
     nodes.set(w.session, { ...n, harness: n.harness || w.harness, model: n.model || w.model, persona: n.persona || w.persona, ticket: n.ticket || w.ticket,
-      parent: n.parent || w.parent || null, parentFrom: n.parent ? 'trace' : w.parentFrom, pane: w.pane, work: w });
+      parent: n.parent || w.parent || null, parentFrom: n.parent ? (n.parentFrom || 'orchestrator') : w.parentFrom, pane: w.pane, work: w });
   }
   for (const a of agents) {
     const key = a.session || a.pane;
@@ -77,7 +77,7 @@ function needsYou(f, reviewed = []) {
 async function build(now = Date.now()) {
   const factories = registry.load();
   const reviewed = decisions();
-  const [live, spend, work] = await Promise.all([source(() => herdr.collect()), source(() => langfuse.collect(factories, now)), source(async () => telemetry.collect(factories, now))]);
+  const [live, work] = await Promise.all([source(() => herdr.collect()), source(async () => telemetry.collect(factories, now, process.env, spendSource.WINDOW_DAYS))]);
   const out = await Promise.all(factories.map(async f => {
     const [roots, prs, tickets, orch, inventory] = await Promise.all([
       checkouts(f.root), source(() => github.collect(f, now)), source(() => linear.collect(f, now)), source(async () => orchestrator.collect(f, live.ok ? live : null)),
@@ -93,14 +93,22 @@ async function build(now = Date.now()) {
         agent.assignedAt = recorded.started_at;
       }
     }
+    // Which session delegated which, from the orchestrator record: the proven parent links.
+    const parents = new Map();
+    const byId = new Map((orch.sessions || []).map(s => [s.id, s]));
+    for (const s of orch.sessions || []) {
+      const from = byId.get(s.identity?.delegated_by);
+      if (s.native_session_id && from?.native_session_id) parents.set(s.native_session_id, from.native_session_id);
+    }
+    const spend = work.ok ? await source(async () => spendSource.collect([f], work, now, { parents })) : work;
     const fac = {
       id: f.id, name: maintenance.displayName(f), brainfab: f.brainfab, inventory, repo: f.repo, linearTeam: f.linearTeam, root: f.root,
       agents, prs, tickets, orchestrator: orch, tabInventoryComplete: live.inventoryComplete,
-      sourceChecks: Object.fromEntries(Object.entries({Herdr:live, GitHub:prs, Linear:tickets, Langfuse:spend, Telemetry:work, SQLite:orch}).map(([k,v]) => [k, {ok:v.ok, checked:v.checked}])),
+      sourceChecks: Object.fromEntries(Object.entries({Herdr:live, GitHub:prs, Linear:tickets, Telemetry:work, Usage:spend, SQLite:orch}).map(([k,v]) => [k, {ok:v.ok, checked:v.checked}])),
       tree: agentTree(agents, spend.ok ? spend.sessions.filter(t => t.factory === f.id) : [], now, 7, work.ok ? work.perFactory[f.id] : []),
       work: work.ok ? { ok: true, windowDays: work.windowDays, installed: work.installed[f.id], ...work.totals[f.id] } : work,
       spend: spend.ok ? { ok: true, windowDays: spend.windowDays, truncated: spend.truncated, ...spend.perFactory[f.id] } : spend,
-      sources: { herdr: live.ok ? null : live.error, github: prs.ok ? null : prs.error, linear: tickets.ok ? null : tickets.error, langfuse: spend.ok ? null : spend.error, telemetry: work.ok ? null : work.error },
+      sources: { herdr: live.ok ? null : live.error, github: prs.ok ? null : prs.error, linear: tickets.ok ? null : tickets.error, telemetry: work.ok ? null : work.error },
     };
     fac.needsYou = needsYou(fac, reviewed);
     return fac;
@@ -110,7 +118,6 @@ async function build(now = Date.now()) {
   return {
     generatedAt: new Date(now).toISOString(),
     registry: registry.file(),
-    langfuseUrl: spend.ok ? spend.baseUrl : null,
     factories: out,
     // Agents running outside every registered factory: visible, so nothing is silently dropped.
     unassignedAgents: live.ok ? live.agents.filter(a => !assigned.has(a.pane)) : [],
