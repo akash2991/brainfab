@@ -256,6 +256,13 @@ test('a pull records the version, installs the changelog beside the state, and l
   assert.throws(() => validateManagedRelPath('CHANGELOG.md', 'install path'), /outside managed brainfab layout/);
   assert.throws(() => validateManagedRelPath('CHANGELOG.md', 'state path'), /outside managed brainfab layout/);
   assert.throws(() => validateManagedRelPath('.brainfab/install-state.json', 'state path'), /reserved state path/);
+  // FAC-145: the retired tracing runtime is only ever a path an older state lists, so a pull can prune it.
+  assert.equal(validateManagedRelPath('.brainfab/observability/pi.js', 'state path'), '.brainfab/observability/pi.js');
+  for (const label of ['install path', 'build path', 'source path']) {
+    assert.throws(() => validateManagedRelPath('.brainfab/observability/pi.js', label), /reserved state path/, label);
+  }
+  for (const label of ['source path', 'build path']) assert.throws(() => validateManagedRelPath('runtime/langfuse/pi.js', label), /outside managed brainfab layout/, label);
+  assert.throws(() => validateManagedRelPath('.brainfab/observability/other.js', 'state path'), /reserved state path/);
 });
 
 test('an update names both versions and prints the changelog between them; dry-run records nothing', () => {

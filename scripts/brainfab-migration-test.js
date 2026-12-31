@@ -116,6 +116,8 @@ test('a 9.0.0 install loses .brainfab/observability and matches a fresh install'
   const installed = run(path.join(source, 'scripts', 'brainfab.js'), target, home, 'pull');
   assert.equal(installed.status, 0, installed.stderr);
   assert.ok(fs.existsSync(path.join(target, '.brainfab', 'observability', 'bootstrap-claude.cjs')));
+  // An edited copy is pruned too, as the changelog says.
+  fs.appendFileSync(path.join(target, '.brainfab', 'observability', 'pi.js'), '\n// a local edit\n');
   const upgraded = run(path.join(ROOT, 'scripts', 'brainfab.js'), target, home, 'pull');
   assert.equal(upgraded.status, 0, upgraded.stderr);
   assert.match(upgraded.stdout, /prune retired:[\s\S]*\.brainfab\/observability\/pi\.js/);
