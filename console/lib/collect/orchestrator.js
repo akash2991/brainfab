@@ -41,7 +41,9 @@ function collect(factory, live) {
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    const sessions = db.prepare(`SELECT id, title, status, harness, model, effort, persona, ticket,
+    // A record from before the native session id was kept still opens.
+    const native = db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'native_session_id') ? ' native_session_id,' : '';
+    const sessions = db.prepare(`SELECT id, title, status, harness, model, effort, persona, ticket,${native}
       started_at, last_active_at, resolved_at, compactions, launches, tab_id, pane_id, pending IS NOT NULL AND pending != '[]' AS held
       FROM sessions ORDER BY last_active_at DESC LIMIT 100`).all();
     const projections = history(db, sessions);

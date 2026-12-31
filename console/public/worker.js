@@ -87,18 +87,13 @@ function onShift(fs) {
     ${route().scope!=='all'?'<p class="note">This project only. <a href="#/all/home">Compare all registered factories →</a></p>':''}`;
 }
 function evidence(n) {
-  if (!n.trace && n.turns == null) return '<h3>Trace evidence</h3><p>No matching Langfuse agent observation in this snapshot. This is not a measurement of zero activity.</p>';
-  let trace = '';
-  if (n.trace && /^https?:\/\//i.test(snap.langfuseUrl)) {
-    const url = new URL(`/project/${encodeURIComponent(n.trace.project)}/traces/${encodeURIComponent(n.trace.id)}`,snap.langfuseUrl);
-    trace = link(url.href,'Open latest trace in Langfuse ↗');
-  }
-  const metrics = [['Input tokens',n.input],['Output tokens',n.output],['Cache read tokens',n.cacheRead],['Cache write tokens',n.cacheWrite],['Priced generations',n.priced == null ? null : money(n.priced)]];
+  if (n.calls == null) return '<h3>Usage</h3><p>No model calls found in this session\'s transcript in this snapshot. This is not a measurement of zero activity.</p>';
+  const metrics = [['Input tokens',n.input],['Output tokens',n.output],['Cache read tokens',n.cacheRead],['Cache write tokens',n.cacheWrite],['Model calls',n.calls],['Priced calls',n.priced == null ? null : money(n.priced)]];
   const calls = n.tools || [];
   const timed = calls.filter(c => Number.isFinite(c.ms)).sort((a,b) => a.ms-b.ms);
   const slow = timed.at(-1), p99 = timed[Math.ceil(timed.length*.99)-1];
   const time = ms => ms == null ? 'Not timed' : `${ms.toLocaleString()} ms`;
-  return `<h3>Trace evidence</h3>${trace}<p class="note">Langfuse · 14-day window · observed values only${n.partial ? ' · partial sample (page limit)' : ''}. Missing fields are not zero. Cache writes do not establish cache misses. No prompt text, tool arguments or results are loaded.</p>
+  return `<h3>Usage</h3><p class="note">Session transcript · 14-day window · observed values only. Missing fields are not zero. Cache writes do not establish cache misses. No prompt text, tool arguments or results are loaded.</p>
   <div class="cards">${metrics.map(([label,value]) => `<div class="card"><label>${label}</label><strong>${value?.toLocaleString() ?? 'Not reported'}</strong></div>`).join('')}</div>
-  <h3>Tool calls</h3>${!calls.length ? `<p>${n.tools ? 'No matching TOOL observations. Instrumentation coverage is unknown.' : 'Tool source unavailable.'}</p>` : `<p>${calls.length} observed · ${timed.length} timed${slow ? ` · p99 ${time(p99.ms)} (nearest rank) · Slowest: ${esc(slow.name)} — ${time(slow.ms)}` : ''}</p><details><summary>Inspect individual calls</summary>${calls.map(c => `<div class="row"><strong class="grow">${esc(c.name)}</strong><span>${esc(new Date(c.at).toLocaleString())}</span><span>${time(c.ms)}</span></div>`).join('')}</details>`}`;
+  <h3>Tool calls</h3>${!calls.length ? `<p>${n.work?.hookTools?.length ? 'Per-call timings are not recorded; the session\'s tool counts are under Skills.' : 'Tool source unavailable.'}</p>` : `<p>${calls.length} observed · ${timed.length} timed${slow ? ` · p99 ${time(p99.ms)} (nearest rank) · Slowest: ${esc(slow.name)} — ${time(slow.ms)}` : ''}</p><details><summary>Inspect individual calls</summary>${calls.map(c => `<div class="row"><strong class="grow">${esc(c.name)}</strong><span>${esc(new Date(c.at).toLocaleString())}</span><span>${time(c.ms)}</span></div>`).join('')}</details>`}`;
 }

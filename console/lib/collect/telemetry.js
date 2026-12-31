@@ -43,9 +43,9 @@ function totals(sessions) {
   return t;
 }
 
-function collect(factories, now = Date.now(), env = process.env) {
+function collect(factories, now = Date.now(), env = process.env, days = DAYS) {
   const { load, summarize } = reader();
-  const events = load({ days: DAYS, env, now });
+  const events = load({ days, env, now });
   const sessions = summarize(events).map(shape);
   const calls = new Map();
   for (const event of events) {
@@ -64,7 +64,7 @@ function collect(factories, now = Date.now(), env = process.env) {
   }
   // Whether a factory's main checkout carries the hooks at all: without them no event can arrive.
   const installed = Object.fromEntries(roots.map(([id, root]) => [id, ['.brainfab/telemetry', '.agent-brain/telemetry' /* migration (FAC-102): a factory on an earlier version */, 'runtime/telemetry'].some(dir => fs.existsSync(path.join(root, dir, 'collect.cjs')))]));
-  return { windowDays: DAYS, perFactory, installed, totals: Object.fromEntries(Object.entries(perFactory).map(([id, list]) => [id, totals(list)])) };
+  return { windowDays: days, perFactory, installed, totals: Object.fromEntries(Object.entries(perFactory).map(([id, list]) => [id, totals(list)])) };
 }
 
 module.exports = { collect, totals };

@@ -53,7 +53,6 @@ function register(root, opts = {}) {
     linearTeam: opts.linearTeam || envValue(path.join(root, '.env'), 'LINEAR_TEAM'),
     // Where the Linear key is read from at collection time. The key is never stored here.
     linearKeyFrom: path.resolve(opts.linearKeyFrom || path.join(root, '.env')),
-    langfuseProject: opts.langfuseProject || path.basename(root),
     brainfab: !!opts.brainfab,
   };
   const i = factories.findIndex(f => f.id === id || f.root === root);

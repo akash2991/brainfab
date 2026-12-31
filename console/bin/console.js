@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // The megafactory console.
-//   console register <path> [--name N] [--repo owner/name] [--linear-team KEY] [--linear-key-from FILE] [--langfuse-project NAME] [--brainfab]
+//   console register <path> [--name N] [--repo owner/name] [--linear-team KEY] [--linear-key-from FILE] [--brainfab]
 //   console unregister <id|path>
 //   console list
 //   console snapshot            print the snapshot as JSON
