@@ -33,7 +33,9 @@ Written with the `prd-writing` skill. From the user's point of view, no technolo
 
 ## Product flows
 
-<one flow per user goal, as the user experiences it; Mermaid where a picture helps>
+<one flow per user goal, as the user experiences it, in Mermaid, with the screen inventory and each screen's states (`user-flows`); or a link to `docs/design/<feature>/flows.md` when they outgrow this section>
+
+Mockups: <link to `docs/design/<feature>/` (`ui-mockups`), or why none are needed>
 
 ## Edge cases
 

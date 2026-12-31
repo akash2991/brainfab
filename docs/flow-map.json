@@ -537,6 +537,33 @@
       ]
     },
     {
+      "id": "product-design",
+      "name": "Design flows and mockups",
+      "area": "Planning and design",
+      "summary": "The product manager designs what the user sees on the design model: flows, screens and states, then mockups; engineers build to the chosen one.",
+      "steps": [
+        ["Run on the design entry in models.json, or hand the work to a session on it; stop and ask when it is unavailable", "judgment", null, null],
+        ["Draw one flow per user goal, the screen inventory, and every state", "judgment", null, null],
+        ["Open references and set the visual direction, reviewed against defaults", "judgment", null, null],
+        ["Build two or three divergent self-contained HTML mockups per key screen", "judgment", null, null],
+        ["Screenshot every variant, state and viewport; console clean", "judgment", null, null],
+        ["Choose one; commit it beside the PRD and link it from the stories", "judgment", null, "W3 W8"]
+      ]
+    },
+    {
+      "id": "product-triage",
+      "name": "Triage customer issues and feedback",
+      "area": "Planning and design",
+      "summary": "After launch the product manager triages what users report: a defect goes to the engineer as a bug, an experience problem back through the flows and mockups.",
+      "steps": [
+        ["Record the report verbatim in Triage; link duplicates", "judgment", null, "M2 M7"],
+        ["Reproduce it from the user's side against the agreed flow", "judgment", null, null],
+        ["Classify (defect, experience problem, request, how-to) and set the priority", "judgment", null, null],
+        ["Defect: file a bug for the engineer, no redesign; experience problem: update the flow or mockup, then hand the engineer an issue", "judgment", null, null],
+        ["Feedback batch: ranked themes with quotes, frequency and impact, each traced to issues", "judgment", null, null]
+      ]
+    },
+    {
       "id": "design-docs",
       "name": "Write HLD, LLD and ADRs",
       "area": "Planning and design",

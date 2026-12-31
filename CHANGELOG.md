@@ -2,6 +2,18 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 8.2.0 - 2026-12-31
+
+### Added
+- FAC-139 — Skill `user-flows`: one flow per user goal (entry points, decisions, failure paths, exits) as Mermaid, the screen inventory with every state per screen, and content ranges, in the PRD's Product flows section. Adapted from pbakaus/impeccable (Apache-2.0) and phuryn/pm-skills (MIT); attribution in its `notice.md`.
+- FAC-139 — Skill `ui-mockups`: a brief, references opened and measured, a visual direction reviewed against generic defaults, two or three divergent self-contained HTML mockups per key screen with every state, a critique, and one chosen mockup in `docs/design/<feature>/` linked from the PRD and the stories. Adapted from emilkowalski/skills (MIT), anthropics/skills and pbakaus/impeccable (Apache-2.0); attribution and licence texts in its `notice.md`.
+- FAC-139 — Skill `product-triage`: after launch, the product manager reproduces a customer issue or complaint from the user's side, classifies it (defect, experience problem, request, how-to), sets the priority, and routes it: a defect becomes a bug for the engineer with no redesign; an experience problem goes back through the flows and mockups first; a batch of feedback becomes ranked themes traced to issues. Adapted from anthropics/knowledge-work-plugins (Apache-2.0), attribution in its `notice.md`.
+- FAC-139 — `design` in `models.json`: the harness, model, and effort that flows, UI/UX, and mockups run on. An agent on another model hands design to a `product-manager` subagent or session on that entry; when it is unavailable, the agent stops and asks instead of designing on a smaller model (`AGENTS.md`, design work).
+
+### Changed
+- FAC-139 — Customer issues, flow and UX problems, UI/UX iteration on shipped features, and product feedback go to `product-manager` first, not to `web-engineer` or `mobile-engineer` (the persona table and the persona descriptions say so).
+- FAC-139 — `product-manager` now creates the product's user flows, UI/UX, and mockups, with the `user-flows`, `ui-mockups`, `product-triage`, `git-workflow-and-versioning`, `github`, and `development-setup` skills and the `github`, `shell`, `browser`, and `emulator` tools, and commits its PRD, flows, and mockups through its own PR; it still writes no production code or technical design. `web-engineer` and `mobile-engineer` build new or changed screens to the chosen mockup and send a missing or contradictory one back to the product manager; `frontend-ui-engineering`, `prd-writing`, `planning-and-task-breakdown` (a new screen's implementation issue waits for its mockup), and the Product flows section of `templates/PRD.md` point to the new skills.
+
 ## 8.1.2 - 2026-12-31
 
 ### Fixed

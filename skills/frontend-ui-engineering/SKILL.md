@@ -1,6 +1,6 @@
 ---
 name: frontend-ui-engineering
-description: Builds production-quality, accessible, responsive user-facing UIs. Use when building or modifying interfaces, screens, or dashboards, creating or refactoring reusable components, implementing layouts, meeting WCAG accessibility requirements, managing page or component state, or when the output needs to look and feel production-quality rather than AI-generated.
+description: Builds production-quality, accessible, responsive user-facing UIs in code, with tests. Use when building or modifying interfaces, screens, or dashboards in React or React Native, implementing a screen from an approved mockup, creating or refactoring reusable components, implementing layouts, meeting WCAG accessibility requirements such as keyboard navigation and focus management, managing page or component state, or when the output needs to look and feel production-quality rather than AI-generated.
 category: coding
 ---
 
@@ -118,7 +118,7 @@ Global store (Zustand, Redux)    → Complex client state shared app-wide
 
 ### Reference-led UI quality
 
-When the product needs a distinct visual direction, collect evidence before choosing a layout:
+When `product-manager` has a chosen mockup for the screen (`ui-mockups`, in `docs/design/<feature>/`), build to it: its layout, states, and words, in the product's own components and tokens; a contradiction with the contract or the platform goes back to the product manager. A new screen, a new flow, or a new visual direction without a mockup is the product manager's to design first (`ui-mockups`, on the `design` entry in `models.json`), never the engineer's. For a change inside existing patterns, collect evidence before choosing a layout:
 
 1. Search a trusted reference catalogue or use references supplied by the product team.
 2. Study two or three relevant screens. Record decisions about hierarchy, density, navigation, controls, responsive behavior, and interaction states.

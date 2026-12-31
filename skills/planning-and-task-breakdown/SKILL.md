@@ -41,6 +41,8 @@ Use `hld` for component boundaries and communication; `lld` for exact contracts,
 
 Reuse approved documents that already answer these questions; do not rewrite them for ceremony. Write or revise the applicable HLD/LLD sections and settle them (`documentation` W3) before deriving detailed implementation tickets, estimates, or cycle commitments. An approved HLD permits tickets for decisions it actually settles; API or schema details left open require the LLD first. A document with an open question, or awaiting a user review that was asked for, is not approved.
 
+The same gate holds for what the user sees: an implementation issue for a new or changed screen or flow is `blocked by` the issue that settles its flows and mockup (`user-flows`, `ui-mockups`, owned by `product-manager`); a change inside existing patterns needs none.
+
 Before that gate, high-level placeholders such as "Database schema needed" or "API work needed" are allowed in the backlog, explicitly **provisional, unestimated, blocked on design, and not executable**. Do not invent endpoint names, endpoint counts, exact scope, or delivery promises from these placeholders. Promote or split them after design review without creating duplicates.
 
 ### 3. Map dependencies from the reviewed design
@@ -174,6 +176,7 @@ Before implementation:
 
 - [ ] Scope is classified small/large, boundaries are clear, and the appropriate engineer owns the entire plan.
 - [ ] Missing technical design was handled by the first documentation ticket; applicable HLD/LLD sections are current and settled (`documentation` W3) before detailed implementation tickets.
+- [ ] Every new or changed screen's implementation issue is blocked by the issue that settles its flows and mockup.
 - [ ] Early placeholders are provisional and blocked; every executable issue has one definite goal, design basis, acceptance criteria, verification, owned paths, and dependencies.
 - [ ] Native Linear estimates use the team's configured scale, with capacity based on delivery evidence or an explicit assumption.
 - [ ] Every delivery cycle is a real Linear cycle with a working, usable outcome, verification, and a feasible dependency-ordered issue set.

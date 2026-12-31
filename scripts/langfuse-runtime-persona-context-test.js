@@ -16,10 +16,10 @@ function fixture(t) {
   fs.mkdirSync(path.join(cwd, '.brainfab/observability'), { recursive: true });
   fs.writeFileSync(path.join(cwd, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: true, captureMode: 'metadata-only' }));
   fs.writeFileSync(path.join(cwd, '.brainfab/observability/pi.js'), '// discovery sentinel; never executed');
-  const source = fs.readFileSync(path.join(__dirname, '../agents/product-manager.md'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../agents/researcher.md'), 'utf8');
   const piPersona = nativePersona(source, 'pi');
   fs.mkdirSync(path.join(cwd, '.pi/agents'), { recursive: true });
-  fs.writeFileSync(path.join(cwd, '.pi/agents/product-manager.md'), piPersona);
+  fs.writeFileSync(path.join(cwd, '.pi/agents/researcher.md'), piPersona);
   return { cwd, stateDir, source, piPersona };
 }
 function harness(f, flow) {
@@ -41,8 +41,8 @@ test('materialized shell-less Pi persona selects the actual context operation an
   const active = names.flatMap(name => h.registered.has(name) ? [h.registered.get(name)] : []);
   assert.equal(active.length, 1);
   assert.equal(active[0], h.controller.getContextTool());
-  const first = await active[0].execute('context', { persona: 'product-manager', ticketId: 'TEST-17' }, undefined, undefined, h.ctx);
-  assert.equal(first.details.persona, 'product-manager');
+  const first = await active[0].execute('context', { persona: 'researcher', ticketId: 'TEST-17' }, undefined, undefined, h.ctx);
+  assert.equal(first.details.persona, 'researcher');
   assert.equal(first.details.ticketId, 'TEST-17');
   const next = await active[0].execute('context', { ticketId: 'TEST-18' }, undefined, undefined, h.ctx);
   assert.equal(next.details.ticketId, 'TEST-18');
@@ -56,7 +56,7 @@ test('materialized context declaration still obeys native trust, explicit refusa
   const untouched = new Proxy({}, { get() { throw new Error('disabled operation must not touch capture state'); } });
   const h = harness(f, untouched);
   const tool = h.controller.getContextTool();
-  const invoke = ctx => tool.execute('context', { persona: 'product-manager', ticketId: 'TEST-17' }, undefined, undefined, ctx);
+  const invoke = ctx => tool.execute('context', { persona: 'researcher', ticketId: 'TEST-17' }, undefined, undefined, ctx);
   assert.equal((await invoke({ ...h.ctx, isProjectTrusted: () => false })).details, undefined);
   fs.writeFileSync(path.join(f.cwd, '.brainfab/tracing.json'), JSON.stringify({ schema: 1, enabled: false, captureMode: 'metadata-only' }));
   assert.equal((await invoke(h.ctx)).details, undefined);
@@ -71,16 +71,16 @@ test('shell-less Claude metadata distinguishes exact inherited, explicit new and
   const begin = extra => store.createRun({ cwd: f.cwd, harness: 'claude', nativeSessionId: crypto.randomUUID(), ...extra });
   assert.doesNotMatch(nativePersona(f.source, 'claude'), /^tools:.*\bBash\b/m);
   const parent = begin({ ticketId: 'TEST-17' });
-  const inherited = begin({ parent, persona: 'product-manager' });
+  const inherited = begin({ parent, persona: 'researcher' });
   assert.equal(inherited.parentSpanId, parent.rootSpanId);
   assert.equal(inherited.ticketId, 'TEST-17');
   assert.equal(inherited.ticketSource, 'explicit');
   assert.equal(store.getRun(inherited.runId).ticketId, 'TEST-17', 'no unavailable child operation silently establishes a different ticket');
-  const explicit = begin({ parent, persona: 'product-manager', ticketId: 'TEST-18' });
+  const explicit = begin({ parent, persona: 'researcher', ticketId: 'TEST-18' });
   assert.equal(explicit.ticketId, 'TEST-18', 'supported explicit launch metadata is distinct from inheritance');
   assert.equal(store.getRun(parent.runId).ticketId, 'TEST-17');
   const unknownParent = begin({});
-  const unknown = begin({ parent: unknownParent, persona: 'product-manager' });
+  const unknown = begin({ parent: unknownParent, persona: 'researcher' });
   assert.equal(unknown.ticketId, null);
   assert.equal(unknown.ticketSource, 'unknown');
 });

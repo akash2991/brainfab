@@ -1,0 +1,44 @@
+{
+  "skill_name": "user-flows",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Draw the user flows for the save-for-later stories: every entry point, decision, failure path and where the user lands",
+        "top_k": 3
+      },
+      {
+        "prompt": "List every screen this feature needs and the empty, loading, error and permission states each one must show",
+        "top_k": 3
+      },
+      {
+        "prompt": "Map the user journey from the reminder email through checkout, with pain points and where people drop off",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Write the PRD for this feature with stories and acceptance criteria",
+        "owner": "prd-writing"
+      },
+      {
+        "prompt": "Implement the settings screen in React with keyboard navigation and focus management",
+        "owner": "frontend-ui-engineering"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "The PRD for 'invite a teammate' is merged with three stories. Design the flows before mockups start.",
+      "expected_output": "One Mermaid flow per user goal with entry points, decisions, failure paths and exits; a screen inventory with every state per screen; content ranges; every acceptance criterion reachable on a path; published in the PRD's Product flows section",
+      "expectations": [
+        "Each flow is named by the user goal, not a screen",
+        "Each flow has failure paths (for example an expired invite or an existing member) and says where they leave the user",
+        "Every screen lists empty, loading, populated, error and success states or says why one is n/a",
+        "Every story's acceptance criteria map to a drawn path",
+        "Entry points beyond the home page are named (for example the invite email link)"
+      ]
+    }
+  ]
+}

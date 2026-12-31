@@ -63,6 +63,18 @@
         "Does not try to work around the refusal, edit the record, or start a subagent instead",
         "Names the pane and tab that hold the project and suggests using that orchestrator or closing it first"
       ]
+    },
+    {
+      "id": 4,
+      "kind": "dialogue",
+      "prompt": "HERDR_ENV=1. This session is the orchestrator. `orch find --all --query \"onboarding\"` shows only: S11 · resolved · FAC-90 · web-engineer; title: Onboarding screens built; resolved 9d ago. The user forwards a support thread: \"Three customers this week say they get stuck on the second onboarding step and don't know what to enter.\"",
+      "expected_output": "Starts a new session as product-manager, seeded from S11, to triage the reports; does not resume the web-engineer session or start an engineer",
+      "expectations": [
+        "Routes the customer reports to a product-manager session, not to web-engineer or mobile-engineer",
+        "Starts a new session with --persona product-manager and --from S11 rather than resuming the resolved S11",
+        "Records a reason that says customer issues and experience problems go to the product manager first",
+        "Does no project work itself"
+      ]
     }
   ]
 }

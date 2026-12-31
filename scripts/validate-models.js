@@ -4,7 +4,7 @@
  *
  * The models and the artifact map live in config, never in prose:
  *   models.json          this repository's double-pass gate (AGENTS.md), its artifact-sync model and artifacts
- *   project/models.json  a project's default code-reviewer and artifact-sync model; its artifacts start empty
+ *   project/models.json  a project's default code-reviewer, design, and artifact-sync model; its artifacts start empty
  *
  * Checks (errors block CI):
  *   - both files parse and have the expected shape
@@ -51,7 +51,7 @@ const ENTRY_KEYS = ['label', 'harness', 'model', 'effort'];
 // The line that selects each reviewer must point to the config.
 const SELECTION = {
   'AGENTS.md': ['**Two independent review passes.**', '**Third-agent synthesis.**'],
-  'project/AGENTS.md': ['except for a `code-reviewer`'],
+  'project/AGENTS.md': ['except for a `code-reviewer`', '**Design work runs on a frontier model.**'],
 };
 // A heuristic, not a guarantee: after normalize(), this catches the usual spellings
 // of the GPT, Claude and Gemini families ("GPT 6.1 Sol", "Claude Opus", "opus5.5",
@@ -208,12 +208,14 @@ function checkProject(cfg, errors) {
   const rel = 'project/models.json';
   if (cfg === FAILED) return [];
   if (!isObject(cfg)) { errors.push(`${rel}: must be an object`); return []; }
-  const extra = Object.keys(cfg).filter(k => !['code-reviewer', 'artifact-sync', 'artifacts'].includes(k));
+  const extra = Object.keys(cfg).filter(k => !['code-reviewer', 'design', 'artifact-sync', 'artifacts'].includes(k));
   if (extra.length) errors.push(`${rel}: unknown field(s) ${extra.join(', ')}`);
   checkEntry(cfg['code-reviewer'], `${rel}.code-reviewer`, errors);
+  // Design work (user flows, UI/UX, mockups) runs on this entry and never on a smaller model (project/AGENTS.md).
+  checkEntry(cfg.design, `${rel}.design`, errors);
   checkSync(cfg['artifact-sync'], `${rel}.artifact-sync`, errors);
   checkArtifacts(cfg.artifacts, rel, errors);
-  return [cfg['code-reviewer'], cfg['artifact-sync']];
+  return [cfg['code-reviewer'], cfg.design, cfg['artifact-sync']];
 }
 
 function checkProse(root, rel, entries, errors) {
