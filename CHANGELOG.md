@@ -14,6 +14,11 @@ Every version of brainfab a project can install, newest first. The version is `v
 - FAC-139 — Customer issues, flow and UX problems, UI/UX iteration on shipped features, and product feedback go to `product-manager` first, not to `web-engineer` or `mobile-engineer` (the persona table and the persona descriptions say so).
 - FAC-139 — `product-manager` now creates the product's user flows, UI/UX, and mockups, with the `user-flows`, `ui-mockups`, `product-triage`, `git-workflow-and-versioning`, `github`, and `development-setup` skills and the `github`, `shell`, `browser`, and `emulator` tools, and commits its PRD, flows, and mockups through its own PR; it still writes no production code or technical design. `web-engineer` and `mobile-engineer` build new or changed screens to the chosen mockup and send a missing or contradictory one back to the product manager; `frontend-ui-engineering`, `prd-writing`, `planning-and-task-breakdown` (a new screen's implementation issue waits for its mockup), and the Product flows section of `templates/PRD.md` point to the new skills.
 
+## 8.1.2 - 2026-12-31
+
+### Fixed
+- FAC-27 — **`git-workflow-and-versioning` `merge-pr.js` deletes only a `<ticket>-<slug>` head after the merge (P5, P7).** Any other head (`develop`, `staging`, a default branch not named `main`) is kept on the remote and locally and reported; before, only `main` and `release/*` were kept, so merging a promotion PR deleted its long-lived branch.
+
 ## 8.1.1 - 2026-12-31
 
 ### Fixed
