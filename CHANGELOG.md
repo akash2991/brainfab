@@ -2,6 +2,11 @@
 
 Every version of brainfab a project can install, newest first. The version is `version` in `package.json` and follows semver: major when a project must act, minor when something is added, patch for fixes and rewording. The rules are in the brainfab repository's `AGENTS.md`, under "Versioning and changelog".
 
+## 8.1.1 - 2026-12-31
+
+### Fixed
+- FAC-153 — **`linear`'s description names its rule that a ticket exists before any work starts and carries every user prompt verbatim (M1, M2)**, so a request like "make a ticket with my prompt verbatim before starting" routes to `linear`.
+
 ## 8.1.0 - 2026-12-31
 
 ### Added

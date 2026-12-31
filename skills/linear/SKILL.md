@@ -1,6 +1,6 @@
 ---
 name: linear
-description: "Operates Linear as the organisation's single tracker, in Linear's own vocabulary: projects divided into milestones made of issues, cycles, labels, estimates, relations, triage, templates, and the one workflow every issue follows from request to production; carries the issue rules M1–M7. Use when any persona creates, updates, reads, queries, or reassigns anything in Linear, files a bug or a review finding, posts a status or project update, records a skipped state, sets up a project's Linear team, or the user says \"make a ticket\", \"create a project\", or \"track this\"."
+description: "Operates Linear as the organisation's single tracker, in Linear's own vocabulary: projects divided into milestones made of issues, cycles, labels, estimates, relations, triage, templates, and the one workflow every issue follows from request to production; carries the issue rules M1–M7, including a ticket before any work starts with every user prompt on it verbatim. Use when any persona creates, updates, reads, queries, or reassigns anything in Linear, files a bug or a review finding, posts a status or project update, records a skipped state, sets up a project's Linear team, or the user says \"make a ticket\", \"create a project\", or \"track this\"."
 category: tools
 ---
 
