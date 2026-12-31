@@ -84,7 +84,8 @@ function read(file, now) {
   let c = cache.get(file);
   if (!c || stat.size < c.offset) c = { offset: 0, rest: '', decoder: new StringDecoder('utf8'), rows: [] };
   if (stat.size > c.offset) {
-    const fd = fs.openSync(file, 'r');
+    let fd;
+    try { fd = fs.openSync(file, 'r'); } catch { cache.delete(file); return []; }
     try {
       const buf = Buffer.alloc(Math.min(CHUNK, stat.size - c.offset));
       for (let n; c.offset < stat.size && (n = fs.readSync(fd, buf, 0, Math.min(buf.length, stat.size - c.offset), c.offset)) > 0;) {
@@ -99,6 +100,8 @@ function read(file, now) {
           if (r && Number.isFinite(r.at)) c.rows.push(r);
         }
       }
+    } catch {
+      // A read that fails part way keeps the rows read so far; the next refresh resumes at the offset.
     } finally { fs.closeSync(fd); }
   }
   c.used = now;

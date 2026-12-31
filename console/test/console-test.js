@@ -107,6 +107,25 @@ test('spend comes from session transcripts: deduped, priced, split by day, model
   fs.writeFileSync(path.join(piDir, `2026-11-19T00-00-00-000Z_${piTwo}.jsonl`), JSON.stringify({ ...piLine, timestamp: iso(now - 2 * HOUR) }) + '\n');
   const pis = { perFactory: { fa: [...both.perFactory.fa, { session: piTwo, harness: 'pi', start: now - 2 * HOUR, end: now - 2 * HOUR }] } };
   assert.equal(collect([{ id: 'fa' }], pis, now + 12000, { env }).perFactory.fa.calls, 7);
+  // A transcript that cannot be opened costs only its own rows, never the factory's spend.
+  const locked = path.join(claudeDir, 'locked.jsonl');
+  fs.writeFileSync(locked, msg('k1', now - HOUR, 'claude-opus-5-5', u) + '\n');
+  fs.chmodSync(locked, 0);
+  const withLocked = { perFactory: { fa: [...pis.perFactory.fa, { session: 'locked', harness: 'claude', start: now - HOUR, end: now - HOUR }] } };
+  const lockedOut = collect([{ id: 'fa' }], withLocked, now + 18000, { env });
+  fs.chmodSync(locked, 0o600);
+  assert.equal(lockedOut.perFactory.fa.calls, 7);
+  assert.equal(lockedOut.sessions.find(n => n.session === 'locked').calls, null);
+});
+
+test('a failed usage source is named on the page, unless telemetry already is (FAC-144)', () => {
+  const { sourceErrors } = require('../lib/snapshot');
+  const ok = { ok: true }, down = error => ({ ok: false, error });
+  const all = { live: ok, prs: ok, tickets: ok, work: ok };
+  assert.deepEqual(sourceErrors({ ...all, spend: ok }), { herdr: null, github: null, linear: null, telemetry: null, usage: null });
+  assert.equal(sourceErrors({ ...all, spend: down('EACCES') }).usage, 'EACCES');
+  const noTelemetry = sourceErrors({ ...all, work: down('no db'), spend: down('no db') });
+  assert.deepEqual([noTelemetry.telemetry, noTelemetry.usage], ['no db', null]);
 });
 
 test('a Claude price applies to its own model, a dated snapshot and a context suffix, never to a newer version', () => {

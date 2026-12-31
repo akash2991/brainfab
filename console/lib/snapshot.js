@@ -108,7 +108,7 @@ async function build(now = Date.now()) {
       tree: agentTree(agents, spend.ok ? spend.sessions.filter(t => t.factory === f.id) : [], now, 7, work.ok ? work.perFactory[f.id] : []),
       work: work.ok ? { ok: true, windowDays: work.windowDays, installed: work.installed[f.id], ...work.totals[f.id] } : work,
       spend: spend.ok ? { ok: true, windowDays: spend.windowDays, truncated: spend.truncated, ...spend.perFactory[f.id] } : spend,
-      sources: { herdr: live.ok ? null : live.error, github: prs.ok ? null : prs.error, linear: tickets.ok ? null : tickets.error, telemetry: work.ok ? null : work.error },
+      sources: sourceErrors({ live, prs, tickets, work, spend }),
     };
     fac.needsYou = needsYou(fac, reviewed);
     return fac;
@@ -134,4 +134,11 @@ async function build(now = Date.now()) {
   };
 }
 
-module.exports = { build, needsYou, agentTree };
+// The failed sources each page names, so a missing number is never read as zero. Usage without telemetry is
+// telemetry's failure, already named.
+function sourceErrors({ live, prs, tickets, work, spend }) {
+  return { herdr: live.ok ? null : live.error, github: prs.ok ? null : prs.error, linear: tickets.ok ? null : tickets.error,
+    telemetry: work.ok ? null : work.error, usage: spend.ok || !work.ok ? null : spend.error };
+}
+
+module.exports = { build, needsYou, agentTree, sourceErrors };
