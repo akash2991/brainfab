@@ -267,10 +267,11 @@ function main(argv) {
     if (a.own) console.error(`merge-pr: warning: that approval came from the author's account ${a.login}; the reviewer's independence is not authenticated (P17)`);
   }
   // The remote is resolved before the merge: if none points at this repository, nothing is merged and nothing is deleted.
-  // Long-lived branches and fork branches are never deleted here, so they need no remote.
-  const longLivedHead = view.headRefName === 'main' || view.headRefName.startsWith('release/');
+  // Kept heads and fork branches are never deleted here, so they need no remote.
+  const keptBranch = keptHead(view.headRefName);
+  if (keptBranch) console.log(`merge-pr: ${view.headRefName} is not a <ticket>-<slug> branch; it is kept on the remote and locally (P5, P16)`);
   let remote = null;
-  if (!view.isCrossRepository && !longLivedHead) {
+  if (!view.isCrossRepository && !keptBranch) {
     try { remote = remoteFor(repo); } catch (err) { console.error(`merge-pr: ${err.message}`); process.exit(1); }
   }
   // Merge only the head that was inspected: a push after the view fails the merge instead of merging unchecked code.
@@ -284,8 +285,7 @@ function main(argv) {
     process.exitCode = 1;
     return;
   }
-  // Long-lived branches are never deleted: main, the default branch, and release/* (P16).
-  if (!view.isCrossRepository && !longLivedHead) {
+  if (!view.isCrossRepository && !keptBranch) {
     let outcome;
     try { outcome = deleteRemoteBranch(view.headRefName, view.headRefOid, remote); } catch (err) {
       console.error(`merge-pr: ${err.message}; P7 is not complete: delete ${view.headRefName} on the remote by hand`);
@@ -305,7 +305,7 @@ function main(argv) {
   }
   // The local branch may be checked out in the agent's worktree (P6), whose teardown deletes it, or hold unpushed work:
   // report it, do not hide it.
-  if (!longLivedHead) {
+  if (!keptBranch) {
     try { git(['branch', '-d', view.headRefName]); } catch (err) {
       const text = String(err.stderr || err.message);
       const outcome = localBranchOutcome(text);
@@ -318,10 +318,16 @@ function main(argv) {
       }
     }
   }
-  console.log(`merged #${pr} with a merge commit; branch ${view.headRefName} ${view.isCrossRepository ? 'lives in the fork' : 'removed on the remote'}`);
+  console.log(`merged #${pr} with a merge commit; branch ${view.headRefName} ${view.isCrossRepository ? 'lives in the fork' : keptBranch ? 'kept' : 'removed on the remote'}`);
 }
 
 if (require.main === module) main(process.argv.slice(2));
+
+// Only a <ticket>-<slug> branch (P5) is deleted after its merge. Any other head (main, release/*, develop, staging, a
+// default branch under another name) is long-lived for some reason (P16) and is kept.
+function keptHead(name, env = process.env) {
+  return !new RegExp(`^${ticketSource(env)}-[a-z0-9]+(-[a-z0-9]+)*$`).test(name);
+}
 
 // The remote whose fetch and push URLs both name the repository merged into (a remote can fetch from one repository
 // and push to another). Compared case-insensitively, on github.com only (an SSH alias or GitHub Enterprise host is
@@ -414,4 +420,4 @@ function pendingTeardown(branch, cwd, mergedHead) {
   } catch { return null; }
 }
 
-module.exports = { ciState, baseFile, pendingTeardown, argvProblem, mergeBlockers, originRepo, isApproved, reviewState, parseVerdict, isPending, deleteRemoteBranch, remoteFor, localBranchOutcome, unwrappedEnv };
+module.exports = { keptHead, ciState, baseFile, pendingTeardown, argvProblem, mergeBlockers, originRepo, isApproved, reviewState, parseVerdict, isPending, deleteRemoteBranch, remoteFor, localBranchOutcome, unwrappedEnv };
