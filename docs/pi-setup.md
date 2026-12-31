@@ -26,7 +26,7 @@ pi-herdr-agents tells the model to name each child `<task>-<role>[-n]` from a fi
 
 ## Langfuse tracing (retired)
 
-Langfuse tracing of Pi sessions is retired; a pull removes its registration ([pull installation](pull-install.md)). A pull registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. Pi factory telemetry supports plain Node.js 22+ and skips recording on standalone/Bun Pi. The onboarding Node writer probe does not verify native Pi delivery. See the telemetry guide for the store path and `BRAINFAB_TELEMETRY=off`.
+Langfuse tracing of Pi sessions is retired; a pull removes its registration and, from 10.0.0, its runtime ([pull installation](pull-install.md)). A pull registers Pi and three other [factory telemetry adapters](../runtime/telemetry/README.md): subsequent delivered hook events record metadata locally. Pi factory telemetry supports plain Node.js 22+ and skips recording on standalone/Bun Pi. The onboarding Node writer probe does not verify native Pi delivery. See the telemetry guide for the store path and `BRAINFAB_TELEMETRY=off`.
 
 ## MCP
 

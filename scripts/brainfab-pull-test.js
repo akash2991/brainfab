@@ -96,7 +96,7 @@ test('fresh install uses full tool-local copies, state, idempotence, and no glob
     if (declared === undefined) assert.equal(toolsLine, null, `${file}: preserve the native default loadout, not a context-only restriction`);
     else {
       assert.ok(toolsLine, `${file}: installed Pi persona has a native tool allowlist`);
-      assert.equal(toolsLine[1].split(',').map(tool => tool.trim()).filter(tool => tool === 'brainfab_context').length, 1, `${file}: brainfab_context appears exactly once`);
+      assert.doesNotMatch(toolsLine[1], /brainfab_context/, `${file}: the retired tracing tool is not listed (FAC-145)`);
     }
   }
   assert.match(fs.readFileSync(path.join(target, '.claude/commands/brainfab.md'), 'utf8'), /\.claude\/skills\//);
@@ -445,7 +445,7 @@ test('brainfab files are replaced on first install and subsequent pulls without 
   assert.equal(fs.readFileSync(path.join(target, rel), 'utf8'), expected);
   assert.deepEqual(fs.readFileSync(path.join(target, '.env.example')), fs.readFileSync(path.join(ROOT, 'project/.env.example')));
   assert.equal(fs.readFileSync(path.join(target, '.env'), 'utf8'), 'PROJECT_PRIVATE=untouched\n');
-  assert.deepEqual(fs.readdirSync(path.join(target, '.brainfab')).sort(), ['CHANGELOG.md', 'guard', 'install-state.json', 'observability', 'telemetry']);
+  assert.deepEqual(fs.readdirSync(path.join(target, '.brainfab')).sort(), ['CHANGELOG.md', 'guard', 'install-state.json', 'telemetry']);
 });
 
 test('updates and retired file pruning ignore local edits to brainfab-owned files', () => {
@@ -815,7 +815,8 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   assert.match(gemini, /^Skills \(load each as the work needs it with activate_skill\): brownfield-adoption, /m);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^skills:/m, 'pi-herdr-agents would send /skill: for each at launch');
 
-  assert.match(nativePersona(scout, 'pi'), /^tools: read, grep, find, ls, bash, mcp, codemode, mcp__linear__extract_images, .*mcp__linear__get_issue, .*brainfab_context$/m);
+  assert.match(nativePersona(scout, 'pi'), /^tools: read, grep, find, ls, bash, mcp, codemode, mcp__linear__extract_images, .*mcp__linear__get_issue/m);
+  assert.doesNotMatch(nativePersona(scout, 'pi'), /brainfab_context/, 'the retired tracing tool is not listed (FAC-145)');
   assert.doesNotMatch(nativePersona(scout, 'pi'), /mcp__linear__\*|tool_search|save_issue/);
   assert.doesNotMatch(nativePersona(scout, 'pi'), /^tools:.*\b(edit|write)\b/m, 'Pi read-only persona gains no application write permission');
   assert.deepEqual(nativeTools('linear', 'claude'), ['Read', 'Glob', 'Grep', 'Skill', 'Edit', 'Write', 'mcp__linear']);
@@ -834,28 +835,15 @@ test('native persona copies carry harness tool names; the labels stay in the sou
   const productManager = fs.readFileSync(path.join(ROOT, 'agents/product-manager.md'), 'utf8');
   const claudeProductManager = nativePersona(productManager, 'claude');
   assert.match(claudeProductManager, /^tools:.*\bBash\b/m, 'Claude product-manager has a shell to render and screenshot its mockups (FAC-139)');
-  assert.doesNotMatch(claudeProductManager, /brainfab_context/, 'the Pi extension tool is not inserted into Claude');
   for (const file of fs.readdirSync(path.join(ROOT, 'agents')).filter(file => file.endsWith('.md'))) {
     const source = fs.readFileSync(path.join(ROOT, 'agents', file), 'utf8');
-    for (const harness of ['claude', 'gemini']) assert.doesNotMatch(nativePersona(source, harness), /brainfab_context/, `${file}: no unknown Pi tool in ${harness}`);
+    for (const harness of ['claude', 'gemini', 'pi']) assert.doesNotMatch(nativePersona(source, harness), /brainfab_context/, `${file}: no retired tracing tool in ${harness}`);
     const pi = nativePersona(source, 'pi');
     const line = pi.match(/^tools: (.*)$/m);
     const declared = parseFrontmatter(source).tools;
     if (declared === undefined) {
       assert.equal(line, null, `${file}: preserve unrestricted native defaults`);
       assert.equal(pi, source);
-    } else {
-      const tools = line[1].split(',').map(tool => tool.trim());
-      assert.equal(tools.filter(tool => tool === 'brainfab_context').length, 1, `${file}: one Pi bookkeeping tool`);
-    }
-    // Synthetic loadout contract mirrors Pi's registered-name intersection;
-    // this is not claimed as execution of the installed native SDK.
-    for (const tracingRegistered of [true, false]) {
-      const registered = ['read', 'bash', 'edit', 'write', ...(tracingRegistered ? ['brainfab_context'] : [])];
-      const requested = line ? line[1].split(',').map(tool => tool.trim()) : registered;
-      const active = requested.filter(tool => registered.includes(tool));
-      assert.equal(active.includes('brainfab_context'), tracingRegistered, `${file}: bookkeeping follows registration without enabling telemetry`);
-      if (!line) assert.deepEqual(active, registered, `${file}: default application tools are not removed`);
     }
   }
 

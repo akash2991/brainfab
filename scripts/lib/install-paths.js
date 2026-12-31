@@ -3,7 +3,9 @@
 const fs = require('fs');
 const path = require('path');
 const { LEGACY_COMMAND_FILES, LEGACY_INSTALLED_FILES } = require('./legacy-names');
-const RUNTIME_FILES = new Set(['bootstrap-claude.cjs', 'bootstrap.js', 'brainfab-trace.cjs', 'claude-hook.cjs',
+// The retired Langfuse tracing runtime (FAC-143, deleted in FAC-145): an older install's state lists these under
+// .brainfab/observability, so they stay valid state paths for a pull to prune. Nothing installs them any more.
+const RETIRED_TRACING_FILES = new Set(['bootstrap-claude.cjs', 'bootstrap.js', 'brainfab-trace.cjs', 'claude-hook.cjs',
   'claude.cjs', 'context-cli.cjs', 'context.cjs', 'dependencies.cjs', 'exec.cjs', 'export.cjs', 'flow.cjs', 'launch.cjs', 'locks.cjs',
   'package-lock.json', 'package.json', 'pi.js', 'privacy.cjs', 'README.md']);
 // The branch guard (FAC-47 / FAC-49): runtime/guard in the source, .brainfab/guard in a project.
@@ -48,25 +50,24 @@ function validateManagedRelPath(rel, label = 'path') {
   if (path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) throw new Error(`invalid ${label}: absolute paths are not allowed: ${rel}`);
   const parts = rel.split('/');
   if (parts.some(p => p === '' || p === '.' || p === '..')) throw new Error(`invalid ${label}: unsafe relative path: ${rel}`);
-  const runtimeName = parts.length === 3 && RUNTIME_FILES.has(parts[2]);
   const guardName = (parts.length === 3 && GUARD_FILES.has(parts[2]))
     || (parts.length === 4 && parts[2] === 'bin' && GUARD_BIN_FILES.has(parts[3]));
   const telemetryName = parts.length === 3 && TELEMETRY_FILES.has(parts[2]);
-  const runtimeFile = (runtimeName && parts[0] === '.brainfab' && parts[1] === 'observability')
-    || (guardName && parts[0] === '.brainfab' && parts[1] === 'guard')
+  const runtimeFile = (guardName && parts[0] === '.brainfab' && parts[1] === 'guard')
     || (telemetryName && parts[0] === '.brainfab' && parts[1] === 'telemetry');
   // Brainfab's changelog is installed beside the state; a root CHANGELOG.md is the project's own and is never an install path.
   const changelogFile = rel === '.brainfab/CHANGELOG.md';
   const sourceChangelog = rel === 'CHANGELOG.md' && ['source path', 'build path'].includes(label);
   // FAC-102: a file the rename retired may be listed in the state, so that a pull can prune it.
-  const retiredRuntime = label === 'state path' && LEGACY_INSTALLED_FILES.includes(rel);
+  const retiredRuntime = label === 'state path' && (LEGACY_INSTALLED_FILES.includes(rel)
+    || (parts.length === 3 && parts[0] === '.brainfab' && parts[1] === 'observability' && RETIRED_TRACING_FILES.has(parts[2])));
   if (parts[0] === '.brainfab' && !runtimeFile && !changelogFile && !retiredRuntime) throw new Error(`invalid ${label}: reserved state path: ${rel}`);
   const hasControlOrColon = /[\x00-\x1f\x7f:]/.test(rel);
   if (hasControlOrColon || parts.some((p, index) => /[. ]$/.test(p) || (/^(\.git|\.hg|\.svn|node_modules|\.brainfab)$/i.test(p) && !((runtimeFile || changelogFile || retiredRuntime) && index === 0)) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p))) {
     throw new Error(`invalid ${label}: reserved or unsafe path: ${rel}`);
   }
   const name = '[a-z0-9]+(?:-[a-z0-9]+)*';
-  const allowed = runtimeFile || changelogFile || sourceChangelog || (['source path', 'build path'].includes(label) && parts[0] === 'runtime' && ((runtimeName && parts[1] === 'langfuse') || (guardName && parts[1] === 'guard') || (telemetryName && parts[1] === 'telemetry'))) || ['AGENTS.md', 'SOUL.md', '.env.example', 'models.json', 'docs/persona-anatomy.md', 'docs/skill-anatomy.md'].includes(rel)
+  const allowed = runtimeFile || changelogFile || sourceChangelog || (['source path', 'build path'].includes(label) && parts[0] === 'runtime' && ((guardName && parts[1] === 'guard') || (telemetryName && parts[1] === 'telemetry'))) || ['AGENTS.md', 'SOUL.md', '.env.example', 'models.json', 'docs/persona-anatomy.md', 'docs/skill-anatomy.md'].includes(rel)
     || new RegExp(`^skills/${name}/.+$`).test(rel)
     || new RegExp(`^agents/${name}\\.md$`).test(rel)
     || /^(references|templates)\/.+/.test(rel)

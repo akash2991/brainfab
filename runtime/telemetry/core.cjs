@@ -113,22 +113,19 @@ function gitAct(args) {
 const WRAPPERS = new Set(['sudo', 'time', 'exec', 'command', 'env', 'nice']);
 const HERDR_KINDS = new Map([['pi', 'pi'], ['claude', 'claude'], ['codex', 'codex'], ['agy', 'antigravity']]);
 const START_OPTIONS = new Set(['--pane', '--kind', '--timeout']);
-const TRACE_OPTIONS = new Set(['--pane', '--actor', '--harness', '--name', '--cwd', '--model', '--effort', '--persona', '--ticket', '--timeout']);
 
-// Validate only the supported static CLI shapes; a valid shape is not evidence of a native session ID.
-// Herdr accepts --flag=value. Brainfab trace's launch parser accepts only separate option/value pairs.
-// Forwarded native argv is opaque (it could reopen a saved session), so don't extract a target from it.
-function launchTarget(args, trace) {
-  const options = trace ? TRACE_OPTIONS : START_OPTIONS;
+// Validate only the supported static CLI shape; a valid shape is not evidence of a native session ID.
+// Herdr accepts --flag=value. Forwarded native argv is opaque (it could reopen a saved session), so don't extract a
+// target from it.
+function launchTarget(args) {
   const flags = new Map(), names = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg.dynamic || arg.split) return undefined;
     if (!arg.value.startsWith('-')) { names.push(arg.value); continue; }
     const eq = arg.value.indexOf('=');
-    if (trace && eq !== -1) return undefined;
     const flag = eq < 0 ? arg.value : arg.value.slice(0, eq);
-    if (!options.has(flag) || flags.has(flag)) return undefined;
+    if (!START_OPTIONS.has(flag) || flags.has(flag)) return undefined;
     const slot = eq < 0 ? args[++i] : { value: arg.value.slice(eq + 1) };
     if (!slot?.value || slot.dynamic || slot.split || slot.value.startsWith('--')) return undefined;
     flags.set(flag, slot.value);
@@ -136,18 +133,9 @@ function launchTarget(args, trace) {
   const pane = flags.get('--pane') || '';
   if (!PANE.test(pane) || pane.startsWith('-')) return undefined;
   const timeout = flags.get('--timeout');
-  if (timeout && (!/^\d+$/.test(timeout) || +timeout < (trace ? 1000 : 1) || +timeout > (trace ? 60000 : 300000))) return undefined;
-  if (!trace) {
-    const harness = HERDR_KINDS.get(flags.get('--kind'));
-    return harness && names.length === 1 && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(names[0]) ? { pane, harness } : undefined;
-  }
-  const harness = flags.get('--harness');
-  if (names.length || !['pi', 'claude'].includes(harness) || !/^[a-z][a-z0-9_-]{0,31}$/.test(flags.get('--name') || '')) return undefined;
-  const matches = (flag, regex) => !flags.has(flag) || regex.test(flags.get(flag));
-  if (!matches('--actor', /^[A-Za-z0-9_-]{32,128}$/) || !matches('--persona', /^[a-z][a-z0-9-]{0,79}$/) ||
-    !matches('--ticket', /^[A-Z][A-Z0-9]{1,15}-[1-9]\d*$/) || !matches('--effort', /^(off|minimal|low|medium|high|xhigh|max)$/) ||
-    !matches('--model', /^(?!.*(?:[sp]k-|:\/\/))[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/)) return undefined;
-  return { pane, harness };
+  if (timeout && (!/^\d+$/.test(timeout) || +timeout < 1 || +timeout > 300000)) return undefined;
+  const harness = HERDR_KINDS.get(flags.get('--kind'));
+  return harness && names.length === 1 && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(names[0]) ? { pane, harness } : undefined;
 }
 
 function pick(object, keys, accept = value => value !== undefined && value !== null && value !== '') {
@@ -186,11 +174,8 @@ function classify(command) {
     if (cmd.value === 'herdr' && !sub?.dynamic && sub?.value === 'agent' && !verb?.dynamic) {
       if (verb?.value === 'start') {
         acts.add('spawn');
-        if (standalone) launch = launchTarget(rest, false);
+        if (standalone) launch = launchTarget(rest);
       } else if (verb?.value === 'prompt') acts.add('dispatch');
-    } else if (cmd.value === 'node' && /(?:^|\/)brainfab-trace\.cjs$/.test(sub?.value || '') && !sub.split && !verb?.dynamic && verb?.value === 'launch') {
-      acts.add('spawn');
-      if (standalone) launch = launchTarget(rest, true);
     }
   }
   const ordered = ['test', 'commit', 'push', 'pr.create', 'pr.merge', 'spawn', 'dispatch'].filter(kind => acts.has(kind));

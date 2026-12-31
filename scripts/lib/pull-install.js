@@ -195,10 +195,6 @@ function collectBuildFiles(buildRoot) {
       add(CHANGELOG_PATH, info);
       continue;
     }
-    if (relative.startsWith('runtime/langfuse/')) {
-      add(`.brainfab/observability/${relative.slice('runtime/langfuse/'.length)}`, info);
-      continue;
-    }
     if (relative.startsWith('runtime/guard/')) {
       add(`.brainfab/guard/${relative.slice('runtime/guard/'.length)}`, info);
       continue;

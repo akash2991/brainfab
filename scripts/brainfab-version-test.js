@@ -93,14 +93,14 @@ test('sectionsBetween returns what an update brings: after the installed version
 
 test('what ships is what package.json files lists', () => {
   const shipped = shippedMatcher(readJson(path.join(ROOT, 'package.json')).files);
-  for (const rel of ['skills/linear/SKILL.md', 'skills/linear/scripts/deep/x.js', 'agents/scout.md', 'project/AGENTS.md', 'manifest.json', 'scripts/lib/pull-install.js', '.claude/commands/brainfab-status.md', 'runtime/langfuse/pi.js', 'CHANGELOG.md']) {
+  for (const rel of ['skills/linear/SKILL.md', 'skills/linear/scripts/deep/x.js', 'agents/scout.md', 'project/AGENTS.md', 'manifest.json', 'scripts/lib/pull-install.js', '.claude/commands/brainfab-status.md', 'runtime/guard/pi.cjs', 'CHANGELOG.md']) {
     assert.ok(shipped(rel), `${rel} ships`);
   }
   // Near misses of the exclusions still ship, as npm packs them.
   for (const rel of ['skills/a/not.terraform/guide.md', 'skills/a/myterraform.tfvars', 'skills/a/b/c/deep.md', 'references/café.md', 'references/a\u2028b.md', 'skills/a\nb/c\r\u2029d.md', 'templates/a?b.md']) {
     assert.ok(shipped(rel), `${rel} ships`);
   }
-  for (const rel of ['docs/pull-install.md', 'AGENTS.md', 'evals/cases/linear.json', 'scripts/run-evals.js', '.claude/commands/ship.md', 'skills/development-setup/.terraform/x', 'skills/a/b/.terraform/c/d', 'skills/a/terraform.tfvars', 'skills/a/b/x.tfstate.backup', 'infra/dev-machines/main.tf', 'runtime/langfuse/sub/x.js', 'skillsx/a.md']) {
+  for (const rel of ['docs/pull-install.md', 'AGENTS.md', 'evals/cases/linear.json', 'scripts/run-evals.js', '.claude/commands/ship.md', 'skills/development-setup/.terraform/x', 'skills/a/b/.terraform/c/d', 'skills/a/terraform.tfvars', 'skills/a/b/x.tfstate.backup', 'infra/dev-machines/main.tf', 'runtime/langfuse/pi.js', 'runtime/langfuse/sub/x.js', 'skillsx/a.md']) {
     assert.ok(!shipped(rel), `${rel} does not ship`);
   }
 });

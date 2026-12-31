@@ -1,6 +1,6 @@
 {
   "name": "brainfab",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "license": "MIT",
   "repository": "git+https://github.com/akash2991/brainfab.git",
   "publishConfig": {
@@ -26,11 +26,6 @@
     "!skills/**/.terraform/**",
     "!skills/**/*.tfstate*",
     "!skills/**/terraform.tfvars",
-    "runtime/langfuse/*.cjs",
-    "runtime/langfuse/*.js",
-    "runtime/langfuse/package.json",
-    "runtime/langfuse/package-lock.json",
-    "runtime/langfuse/README.md",
     "runtime/guard/*.cjs",
     "runtime/guard/bin/*",
     "runtime/telemetry/*.cjs",
@@ -67,8 +62,6 @@
   ],
   "scripts": {
     "build": "node scripts/build-brainfab.js",
-    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js scripts/langfuse-audit-test.js",
-    "test:langfuse-runtime": "node --test scripts/langfuse-runtime-*-test.js",
-    "audit:langfuse": "node scripts/langfuse-audit.js"
+    "test:pull": "node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js"
   }
 }

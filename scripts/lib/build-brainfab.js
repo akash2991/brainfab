@@ -108,7 +108,6 @@ function buildBrainfab(options = {}) {
   }
   validateSourceTree(root, 'references');
   validateSourceTree(root, 'templates');
-  validateSourceTree(root, 'runtime/langfuse');
   validateSourceTree(root, 'runtime/guard');
   validateSourceTree(root, 'runtime/telemetry');
   for (const rel of ['AGENTS.md', 'SOUL.md', '.env.example', 'models.json', 'CHANGELOG.md']) validateManagedRelPath(rel, 'source path');
@@ -142,7 +141,7 @@ function buildBrainfab(options = {}) {
     throw err;
   }
 
-  for (const f of ['references', 'templates', 'runtime/langfuse', 'runtime/guard', 'runtime/telemetry']) copy(path.join(root, f), path.join(out, f));
+  for (const f of ['references', 'templates', 'runtime/guard', 'runtime/telemetry']) copy(path.join(root, f), path.join(out, f));
   copy(path.join(root, 'project', 'SOUL.md'), path.join(out, 'SOUL.md'));
   copy(path.join(root, 'project', '.env.example'), path.join(out, '.env.example'));
   copy(path.join(root, 'project', 'models.json'), path.join(out, 'models.json'));
