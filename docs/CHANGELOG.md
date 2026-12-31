@@ -2,6 +2,7 @@
 
 One line for every PR merged into this repository, newest first (`git-workflow-and-versioning` P13). The changelog projects receive, one section per brainfab version, is the root `CHANGELOG.md`.
 
+- FAC-145 — `checks.yml` and `.brainfab/ci.json` drop the "tracing tests" step, the tests of the retired Langfuse tracing runtime (FAC-143); the next PR (#89) deletes that runtime. Every other check is unchanged.
 - FAC-144 — The console reads token use, model and cost from each session's own Claude and Pi transcripts and its parent from the orchestrator, instead of from Langfuse; `--langfuse-project` is removed.
 - FAC-143 — Langfuse tracing of agent sessions is retired (brainfab 9.0.0): `pull` drops `--langfuse` and its options and removes what an earlier `pull --langfuse` registered; `.brainfab/ci.json` and `checks.yml` no longer run the deleted installer test `scripts/langfuse-test.js`.
 - FAC-142 — The product manager knows every feature through the feature index (the Features table of `docs/ARCHITECTURE.md`, kept by `prd-writing`) and hands engineers the product and business metrics to record on the ticket (`linear` issue template, Metrics), where they make sense; `observability-and-instrumentation` O4 and O5 read the ticket (brainfab 8.3.0).
