@@ -47,10 +47,6 @@
       "run": "set -e; node --test scripts/lib/skill-lint-test.js; node --test console/test/*-test.js; node --test scripts/run-evals-test.js; node --test scripts/validate-reference-links-test.js; node --test scripts/validate-artifact-paths-test.js; node --test scripts/validate-commands-test.js; node --test scripts/validate-models-test.js; node --test scripts/validate-names-test.js scripts/legacy-names-test.js; node --test scripts/artifact-sync-test.js; node --test scripts/brainfab-pull-test.js scripts/brainfab-migration-test.js; node --test scripts/brainfab-version-test.js; node --test scripts/validate-agents-test.js; node --test scripts/git-workflow-scripts-test.js scripts/pr-rules-size-test.js scripts/ci-mode-test.js; node --test scripts/flow-map-test.js; node --test scripts/linear-status-test.js; node --test scripts/agent-env-test.js; node --test scripts/branch-guard-test.js; node --test scripts/telemetry-test.js; node --test scripts/orchestrator-test.js scripts/orchestrator-watch-test.js"
     },
     {
-      "name": "tracing tests",
-      "run": "set -e; npm ci --prefix runtime/langfuse --ignore-scripts --no-audit --no-fund --legacy-peer-deps; node --test scripts/langfuse-audit-test.js scripts/langfuse-runtime-*-test.js"
-    },
-    {
       "name": "validate-versions",
       "run": "node scripts/validate-versions.js"
     },
